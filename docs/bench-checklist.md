@@ -115,7 +115,7 @@ and watch which pair drives and which way the rover goes.
 The rows follow the reference table, so with `w` and `d` right, a pivot that
 travels against its name means a wrong row: fix it in
 `src/MovePatterns.cpp`, with its test in `test/test_move_patterns`, and in
-`RoverSim.WHEELS` in `extras/joystick/js/sim.js`. How far a pivot swings is
+`RoverSim.WHEELS` in `extras/joystick/src/sim.ts`. How far a pivot swings is
 for the floor to show: with rollers that never slip, as the panel's
 simulator models them, no row needs a released wheel to turn, so the
 released gearboxes change nothing there, and slip and grip decide the rest.
@@ -291,7 +291,7 @@ Measure the pack at the shield's motor power terminal, then pick one:
 
 - **Cap the duty:** set `MOTOR_SPEED_LIMIT` to about 120, roughly 5.9 V from a
   full pack, in src/Tuning.h and in its copy, the panel simulator's clamp, in
-  [extras/joystick/js/protocol.js](../extras/joystick/js/protocol.js)
+  [extras/joystick/src/protocol.ts](../extras/joystick/src/protocol.ts)
   (`tools/check_protocol.py` fails until the two match). Every source is
   clamped to it, so the panel's slider above 120 simply drives at 120.
 - **Regulate the supply:** feed the motors from a 6 V buck regulator and keep

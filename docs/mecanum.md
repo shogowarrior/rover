@@ -141,8 +141,8 @@ backward, about the side pushed; in the sideways family (R1, or Sideways) up swi
 front and down the rear, toward the side pushed. If the bench shows a row's
 wheels do not match its name, fix the row in `MovePatterns.cpp`, with its
 test, and the stick follows. Fix the same row in `RoverSim.WHEELS` in
-[`extras/joystick/js/sim.js`](../extras/joystick/js/sim.js) too, or the
-panel's `test/sim.test.js` fails: the simulator previews with the table.
+[`extras/joystick/src/sim.ts`](../extras/joystick/src/sim.ts) too, or the
+panel's `test/sim.test.ts` fails: the simulator previews with the table.
 `kinematics::moveForStick` does the mapping for the gamepad, the panel carries
 a copy, and both are tested against
 [`test/vectors/stick_moves.json`](../test/vectors/stick_moves.json).

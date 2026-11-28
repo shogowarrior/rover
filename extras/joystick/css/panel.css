@@ -1,6 +1,6 @@
-/* The control panel's styles. joystick.html links this after
+/* The control panel's styles. index.html links this after
    css/looks.css, whose colours it paints in, and program.css and sim.css
-   build on both; the scripts in js/ set the classes, attributes and data-*
+   build on both; the modules in src/ set the classes, attributes and data-*
    values it keys on.
 
    Every control but the open tab's own is in two cells at the top (F8):
@@ -56,7 +56,7 @@
   --track-label: 0.04em;
   --track-wide: 0.08em;
   --track-caps: 0.12em;
-  /* The scan's text, in the drawing's own units: test/panel.test.js budgets
+  /* The scan's text, in the drawing's own units: test/panel.test.ts budgets
      the labels' boxes from these two sizes. */
   --scan-reading: 15px;
   --scan-tick: 10px;
@@ -211,7 +211,7 @@ button {
 
 button:disabled { cursor: default; }
 
-/* The simulator's rover is a button drawn in SVG (js/simview.js). */
+/* The simulator's rover is a button drawn in SVG (src/simview.ts). */
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
@@ -275,7 +275,7 @@ input[type="range"]::-moz-range-thumb {
    attribute. */
 [role="tabpanel"][hidden] { display: none; }
 
-/* --- menus (popover.js) ------------------------------------------------------ */
+/* --- menus (popover.ts) ------------------------------------------------------ */
 
 /* A menu hangs under its button, right edges together, over whatever is
    below: the holder is positioned for it, and is never an ancestor of a
@@ -363,7 +363,7 @@ input[type="range"]::-moz-range-thumb {
   background: var(--rule);
 }
 
-/* --- options (look.js) ------------------------------------------------------- */
+/* --- options (look.ts) ------------------------------------------------------- */
 
 /* The gear ends the second cell, an icon a control's size (the cells'
    rules, below, give it its touch target), with no edge or fill of its
@@ -411,7 +411,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* A popover taller than the room under the top scrolls inside, and says
-   so: a fade over each end with more of it past the edge (popover.js's
+   so: a fade over each end with more of it past the edge (popover.ts's
    data-more), stuck to that edge as it scrolls. At 844 x 390 Options ran
    past the screen's foot, its Firmware section out of sight with nothing
    to say it was there (the critic's round 2). Each fade is 24 px of the
@@ -562,7 +562,7 @@ input[type="range"]::-moz-range-thumb {
   background: var(--live);
 }
 
-/* The keyboard's keys (keys.js), under the looks: a row per pair, the keys
+/* The keyboard's keys (keys.ts), under the looks: a row per pair, the keys
    as caps, then what they do. */
 .keys {
   display: grid;
@@ -623,7 +623,7 @@ input[type="range"]::-moz-range-thumb {
   .keys kbd { line-height: 18px; }
 }
 
-/* The panel in miniature (look.js builds it), painted only in the tokens
+/* The panel in miniature (look.ts builds it), painted only in the tokens
    its data-look gives it: --case, --panel, --raised, --rule, --readout,
    --dim, --live, --on-live, --ok, --warn, --stop and --on-stop. A card on
    the case, with two lines of text and a status pill of a green lamp and
@@ -691,7 +691,7 @@ input[type="range"]::-moz-range-thumb {
 .lookGo { background: linear-gradient(var(--on-live), var(--on-live)) center / 50% 2px no-repeat, var(--live); }
 .lookStop { background: linear-gradient(var(--on-stop), var(--on-stop)) center / 4px 4px no-repeat, var(--stop); }
 
-/* --- the question (ask.js) --------------------------------------------------- */
+/* --- the question (ask.ts) --------------------------------------------------- */
 
 .ask {
   max-width: min(32rem, calc(100vw - 2 * var(--gutter)));
@@ -765,7 +765,7 @@ input[type="range"]::-moz-range-thumb {
 /* The view's shape, for the layouts that size its pane to what it shows
    (the Program tab's, below): --va its drawing's width over its height,
    --vcw and --vch what its card adds across and down. The scan's fan is
-   420 x 200 (scan.js), in its card's padding (a wide screen's is larger,
+   420 x 200 (scan.ts), in its card's padding (a wide screen's is larger,
    below) under the rings' legend's line (22 px, the fault's too) and over
    the readouts line; the
    room's shape is the simulator's (SimView sets --room-aspect here), under
@@ -829,7 +829,7 @@ body[data-target="simulator"] .shell {
    data-fit, below), so the chip never moves; what the chip comes to say
    (the rover's name, its alerts) is room the fit kept for it, which the
    second cell gives back. Where the two would meet, the words step down
-   until they do not (app.js measures both cells and the row). */
+   until they do not (app.ts measures both cells and the row). */
 @container bar (min-width: 900px) {
   .cells {
     display: flex;
@@ -949,7 +949,7 @@ body[data-target="simulator"] .shell {
   background: var(--chosen);
 }
 
-/* A segment's short word (support.js labelSegment) shows only where its
+/* A segment's short word (support.ts labelSegment) shows only where its
    cell is narrow, in its long word's place. */
 .segShort { display: none; }
 
@@ -983,7 +983,7 @@ body[data-target="simulator"] .shell {
 /* Stale: telemetry has stopped. The scheme last reported stays lit but
    faded, and its segments are disabled: no telemetry could confirm a
    request. Unknown is no reason to fade it: neither is lit, and either
-   takes a press, as a wish (scheme.js). */
+   takes a press, as a wish (scheme.ts). */
 .scheme[data-state="stale"] .segmented { opacity: 0.55; }
 
 /* The tabs: words, drawn as tabs rather than a switch, so that going from
@@ -1079,7 +1079,7 @@ body[data-target="simulator"] .shell {
    so its track's edge is dashed. The simulator's is always known. */
 body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="true"] .track { border-style: dashed; }
 
-/* Pressed, and not yet reported (autotoggle.js): the track's edge dashed
+/* Pressed, and not yet reported (autotoggle.ts): the track's edge dashed
    in the controls' blue, breathing as a scheme asked for does, the knob
    where the rover last said, so a request the rover did not take cannot
    look applied, and a press that did something never looks like none. */
@@ -1106,7 +1106,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
   #stop:hover { background: var(--stop-hi); }
 }
 
-/* Its square 15 px, most of the glyph's box (joystick.html draws it 22
+/* Its square 15 px, most of the glyph's box (index.html draws it 22
    of 24): at 8 px it was a dot, and the red alone carried the meaning
    (the critics' round 3). */
 #stop .icon {
@@ -1117,9 +1117,9 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
 }
 
 /* The link chip: a lamp; on the simulator target "Rover:", or the rover's
-   glyph where the cell is narrow; the link's word (link.js), the address
+   glyph where the cell is narrow; the link's word (link.ts), the address
    after it where the cell is widest (data-fit, below); the rover's alerts,
-   each in its own slot after the word (app.js); and a caret, always: it is
+   each in its own slot after the word (app.ts); and a caret, always: it is
    a button, and opens the link's popover, and the caret turns over while
    it is open. Its word and a sizer for each word it can say share one
    cell, so the word's slot is as wide whatever it says. Told from its cell
@@ -1155,7 +1155,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
 
 .chipSizer { visibility: hidden; }
 
-/* Whose link: the rover's, on the simulator target (app.js keeps its
+/* Whose link: the rover's, on the simulator target (app.ts keeps its
    hidden). Its word where the cell has room, its glyph elsewhere (below). */
 .chipFor {
   display: inline-flex;
@@ -1176,7 +1176,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
 }
 
 /* What needs the operator about the rover: a glyph and its word, amber,
-   each while it is so (app.js keeps its hidden and its title). A rover
+   each while it is so (app.ts keeps its hidden and its title). A rover
    last seen exploring over a link that went is said so, dashed, as the
    Autonomous switch's track is. */
 .chipAlert {
@@ -1196,7 +1196,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
 .chipFor[hidden],
 .chipAlert[hidden] { display: none; }
 
-/* Measured shown (app.js's fit, data-fitting), so that the fit keeps their
+/* Measured shown (app.ts's fit, data-fitting), so that the fit keeps their
    room whatever they say now: the rover's name and both alerts. Out of
    sight meanwhile, and the fit is over before the page is next drawn. */
 .cells[data-fitting] :is(.chipFor, .chipAlert)[hidden] {
@@ -1233,7 +1233,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
 
 .linkChip:is([data-say="lost"], [data-say="stale"], [data-say="unreachable"], :not([data-alert=""])) { background: var(--warn-soft); }
 
-/* The words a cell gives up where it cannot hold them all (app.js,
+/* The words a cell gives up where it cannot hold them all (app.ts,
    fitSteps: data-fit, measured against the most each slot can say, so the
    step follows the cell's width and the fonts the device has, never the
    state). The first cell, from the most it says: the address on the chip
@@ -1244,7 +1244,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
    ("rover"); else "Rover:" kept and the alerts' glyphs for their words
    ("glyphs"); both glyphs ("icons"); the link's word at 12 px ("small");
    and last ("lamp") the chip's word in the room the cell has left, said
-   only where the word fits it whole (app.js, data-word), its title and
+   only where the word fits it whole (app.ts, data-word), its title and
    popover saying the rest. The alerts keep their words as long as any
    other word but the link's own can give way: an iPad on its side said
    them in glyphs that look alike, which a touch screen cannot hover (the
@@ -1326,7 +1326,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
    rest of the cell, its caret at the cell's end, and its word the room
    left after the lamp and the glyphs, a slot as wide whatever the chip
    says: the words that fit it whole are said there, the longer ones only
-   in its title and popover (app.js, data-word "cut"), never cut short. A
+   in its title and popover (app.ts, data-word "cut"), never cut short. A
    chip of a lamp and a caret alone left the cell's last 90 px bare (the
    reviewers' round 2, phones 9). */
 .drives[data-fit="lamp"] { --seg-x: 4px; }
@@ -1381,7 +1381,7 @@ body:not([data-target="simulator"]):not([data-link="up"]) #auto[aria-pressed="tr
 
 /* The link's popover: the address, Connect, and what the link has to say.
    It hangs 6 px below the cells, never over them (a phone's second cell,
-   with Stop, is under the chip), from the chip's left edge (app.js gives
+   with Stop, is under the chip), from the chip's left edge (app.ts gives
    its place, --chip-x), as far right as the cells let it: hung from the
    cells' left edge it read as the target's, and flush on the view's edge
    as part of it (the critics' round 3). Never past the screen's foot, as
@@ -1477,7 +1477,7 @@ body[data-link="down"] #connect {
 
 #note[data-tone="bad"] { color: var(--warn); }
 
-/* A scheme pressed before the rover reported one (scheme.js), in words,
+/* A scheme pressed before the rover reported one (scheme.ts), in words,
    in the link's popover and on the connect card: a touch screen shows no
    title, and the dashed segment alone said nothing (the reviewer's round
    1, on an iPad). Behind a dashed ring, as that segment is drawn, in its
@@ -1528,12 +1528,12 @@ body[data-link="down"] #connect {
 }
 
 /* What the other target shows takes no room: the rover's parts here, the
-   simulator's slot by its hidden attribute (app.js), which tells the view
+   simulator's slot by its hidden attribute (app.ts), which tells the view
    it is out of sight. */
 body[data-target="simulator"] .view > :is(.scan, .readouts) { display: none; }
 
 /* On the simulator target, a rover that reports, or last reported, that
-   it explores, in words at the view's top (app.js, markAlert): one amber
+   it explores, in words at the view's top (app.ts, markAlert): one amber
    line over the simulator, as the motor fault is one over the scan,
    dashed once the link has gone or gone quiet. It takes its height from
    the simulator's, inside the view. It wraps, to two lines at most, never
@@ -1768,7 +1768,7 @@ body[data-link="connecting"] .connectGo {
 }
 
 /* The address a press goes to, on a line of its own under the title,
-   where the card is too narrow for it beside the button's verb (app.js,
+   where the card is too narrow for it beside the button's verb (app.ts,
    fitConnect(), data-fit "verb"): "Reconnect to 192.168.0.115" ran into
    its pill's ends at 480 x 320 (the reviewers' round 2). Quieter than the
    title. It wraps anywhere, to two lines at most, and is never cut short:
@@ -1865,12 +1865,12 @@ body[data-link="connecting"] .connectGo {
   .connectAddress { display: none; }
 }
 
-/* The fan draws at --scan-k screen pixels a unit (scan.js, which picks
+/* The fan draws at --scan-k screen pixels a unit (scan.ts, which picks
    the layout that draws it larger). The bearings' names go first, where
    12 px would take more units than a reading (under 0.8 px a unit), then
    the side readings (L and R), where five at 12 px no longer fit the box,
    then the front three: the wedges alone still show, by colour and
-   length, what is close and on which side. scan.js says which in
+   length, what is close and on which side. scan.ts says which in
    data-labels. Under 32 px they are a smudge too. */
 #scan:is([data-labels="readings"], [data-labels="front"]) .tick,
 #scan[data-labels="front"] .reading[data-outer="yes"],
@@ -1916,7 +1916,7 @@ body[data-link="connecting"] .connectGo {
   opacity: 0.65;
 }
 
-/* No text-anchor here: scan.js sets it per label, and a CSS rule would
+/* No text-anchor here: scan.ts sets it per label, and a CSS rule would
    override the attribute. Each at the drawing's own size, but never more
    than 28 px (a reading) or 14 px (a bearing's name) on screen: the fan
    grows to fill its pane, three times its size on a laptop, and its
@@ -1924,7 +1924,7 @@ body[data-link="connecting"] .connectGo {
    READING_MIN_PX): at 10 px on a phone, 8 on the Program tab's fan, the
    names were hard to read (the critic's round 3), and the readings, the
    fan's whole point, were 8 to 10 px on a phone (the review's phones 1);
-   where they would not fit at 12, scan.js drops them, the side ones
+   where they would not fit at 12, scan.ts drops them, the side ones
    first (above). */
 .reading {
   font-family: var(--gauge);
@@ -1941,7 +1941,7 @@ body[data-link="connecting"] .connectGo {
   fill: var(--dim);
 }
 
-/* The rings' legend (scan.js builds it), one line in the card's top-left
+/* The rings' legend (scan.ts builds it), one line in the card's top-left
    corner on every layout, under the fault while there is one: the page's
    smallest type in the dim ink, each ring's dashes 20 px long, so red and
    amber tell apart, before its distance and what it means. In red and
@@ -2081,7 +2081,7 @@ body:not([data-link="up"]) .scan:has(> #scan[data-empty="yes"]) > .scanLegend { 
 /* .cell's display: flex would otherwise override the hidden attribute. */
 .cell[hidden] { display: none; }
 
-/* Where the line cannot hold every caption and value (app.js, fitSteps),
+/* Where the line cannot hold every caption and value (app.ts, fitSteps),
    the chip's temperature goes first, out of sight, still read out; then
    the values take the smaller type; and only then the captions go the
    same way, each cell titled with its own, so the move and the phase are
@@ -2132,7 +2132,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   opacity: 0.7;
 }
 
-/* The simulator's one view (simview.js fills it): a card the pane's size,
+/* The simulator's one view (simview.ts fills it): a card the pane's size,
    which the view inside fills (sim.css). clip, not hidden: a scroll
    container would swallow the settings' scroll margin, and they would
    open under the top stuck over the page. hidden stays for a browser
@@ -2224,7 +2224,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
    joy.js sizes its canvas from this box as it is built. The box is always
    --stick, never stretched by the canvas, so the Driver sees it take a new
    size and builds the stick again at it. Anything that moves or resizes
-   the box under a held stick lets go of it (js/drive.js), so nothing above
+   the box under a held stick lets go of it (src/drive.ts), so nothing above
    it may change height while it is held. */
 #stick,
 #pivotStick {
@@ -2242,14 +2242,14 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   box-shadow: inset 0 3px 14px var(--shade), inset 0 0 0 1px var(--rule);
 }
 
-/* Off under NORMAL (family.js): drawn faded, its hints with it, and deaf
+/* Off under NORMAL (family.ts): drawn faded, its hints with it, and deaf
    to a touch, which lands on the pad instead, whose title says why. The
    Driver takes no press from it either. The pad takes that touch as the
    stick would (joy.js sets touch-action: none on a stick's box): a thumb
    resting there pans, zooms or calls out nothing, which would move the
    page, and the other stick under its thumb with it. Opacity, which no
    rule on a stick's ancestors may be a containing block for
-   (panel.test.js). */
+   (panel.test.ts). */
 #pivotPad[data-off="yes"] {
   opacity: 0.45;
   touch-action: none;
@@ -2290,7 +2290,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   color: var(--readout);
 }
 
-/* The families' icons are drawn (family.js), so every corner strokes
+/* The families' icons are drawn (family.ts), so every corner strokes
    alike whatever fonts the device has. */
 .hint .glyph {
   flex: none;
@@ -2384,7 +2384,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
    warning is (a caution, not a stop); what it needs while it is off; or a
    request for a fresh press. One line whatever it says, in a row of a
    fixed height, so no change of words moves the stick under it, and the
-   same words on every layout (family.js): each fits the narrowest place
+   same words on every layout (family.ts): each fits the narrowest place
    the line has, the pivot stick's column on a phone on its side at its
    112 px floor and the gap beside it (below), or a short laptop's stacked
    column at its 120 px floor. Its row spans both sticks where they sit
@@ -2555,7 +2555,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
 
   .bar { padding-bottom: var(--s-2); }
 
-  /* A popup scrolls into view (popover.js) clear of the top stuck over the
+  /* A popup scrolls into view (popover.ts) clear of the top stuck over the
      page, two rows of cells and its padding, rather than hide under it. */
   .menu,
   .sim-more { scroll-margin-top: calc(2 * var(--cell-h) + 6px + 2 * var(--s-3) + env(safe-area-inset-top, 0px)); }
@@ -3152,7 +3152,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   .linkChip[data-say="connecting"] .lamp { animation: none; }
 }
 
-/* --- firmware updates (firmware.js) ------------------------------------------ */
+/* --- firmware updates (firmware.ts) ------------------------------------------ */
 
 /* The Options popover's last section, after Keys, under a rule of its own:
    what the rover runs, the file to send, the password, Update and Cancel,
@@ -3180,7 +3180,8 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   margin: 0;
 }
 
-#optionsPanel #firmwareBuild {
+#optionsPanel #firmwareBuild,
+#optionsPanel #panelBuild {
   font-family: var(--mono);
   font-size: var(--t-sm);
 }

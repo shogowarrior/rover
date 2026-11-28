@@ -1,4 +1,4 @@
-/* The simulator's view (js/simview.js). It fills #simSlot, the page's view
+/* The simulator's view (src/simview.ts). It fills #simSlot, the page's view
    pane on the simulator target, beside both tabs, which the shell's grid
    sizes (css/panel.css): one row, the controls and what the rover is
    doing, the same on both tabs, and the room under it taking every pixel
@@ -104,7 +104,7 @@
 }
 
 /* The playback speed: one list at every width, its figures in the mono
-   face. Held at 1x while the Drive tab drives the view (simview.js), it
+   face. Held at 1x while the Drive tab drives the view (simview.ts), it
    leaves the bar: one speed is no choice, and greyed-out ones read as
    broken. The settings say why. */
 .sim-speed-pick { font-family: var(--mono); }
@@ -188,7 +188,7 @@
 
 /* The move as the blocks name it ("Rotate clockwise"). A pivot's name is
    long ("Pivot sideways, backward-right"): where it does not fit, it goes
-   (data-fit, simview.js), the last thing on the line to, never cut short
+   (data-fit, simview.ts), the last thing on the line to, never cut short
    ("Strafe rig…", a lone "B": the review's phones 2) and never pushing
    the settings off the bar. The room shows the motion. */
 .sim-move {
@@ -206,13 +206,13 @@
 
 .sim-move[data-stalled="yes"] { color: var(--stop-ink); }
 
-/* How fast, in parts (simview.js): a word (where a stop leaves the
+/* How fast, in parts (simview.ts): a word (where a stop leaves the
    rover, or what it pushes against), the turn, the travel and the share
    of full speed. One line of them, each whole or not at all: a part that
    does not fit wraps to a second line, out of sight, so the share goes
    first, then the travel, the turn last, and none is ever cut to "0..."
    (the critic's round 3); where even the first does not fit, none shows
-   (data-fit, simview.js). It gives way before anything else on the bar
+   (data-fit, simview.ts). It gives way before anything else on the bar
    (its shrink), and only a word too long for the line alone is cut. */
 .sim-twist {
   flex: 0 1000 auto;
@@ -244,7 +244,7 @@
    with no move read as nothing (the review's phones 2). After the rules it
    overrides, and more specific than them: before .sim-twist's
    display: flex and as specific, it lost to it, and the bar read
-   "0.30 m/s" alone at 640 x 360 (the reviewers' round 3). simview.js's
+   "0.30 m/s" alone at 640 x 360 (the reviewers' round 3). simview.ts's
    #fitTwist hides how fast too whenever the move is hidden. */
 @container simstatus (max-width: 69.98px) {
   .sim-status > .sim-move,
@@ -311,7 +311,7 @@
    the move lasts: the reviews' laptops 3, tablets 4), and the wheels,
    leaving the move: on a 320 px phone the clock left the move "S..."
    (the critic's round 3). How fast gives way of itself (above), and the
-   clock where the move would be cut (simview.js). */
+   clock where the move would be cut (simview.ts). */
 @container sim (max-width: 799.98px) {
   .sim-log-at { display: none; }
 }
@@ -378,7 +378,7 @@
   stroke-dasharray: 4 4;
 }
 
-/* The metre in the floor's corner (simview.js sizes it): quiet, and no
+/* The metre in the floor's corner (simview.ts sizes it): quiet, and no
    target for a press, which goes to whatever is under it. */
 .sim-scale {
   pointer-events: none;
@@ -420,7 +420,7 @@
 
 /* A return closing in or at STOP is heavy, a clear one thin: green and
    amber share a lightness, so the weight tells them apart as well as the
-   hue (simview.js sets data-zone; the key below matches). */
+   hue (simview.ts sets data-zone; the key below matches). */
 .sim-rays line:is([data-zone="warn"], [data-zone="stop"]) { stroke-width: 3; }
 
 .sim-bump circle,

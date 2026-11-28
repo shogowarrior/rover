@@ -128,13 +128,13 @@ Message readMessage(JsonVariantConst json) {
   return message;
 }
 
-// SCHEME_NORMAL and SCHEME_ADVANCED in extras/joystick/js/protocol.js copy
+// SCHEME_NORMAL and SCHEME_ADVANCED in extras/joystick/src/protocol.ts copy
 // these names, and tools/check_protocol.py checks them.
 const char* schemeName(kinematics::ControlScheme scheme) {
   return scheme == kinematics::SCHEME_ADVANCED ? "ADVANCED" : "NORMAL";
 }
 
-// SONAR_MODES in extras/joystick/js/protocol.js copies these names, and
+// SONAR_MODES in extras/joystick/src/protocol.ts copies these names, and
 // tools/check_protocol.py checks them.
 const char* sonarName(Explorer::SonarMode mode) {
   switch (mode) {
@@ -148,7 +148,7 @@ const char* sonarName(Explorer::SonarMode mode) {
   }
 }
 
-// PAD_STATES in extras/joystick/js/protocol.js copies these names, and
+// PAD_STATES in extras/joystick/src/protocol.ts copies these names, and
 // tools/check_protocol.py checks them.
 const char* padName(PadState state) {
   switch (state) {
@@ -223,7 +223,7 @@ size_t writeTelemetry(const Report& report, char* out, size_t capacity) {
   // a state store is what let stale distances and move names leak into
   // telemetry before.
   JsonDocument doc;
-  // MODE_AUTONOMOUS and MODE_MANUAL in extras/joystick/js/protocol.js, and
+  // MODE_AUTONOMOUS and MODE_MANUAL in extras/joystick/src/protocol.ts, and
   // MODE_AUTONOMOUS in client/drive.py, copy these names, and
   // tools/check_protocol.py checks them.
   doc["mode"] = status.mode == Rover::MODE_AUTONOMOUS ? "AUTONOMOUS" : "MANUAL";

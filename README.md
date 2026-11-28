@@ -57,8 +57,16 @@ default install path, `~/.platformio/penv/bin/pio`.
    password, see `src/config.example.h`. Or update from the panel: the
    gear's Options, Firmware, takes the `firmware.bin` a build leaves in
    `.pio/build/<env>/` (see below).
-5. **Drive it.** Open `extras/joystick/joystick.html` in a browser straight
-   from disk (the rover cannot serve it) and press Connect on the card
+5. **Drive it.** Build the panel (Node 22.12 or later), and build it again
+   after every update of this repository: `dist/` is not in git, so an old
+   build stays where it is, and its copy of the protocol may no longer
+   match the firmware (the gear's Options, Firmware, says which commit the
+   page was built from):
+   ```
+   cd extras/joystick && npm ci && npm run build
+   ```
+   then open `extras/joystick/dist/index.html` in a browser straight from
+   disk (the rover cannot serve it), and press Connect on the card
    over the scan, which names the address it will use; the link chip at
    the top ("Not connected") opens the address, to change it first. Every
    control is in two cells at the top: Rover | Simulator, the Autonomous
@@ -71,10 +79,9 @@ default install path, `~/.platformio/penv/bin/pio`.
    one to pivot; the Program tab has block programs. Rover | Simulator puts
    both tabs on a simulated rover instead, to try the controls or preview a
    program with no rover connected: then they drive only the simulated
-   rover, and Stop stops both. The gear picks the page's look. The Program
-   tab loads its block editor from cdn.jsdelivr.net, so it needs the
-   internet the first time (the browser may keep a copy); driving never
-   does. Or, from a terminal:
+   rover, and Stop stops both. The gear picks the page's look. The page
+   needs no internet: the block editor is built into it. Or, from a
+   terminal:
    ```
    pip install websockets
    python3 client/drive.py                   # or --host rover.local
@@ -199,7 +206,7 @@ or motor lag, one sonar ray per ping, a chassis that stops dead on contact,
 and no exploring. Its readings are as old as the rover's, so a program that
 works in the preview does not rely on fresher ones. The numbers that describe
 this rover are estimates, at the top of
-[`extras/joystick/js/sim.js`](extras/joystick/js/sim.js), each with how to
+[`extras/joystick/src/sim.ts`](extras/joystick/src/sim.ts), each with how to
 measure it on the bench: full wheel speed (`SIM_WHEEL_MAX_MPS`), the duty
 below which the wheels do not turn (`SIM_DEADBAND_PWM`), how hard a released
 wheel drags (`SIM_RELEASED_DRAG`), the chassis and where its wheels sit
@@ -248,12 +255,12 @@ the design and the rules it keeps.
 ```
 ~/.platformio/penv/bin/pio test -e native     # unit tests on the host, no board needed
 python3 tools/check_protocol.py               # the clients agree with the firmware
-node --test extras/joystick/test/             # the browser panel and its simulator, in Node
+npm test --prefix extras/joystick            # the browser panel and its simulator, in Node (npm ci there first)
 python3 -m unittest discover -s client -p 'test_*.py'  # ws.py's recorder and exporter
 ```
 
-CI runs all four, parses the Python scripts in `client/` and every panel
-script, and builds every board environment on each pull request and each
+CI runs all four, parses the Python scripts in `client/`, type-checks and
+builds the panel, and builds every board environment on each pull request and each
 push to `main`. What no test can know (which motor is on which terminal,
 which way the servo turns) is covered by
 [docs/bench-checklist.md](docs/bench-checklist.md).

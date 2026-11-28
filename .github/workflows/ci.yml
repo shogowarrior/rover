@@ -21,9 +21,8 @@ jobs:
   test:
     name: Unit tests (host)
     runs-on: ubuntu-latest
-    # A backstop: a test that never ends fails by name under its own limit
-    # (extras/joystick/test/harness.js), but anything else that hangs would
-    # hold the job to GitHub's six hours.
+    # A backstop: anything that hangs would otherwise hold the job to
+    # GitHub's six hours.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -39,27 +38,11 @@ jobs:
       # would run it.
       - name: Secrets guard
         run: python .claude/hooks/test_guard.py
-      # The panel's scripts run in a browser, and their tests in Node.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       # The checker reads the clients with regular expressions and never runs
-      # them, so a syntax error in one passes it. Parse each for real: every
-      # script the panel loads (joy.js included) and its tests.
+      # them, so a syntax error in one passes it. Parse each for real (the
+      # panel's job type-checks the panel).
       - name: Parse the clients
-        run: |
-          python -m py_compile client/drive.py client/ws.py client/recorder.py client/test_recorder.py client/test_ws.py
-          for script in extras/joystick/joy.js extras/joystick/js/*.js extras/joystick/test/*.js; do
-            node --check "$script"
-          done
-      # The browser panel against a fake DOM, WebSocket and clock: what it
-      # sends for every press, release, blur and link loss, its copy of the
-      # stick mapping against test/vectors/stick_moves.json, and the
-      # simulator's copies of the firmware (wheel table, sweep timing,
-      # telemetry, the command duration cap), which check_protocol.py does
-      # not read.
-      - name: Panel tests
-        run: node --test extras/joystick/test/
+        run: python -m py_compile client/drive.py client/ws.py client/recorder.py client/test_recorder.py client/test_ws.py
       # client/ws.py's recorder and Prometheus exporter against the frames
       # in test/vectors/, as the firmware writes them, and ws.py's usage
       # examples that need no rover. The standard library only: no
@@ -77,6 +60,39 @@ jobs:
       # toolchain and no config.h -- build_src_filter keeps the rest of src/ out.
       - name: Run tests
         run: pio test -e native
+
+  panel:
+    name: Browser panel
+    runs-on: ubuntu-latest
+    # The tests run under Vitest's own time limit, which fails a test that
+    # never ends by name; this is the backstop for the rest.
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: extras/joystick
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: extras/joystick/package-lock.json
+      # Exactly the lockfile's versions, as pinned as the firmware's.
+      - name: Install the panel's packages
+        run: npm ci
+      # Strict TypeScript, the tests included.
+      - name: Type-check
+        run: npm run typecheck
+      # The page against a fake DOM, WebSocket and clock: what it sends for
+      # every press, release, blur and link loss, its copy of the stick
+      # mapping against test/vectors/stick_moves.json, and the simulator's
+      # copies of the firmware (wheel table, sweep timing, telemetry, the
+      # command duration cap), which check_protocol.py does not read.
+      - name: Panel tests
+        run: npm test
+      # The page as the operator opens it: one file, dist/index.html.
+      - name: Build
+        run: npm run build
 
   build:
     name: Build firmware

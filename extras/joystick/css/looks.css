@@ -1,5 +1,5 @@
 /* The panel's looks: every colour the page paints, as tokens, one block per
-   look. js/look.js names the looks and puts the chosen one on <html> as
+   look. src/look.ts names the looks and puts the chosen one on <html> as
    data-look; with none named, :root takes the default, Console Dark. A tile
    in the options popover sets data-look on its own preview, which then
    paints in that look's tokens. Every block declares the same tokens, and
@@ -20,7 +20,7 @@
    Four signal hues, each with one job, in every look. Blue is the
    operator's own controls: the stick's knob, the slider, the focus ring,
    the button that does the next thing (Connect, Run). joy.js paints the
-   knob in it (js/drive.js reads --live), so the stick and the page agree.
+   knob in it (src/drive.ts reads --live), so the stick and the page agree.
    Green is the rover doing well: linked, its motors answering, a clear way,
    exploring, a program running. Amber is caution: something closing in, a
    fault. Red is Stop and danger and nothing else -- anywhere else it would
@@ -34,7 +34,7 @@
    hold as text on its surfaces. Nothing here is teal, which the owner
    turned down: a green tint over a blue ground mixes to it, so the
    Blueprint looks' tints are opaque and a clear way's body yellower.
-   test/looks.test.js holds every look to the contrast each pairing of ink
+   test/looks.test.ts holds every look to the contrast each pairing of ink
    and surface in its audit needs: a rule that paints a token on a new
    surface adds its pairing there. */
 
@@ -76,7 +76,7 @@
   --stop-soft: rgb(210 60 55 / 0.18);
   --stop-glow: rgb(210 60 55 / 0.32);
 
-  /* the stick, as joy.js paints it (js/drive.js): the knob shades from
+  /* the stick, as joy.js paints it (src/drive.ts): the knob shades from
      --live toward its rim, and the ring marks how far it reaches */
   --stick-rim: #1d3f73;
   --stick-ring: #474a50;

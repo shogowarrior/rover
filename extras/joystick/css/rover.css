@@ -1,7 +1,7 @@
 /* What the rover says and holds beyond its scan: its settings and checks in
-   the Options popover (roversettings.js), the sonar's aim on the scan's
-   fan (scan.js), the line saying who has control (heldby.js), and the
-   drawer of its log and graphs under the scan (roverlog.js, graphs.js).
+   the Options popover (roversettings.ts), the sonar's aim on the scan's
+   fan (scan.ts), the line saying who has control (heldby.ts), and the
+   drawer of its log and graphs under the scan (roverlog.ts, graphs.ts).
    Every colour a token of css/looks.css, as in panel.css; the layout
    tokens are panel.css's. Nothing here is an ancestor of a stick. */
 

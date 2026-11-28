@@ -11,7 +11,19 @@
 # copy of src/config.example.h under .pio/, as CI does: src/ is never touched.
 #
 # Exit 2 returns stderr to Claude so it can fix the break at once, and so does
-# a missing tool: a silent hook would read as a passing build.
+# a missing tool: a silent hook would read as a passing build. A step that
+# cannot run for want of something the checkout lacks (the panel's packages,
+# never installed in a fresh clone or a worktree) is noted and the others run
+# on, so it never hides a firmware break; finish() reports it at the end.
+
+skipped=""
+
+# finish -- end the check: exit 2 naming every step skipped, else 0.
+finish() {
+  [ -n "$skipped" ] || exit 0
+  printf '%s' "$skipped" >&2
+  exit 2
+}
 
 # require TOOL WHAT -- stop unless TOOL is on PATH, saying WHAT went unchecked.
 require() {
@@ -52,13 +64,15 @@ fi
 # to follow it: the check takes a fifth of a second. A case * matches "/" too.
 protocol=no
 case "$file" in
-  src/* | client/* | extras/joystick/*.js | tools/check_protocol.py) protocol=yes ;;
+  src/* | client/* | extras/joystick/src/* | tools/check_protocol.py) protocol=yes ;;
 esac
 
 # The browser panel's tests: the panel itself, the vectors they share with the
-# host tests, and the firmware they read (about two seconds).
+# host tests, and the firmware they read (about five seconds). Not what npm
+# installed or Vite built.
 panel=no
 case "$file" in
+  extras/joystick/node_modules/* | extras/joystick/dist/*) ;;
   extras/joystick/* | test/vectors/* | src/*) panel=yes ;;
 esac
 
@@ -116,6 +130,7 @@ fail() {
   lines=$(printf '%s\n' "$2" | grep -E "$3" | awk '!seen[$0]++' | head -40)
   [ -n "$lines" ] || lines=$(printf '%s\n' "$2" | tail -30)
   printf '%s\n' "$lines" >&2
+  printf '%s' "$skipped" >&2
   exit 2
 }
 
@@ -127,17 +142,28 @@ if [ "$protocol" = yes ]; then
   printf '%s\n' "$out"
 fi
 
-# The panel's harness runs the real page against a fake DOM; a failed check
-# prints its message indented under the test's name. Stack frames and the
-# assertion's own fields are dropped: the messages already say what differed.
+# The panel's type check, then its harness (Vitest), which runs the real
+# page, built by Vite, against a
+# fake DOM; a failed check prints its message under the test's name. Stack
+# frames are dropped: the messages already say what differed. The tests need
+# the panel's packages, which npm ci installs from its lockfile.
+if [ "$panel" = yes ] && [ ! -d extras/joystick/node_modules ]; then
+  skipped="${skipped}Panel type check and tests skipped after editing $file: extras/joystick
+has no node_modules. Run npm ci there (npm ci --prefix extras/joystick).
+"
+  panel=no
+fi
 if [ "$panel" = yes ]; then
-  require node "Panel tests (node --test extras/joystick/test/)"
-  out=$(node --test extras/joystick/test/ 2>&1) ||
-    fail "Panel tests (node --test extras/joystick/test/) FAILED" \
-      "$(printf '%s\n' "$out" |
-        grep -vE '^[[:space:]]*(at |generatedMessage:|code:|actual:|expected:|operator:|[-+] |[{}]$)')" \
-      '^✖|check\(s\) failed|^    [^ ]|Error|^ℹ (tests|fail) '
-  printf '%s\n' "$out" | grep -E 'checks passed|^ℹ (tests|fail) '
+  require npx "Panel tests (npm test in extras/joystick)"
+  # Strict types first, the panel's and the tests' (about six seconds): the
+  # tests build the page without checking them.
+  out=$(cd extras/joystick && npx --no-install tsc --noEmit 2>&1 && npx --no-install tsc --noEmit -p test 2>&1) ||
+    fail "Panel type check (npm run typecheck in extras/joystick) FAILED" "$out" 'error TS'
+  out=$(cd extras/joystick && npx --no-install vitest run 2>&1) ||
+    fail "Panel tests (npm test in extras/joystick) FAILED" \
+      "$(printf '%s\n' "$out" | grep -vE '^[[:space:]]*(at |❯ .*:[0-9]+:[0-9]+$)')" \
+      'FAIL|Error|[Ee]xpected|Received|Tests +[0-9]'
+  printf '%s\n' "$out" | grep -E '^ +Tests +[0-9]'
 fi
 
 if [ "$clients" = yes ]; then
@@ -154,7 +180,7 @@ if [ "$guard" = yes ]; then
   printf '%s\n' "$out"
 fi
 
-[ "$build" = yes ] || [ "$tests" = yes ] || exit 0
+[ "$build" = yes ] || [ "$tests" = yes ] || finish
 
 PIO="${PIO_BIN:-$HOME/.platformio/penv/bin/pio}"
 if [ ! -x "$PIO" ]; then
@@ -203,4 +229,4 @@ if [ "$tests" = yes ]; then
   printf '%s\n' "$out" | grep -E 'test cases' | tail -1
 fi
 
-exit 0
+finish

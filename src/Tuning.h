@@ -19,7 +19,7 @@ namespace tuning {
 // are rated 3-6 V and the 3S pack gives up to 12.6 V, so 255 drives them at
 // about twice their rating. About 120 keeps them in spec. It stays at 255
 // until the operator decides; see docs/ROADMAP.md. MOTOR_SPEED_LIMIT in
-// extras/joystick/js/protocol.js is the panel's copy, which its simulator
+// extras/joystick/src/protocol.ts is the panel's copy, which its simulator
 // clamps a preview to: change both, or tools/check_protocol.py fails.
 constexpr int MOTOR_SPEED_LIMIT = 255;
 
@@ -27,8 +27,8 @@ constexpr int MOTOR_SPEED_LIMIT = 255;
 // Clients re-send well inside this (the panel every 200 ms), so this is the
 // deadman: a client that crashes or loses its link stops the rover within
 // this window, whatever duration it asked for. SimTarget.COMMAND_DURATION_MAX_MS
-// in extras/joystick/js/sim.js is the panel's simulator's copy, which
-// extras/joystick/test/sim.test.js checks.
+// in extras/joystick/src/sim.ts is the panel's simulator's copy, which
+// extras/joystick/test/sim.test.ts checks.
 constexpr int COMMAND_DURATION_MAX_MS = 1500;
 
 // A held move is rewritten to the motors at least this often, even though the
@@ -60,7 +60,7 @@ constexpr uint32_t CHECK_REST_MS = 400;
 // panel closed, a script that died, the cable's console, which has no
 // disconnect) turns no more wheels, and the one turning stops at its own
 // deadline. Longer than the clients' re-send (REPEAT_MS, 200 ms).
-// CHECK_HOLD_MS in extras/joystick/js/protocol.js is the panel's copy.
+// CHECK_HOLD_MS in extras/joystick/src/protocol.ts is the panel's copy.
 constexpr uint32_t CHECK_HOLD_MS = 1000;
 
 // --- The sonar in manual mode ------------------------------------------------
@@ -68,7 +68,7 @@ constexpr uint32_t CHECK_HOLD_MS = 1000;
 // The furthest either side of straight ahead a client or the pad may aim the
 // sonar (Explorer::SONAR_AIM), in degrees: servo 10 to 170, clear of the
 // servo's end stops, where a cheap servo strains and buzzes. AIM_MAX_DEG in
-// extras/joystick/js/protocol.js is the panel's copy.
+// extras/joystick/src/protocol.ts is the panel's copy.
 constexpr int SONAR_AIM_MAX_DEG = 80;
 
 // --- Control and settings (Control.h, Settings.h) ---------------------------
@@ -78,7 +78,7 @@ constexpr int SONAR_AIM_MAX_DEG = 80;
 // and one ranked above takes over at once. Longer than every client's
 // re-send interval (200 ms: the panel, the pad), so a held stick never loses
 // control between two of its re-sends; short enough that a controller let go
-// hands over within a second. CONTROL_HOLD_MS in extras/joystick/js/protocol.js
+// hands over within a second. CONTROL_HOLD_MS in extras/joystick/src/protocol.ts
 // is the panel's copy.
 constexpr uint32_t CONTROL_HOLD_MS = 1000;
 
@@ -97,7 +97,7 @@ constexpr uint32_t SETTINGS_BROADCAST_MS = 250;
 // Exploration stops a cruise when something in the rover's path is this close
 // (sensor frame), and only starts one when the path is clear beyond GO. The
 // panel colours its scan fan with the same two numbers (STOP_CM / GO_CM in
-// extras/joystick/js/protocol.js).
+// extras/joystick/src/protocol.ts).
 constexpr float EXPLORE_STOP_CM = 25.0f;
 constexpr float EXPLORE_GO_CM = 40.0f;
 
@@ -115,14 +115,14 @@ constexpr int GAMEPAD_PAN_DEG_PER_S = 90;
 constexpr int GAMEPAD_DEADZONE = 20;
 // A held stick is re-sent this often, well inside DEFAULT_MOVE_DURATION_MS,
 // so the rover keeps moving until the stick is released. REPEAT_MS in the
-// panel's js/protocol.js.
+// panel's protocol.ts.
 constexpr uint32_t GAMEPAD_REFRESH_MS = 200;
 // The pad reports continuously while connected. This long without a report
 // means it is gone, and whatever it was driving stops.
 constexpr uint32_t GAMEPAD_SILENCE_MS = 500;
 // A new speed in the same direction is sent at most this often (a new
 // direction goes at once); each costs a four-motor rewrite. STICK_SEND_MS in
-// extras/joystick/js/protocol.js is the panel's copy of the same rule.
+// extras/joystick/src/protocol.ts is the panel's copy of the same rule.
 constexpr uint32_t GAMEPAD_SPEED_CHANGE_MS = 100;
 // The pad's player LEDs, which show the control scheme, are rewritten at most
 // this often. Each write is a Bluetooth send from the loop task, and the
@@ -132,8 +132,8 @@ constexpr uint32_t GAMEPAD_LED_MIN_INTERVAL_MS = 250;
 // --- Network ---------------------------------------------------------------
 
 constexpr uint32_t SERIAL_BAUD = 115200;
-constexpr uint16_t WEBSOCKET_PORT = 81;  // PORT in the panel's js/protocol.js, DEFAULT_PORT in drive.py
-constexpr uint32_t TELEMETRY_INTERVAL_MS = 500;  // TELEMETRY_MS in the panel's js/protocol.js
+constexpr uint16_t WEBSOCKET_PORT = 81;  // PORT in the panel's protocol.ts, DEFAULT_PORT in drive.py
+constexpr uint32_t TELEMETRY_INTERVAL_MS = 500;  // TELEMETRY_MS in the panel's protocol.ts
 // The rover's metrics (protocol::writeMetrics) go out this often.
 constexpr uint32_t METRICS_INTERVAL_MS = 2000;
 constexpr int WIFI_CONNECT_ATTEMPTS = 40;      // x WIFI_RETRY_DELAY_MS, setup() only

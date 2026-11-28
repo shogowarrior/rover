@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "panel",
-      "runtimeExecutable": "python3",
-      "runtimeArgs": [".claude/serve_panel.py", "8766"],
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "extras/joystick"],
       "port": 8766
     }
   ]

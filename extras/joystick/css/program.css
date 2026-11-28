@@ -1,7 +1,7 @@
 /* The Program tab: its toolbar, the block editor and the console under it,
-   and the look's dress for Blockly's own parts. joystick.html links this
-   after looks.css and panel.css, whose tokens it uses; programtab.js and
-   blocks.js set the attributes it keys on.
+   and the look's dress for Blockly's own parts. index.html links this
+   after looks.css and panel.css, whose tokens it uses; programtab.ts and
+   blocks.ts set the attributes it keys on.
 
    The tab is the hands pane, where the Drive tab's dock is (panel.css),
    beside the view or under it: under the top on a phone, scrolling with
@@ -10,7 +10,7 @@
 
 /* --- the Program tab's name, while a program drives the rover -------------- */
 
-/* app.js marks the tab while a program runs on the rover, so that the Drive
+/* app.ts marks the tab while a program runs on the rover, so that the Drive
    tab, where nothing else says so, shows it too. A status dot (panel.css
    draws them all): the tabs are words over the cell's panel (F8), open or
    not, so the dot is green with its halo on either. In the tab's top right
@@ -263,7 +263,7 @@
 
 .programHint[hidden] { display: none; }
 
-/* Clear of the toolbox: down the left (blocks.js's layout, its NARROW
+/* Clear of the toolbox: down the left (blocks.ts's layout, its NARROW
    query negated), or along the top (below). */
 @media not all and (max-width: 600px) and (orientation: portrait) {
   .programHint { left: calc(50% + 60px); }
@@ -334,7 +334,7 @@
   padding-right: var(--s-1);
 }
 
-/* One line, whole on hover (programtab.js titles it): two or three lines
+/* One line, whole on hover (programtab.ts titles it): two or three lines
    of it took the editor's height a run at a time on a phone (the review's
    phones 7). Run's title says the same while Run is off. */
 .programState {
@@ -382,7 +382,7 @@
   .consoleConnect:hover { background: var(--live); filter: brightness(1.1); }
 }
 
-/* Only while the rover is the target and no link is up (app.js). */
+/* Only while the rover is the target and no link is up (app.ts). */
 .consoleConnect[hidden] { display: none; }
 
 /* A phone's Log (below): a quiet pill at the line's end, its count in
@@ -474,7 +474,7 @@
 .programLog li[data-tone="done"] { color: var(--ok); }
 .programLog li[data-tone="stopped"],
 .programLog li[data-tone="failed"] { color: var(--warn); }
-/* The simulator's word (app.js): a bump is worth seeing among the rest. */
+/* The simulator's word (app.ts): a bump is worth seeing among the rest. */
 .programLog li[data-tone="bump"] { color: var(--warn); }
 .programLog li[data-tone="bump"]::before { content: "×"; color: var(--warn); }
 
@@ -592,7 +592,7 @@
 
 /* --- Blockly, dressed for the panel ---------------------------------------- */
 
-/* The theme (blocks.js) colours the workspace, flyout and scrollbars; these
+/* The theme (blocks.ts) colours the workspace, flyout and scrollbars; these
    rules shape what a theme cannot. Blockly puts its menus, tooltips and
    field editors under <body>, so they are styled wherever they appear. */
 
@@ -691,7 +691,7 @@
   .blocklyToolbox:not([layout="h"]) .roverCategory .blocklyToolboxCategoryLabel { line-height: 15px; }
 }
 
-/* Along the top of an upright phone (blocks.js): every category in
+/* Along the top of an upright phone (blocks.ts): every category in
    sight, the pills closer, wrapping to a second row where the editor is
    narrow. A row that scrolled sideways cut one mid-word, faded or not
    ("Lo" at 375 px: the critic's round 2). */
@@ -780,7 +780,7 @@
 }
 
 /* Blockly's scrollbars only while the program runs past the view
-   (blocks.js marks it): on an empty workspace they said there was more to
+   (blocks.ts marks it): on an empty workspace they said there was more to
    see (the review's laptops 14). A drag pans it either way. */
 #programWorkspace[data-overflow="no"] :is(.blocklyScrollbarHorizontal, .blocklyScrollbarVertical) { visibility: hidden; }
 

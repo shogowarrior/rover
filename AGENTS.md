@@ -39,7 +39,10 @@ the bench yet: [docs/bench-checklist.md](docs/bench-checklist.md) is how.
 ~/.platformio/penv/bin/pio run -e car_wire_gamepad     # build with the PS3 gamepad compiled in
 ~/.platformio/penv/bin/pio test -e native              # host-side unit tests, no board needed
 python3 tools/check_protocol.py                        # the clients' copies of the protocol match src/
-node --test extras/joystick/test/                      # the browser panel against a fake DOM, no rover needed
+npm ci --prefix extras/joystick                        # the panel's packages, once (Node 22.12 or later)
+npm test --prefix extras/joystick                      # the browser panel against a fake DOM, no rover needed
+npm run typecheck --prefix extras/joystick             # the panel and its tests, strict TypeScript
+npm run build --prefix extras/joystick                 # the panel as one file: extras/joystick/dist/index.html
 python3 -m unittest discover -s client -p 'test_*.py'  # client/ws.py's recorder, exporter and usage, no rover needed
 ```
 
@@ -107,7 +110,7 @@ that turns that on would start exploring. It also never exits on its own.
 | `client/ws.py` | Listener only: prints what the rover sends, records it in SQLite (`--db`), serves it to Prometheus (`--prometheus`) |
 | `client/recorder.py` | `ws.py`'s SQLite store and Prometheus exporter; standard library only. `client/test_recorder.py` tests it against `test/vectors/`, and `client/test_ws.py` runs `ws.py`'s usage examples that need no rover |
 | `client/rover.ipynb` | Notebook experiments over the same link |
-| `extras/joystick/` | Browser control panel: open `joystick.html` from disk (see below). Two cells at the top hold every control but the open tab's; under them the view (the rover's scan, or a simulator in the rover's place) beside a Drive tab of sticks or a Program tab of block programs. `js/` holds its classes, `app.js` wires them, `test/` runs them in Node |
+| `extras/joystick/` | Browser control panel, TypeScript built by Vite into one file, `dist/index.html`, that opens from disk (see below). Two cells at the top hold every control but the open tab's; under them the view (the rover's scan, or a simulator in the rover's place) beside a Drive tab of sticks or a Program tab of block programs. `src/` holds its modules, `src/app.ts` wires them, `test/` runs them under Vitest |
 | `platformio.ini` | Environments `car_wire`, `car_ota`, `car_wire_gamepad`, `native`; pinned versions |
 | `partition.csv` | Two OTA app slots and no filesystem |
 | `docs/`, `images/` | Wiring, BOM, pinouts, the mecanum table, bench checklist, roadmap; `features.md` (the owner's requested features); `docs/project/`: `handoff.md` (where the work stands, what to work on now) and the Claude Project's goal, instructions and environment script (`setup.md` says where each goes) |
@@ -461,41 +464,63 @@ WebSocket clients alone. `src/Protocol.h` is the reference; in short:
 
 ## The browser control panel
 
-`extras/joystick/joystick.html` opens directly from disk; the rover cannot
-serve it. `partition.csv` holds `nvs`, `otadata` and two 1.8 MB OTA app
+The panel builds to one file, `extras/joystick/dist/index.html`, which opens
+directly from disk; the rover cannot serve it. `partition.csv` holds `nvs`, `otadata` and two 1.8 MB OTA app
 slots, leaves the last 320 KB of the 4 MB flash unallocated, and has no
 SPIFFS or LittleFS partition for web assets. Adding one means a new partition
 table, which only a USB flash can write (OTA never does), so the panel is a
 local file that connects out to `ws://<rover>:81` (the address field takes
 `host` or `host:port`).
 
-Chrome refuses module scripts from `file://`, so the panel is classic
-`<script src>` files loaded in order, sharing one global scope: no modules, no
-bundler, no packages. Its one remote script is Blockly 13.3.0 from
-cdn.jsdelivr.net, for the Program tab: pinned, checked against its hash and
-deferred, so driving never waits for it or depends on it. The panel reads like
-the firmware: small classes in `js/`, each documenting its contract in its
-header, wired by `js/app.js`, the composition root, whose header lists them in
-load order.
+The panel is strict TypeScript, built by Vite. Chrome refuses module scripts
+from `file://`, so the build inlines every module and stylesheet into
+`dist/index.html` (vite-plugin-singlefile), Blockly 13.3.0 among them, from
+npm: the page fetches nothing from the network. Blockly's icons are copied
+beside it, to `dist/blockly-media/`. Blockly starts apart from the rest, once
+the page is up (a dynamic import, `src/blockly.ts`: inlined in the built
+page, but run only then), so driving never waits for it or depends on it.
+`dist/` is not in git: build it again after every update, or the page kept
+there runs an old copy of the protocol; Options, Firmware, says which commit
+the page was built from ("This panel", `__PANEL_BUILD__`, which
+`vite.config.ts` writes from git). `npm run dev` serves the page on
+`http://localhost:8766` as it is edited. `index.html` is the page; an inline
+script in its `<head>` puts the remembered look on before the first paint,
+and another, first in `<body>` because the build puts the stylesheets at the
+end of `<head>`, colours the browser's bar in that look.
+Every version is pinned exactly, in `package.json` and `package-lock.json`,
+as the firmware's are in `platformio.ini`. The panel reads like the
+firmware: small classes in `extras/joystick/src/`, each documenting its
+contract in its header, wired by `app.ts`, the composition root, which
+`main.ts` loads and whose header lists them. The modules named below are
+in that directory.
 
-Every constant mirrored from `src/` is in `js/protocol.js`, except the scan's
-bearings and telemetry keys (`BEARINGS` in `js/scan.js`), the stick mapping,
-its family names and the move names telemetry reports (`js/mecanum.js`), and
-the simulator's own copies (`js/sim.js`). `joy.js` is a vendored third-party
-joystick: leave it unmodified. `test/` runs the real page in Node against a
-fake DOM, WebSocket and clock (`panel.test.js`, the keyboard in
-`keys.test.js`, and the rover's settings, checks, aim, log and graphs in
-`rover.test.js`), and the runner and blocks (`program.test.js`), the
-simulator (`sim.test.js`), the stick mapping (`mecanum.test.js`), the looks'
-tokens and contrast (`looks.test.js`) and a firmware update with its MD5
-(`ota.test.js`) on their own. `test/firmware.js` reads what they check
-against in `src/` and
-`test/vectors/`, `test/css.js` reads the stylesheets as they check them, and
-`test/harness.js` sets the time limit an asynchronous test runs under, so
-one that never ends fails by name.
+Every constant mirrored from the firmware is in `protocol.ts`, except the scan's
+bearings and telemetry keys (`BEARINGS` in `scan.ts`), the stick mapping,
+its family names and the move names telemetry reports (`mecanum.ts`), and
+the simulator's own copies (`sim.ts`). `protocol.ts` also holds the shapes
+of what goes over the link (`Telemetry` and the other frames). `joy.js` is
+a vendored third-party joystick (`vendor/joy.js`, typed by `vendor/joy.d.ts`;
+the build exports its one name): leave it unmodified. `test/` runs the
+page's modules, built once a run into one script (`test/global-setup.ts`),
+in Node against `index.html`'s source in a fake DOM, WebSocket and clock
+(`panel.test.ts`, the keyboard in
+`keys.test.ts`, and the rover's settings, checks, aim, log and graphs in
+`rover.test.ts`), and the runner and blocks (`program.test.ts`), the
+simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
+tokens and contrast (`looks.test.ts`) and a firmware update with its MD5
+(`ota.test.ts`) on their own, and `build.test.ts` builds the shipped page
+with the real `vite.config.ts` and checks what the build does to it (every
+script and style inside, nothing fetched, the order of the scripts the
+first paint needs, Blockly's icons beside it). The test build puts `test/joy-spy.ts` in
+joy.js's place, which records each stick it builds, and `test/blockly-stub.ts`
+in Blockly's, which never loads (or fails to, `loadPage({ blockly: "fails" })`).
+`test/firmware.ts` reads what they check against in the firmware's `src/` and
+`test/vectors/`, `test/css.ts` reads the stylesheets as they check them, and
+`vitest.config.ts` sets the time limit a test runs under, so one that never
+ends fails by name.
 
 The panel holds a move by re-sending it every 200 ms (`REPEAT_MS` in
-`js/protocol.js`), each asking for 400 ms (`MOVE_DURATION_MS`). `REPEAT_MS`
+`protocol.ts`), each asking for 400 ms (`MOVE_DURATION_MS`). `REPEAT_MS`
 must stay well under `MOVE_DURATION_MS`, or a held move stutters
 (`tools/check_protocol.py` holds it to half), and so under the cap. A new
 direction goes out at once, a new speed in the same direction at most every
@@ -522,13 +547,13 @@ chip does, and offers to connect, and after a link goes the scan and the
 readouts keep their last values, dimmed. On the simulator target the view
 is the simulated room.
 
-The Link tells the rover's frames apart by their key (`js/link.js`): a line
+The Link tells the rover's frames apart by their key (`link.ts`): a line
 of its log (`"log"`), its metrics and its settings never reach telemetry's
 listeners, where one with no `mode` blanked the scan and the readouts and
 made the mode unknown, and only telemetry, or a firmware update's reply,
 keeps the link from going stale: the others come at their own paces.
 
-**The keyboard** (`js/keys.js`) takes `client/drive.py`'s keys: W S forward
+**The keyboard** (`keys.ts`) takes `client/drive.py`'s keys: W S forward
 and back, A D strafe, Q E rotate, - and + the speed by 16, Space Stop, T
 Autonomous on or off. A drive key is held as a rotate button is, through the Driver
 (`holdKey()`): it drives from its keydown to its keyup, held by where it is
@@ -550,7 +575,7 @@ simulator's rover turns on Q and E); a keyup always counts. Ctrl, Alt or
 Cmd going down lets go of every held key: macOS sends no keyup for a key
 let go while Cmd is held. So does a context menu opening, which takes the
 keyup without blurring the page. Options lists the keys (a touch screen's
-leaves them out: it has none to press), and `test/keys.test.js` checks
+leaves them out: it has none to press), and `test/keys.test.ts` checks
 them against `drive.py`'s.
 
 The layout is `css/panel.css`'s, on its tokens (type, space, radii) and the
@@ -578,7 +603,7 @@ over Stop (48 px from it at the least, at 320 x 568 and 568 x 320); the
 gear, Stop's one neighbour, only opens Options. Every switch but
 Autonomous (a track and knob) is the same segmented control, words only,
 the chosen segment inverted. Each cell is one line of controls and says as
-much as its width allows: `fitTheTop()` in `js/app.js` measures its
+much as its width allows: `fitTheTop()` in `app.ts` measures its
 `data-fit` steps from the most words to the fewest. The first cell: the chip's address after its word, wherever the
 cell has room for it, measured (`host`); every word; Sim and Auto
 (`short`); its controls closer together (`snug`); the rover's glyph for
@@ -632,7 +657,7 @@ is a press of that Connect that names the address it acts on: "Connect to"
 it, Cancel while connecting, "Reconnect to" it after a lost link, "Try" it
 "again" after a rover never reached, and "Connect to" the field's address
 once that is another. Where the button would cut that short, measured
-(`fitConnect()` in `js/app.js`, `data-fit="verb"`), it says its verb alone
+(`fitConnect()` in `app.ts`, `data-fit="verb"`), it says its verb alone
 and the address takes a line of the card, wrapping anywhere to two lines
 at most, never cut short, so two addresses that start alike never look
 the same. Its Change address opens the
@@ -648,7 +673,7 @@ the Connect beside the Program tab's console line, give way while the
 popover is open, so two Connect buttons never show at once. After its
 word, each in a slot of its own and amber (a glyph alone in a narrow
 cell), the chip also says what needs the operator about the rover while
-nothing else on screen does (`markAlert()` in `js/app.js`): "No motors"
+nothing else on screen does (`markAlert()` in `app.ts`): "No motors"
 while the rover reports that its motor shield did not answer and no scan
 shows (the simulator target, or the view hidden on the Program tab; where
 the scan shows, its fault line says it), and on the simulator target
@@ -668,7 +693,7 @@ tab's File menu from its button (on a phone on its side, from the second
 cell's foot: from its button, in the band beside the cells, it slid under
 them), below the cells, never over them, and none is modal: Stop stays one
 press while one is open, and that press closes it. Each stops short of the
-screen's foot and scrolls inside past it, and `Popover` (`js/popover.js`)
+screen's foot and scrolls inside past it, and `Popover` (`popover.ts`)
 marks the ends with more of it past the edge (`data-more`), which the
 stylesheet fades, so a list cut by a short screen reads as one that
 scrolls.
@@ -726,7 +751,7 @@ short: how fast gives way first, then the clock, and then the move, which
 always goes under about 70 px of room, and how fast with it; where the next preview goes on from
 is in the move's title. The room is picked in the settings, with the rays,
 the trail and the colours' key (the wheels' drag is no longer there:
-`releasedDrag` stays in `js/sim.js` as calibration); the room takes the
+`releasedDrag` stays in `sim.ts` as calibration); the room takes the
 rest of the view, and a view too short for the room shows the row alone.
 The view's size is the shell grid's, never its content's (size
 containment): a fault, the connect card, the readouts, the line saying who
@@ -734,7 +759,7 @@ has control, the log's drawer or a switch of target only trade height
 inside it, so none of them can grow its row and move the dock under a
 held stick.
 
-At the view's top on the rover target, a line (`#heldBy`, `js/heldby.js`)
+At the view's top on the rover target, a line (`#heldBy`, `heldby.ts`)
 says "The pad has control" (or "The USB console has control"), amber on
 the amber tint, while telemetry's `control` names one of them, the
 rover's reported priority ranks it above WiFi (before a settings frame,
@@ -747,11 +772,11 @@ again with each telemetry frame. It says what that means and that Stop still sto
 most, and takes its height from the scan's card.
 
 **The log and the graphs.** Log, at the readouts' far end, opens a drawer
-under the scan's card (`#roverLog`, `js/roverlog.js`), on the rover target
+under the scan's card (`#roverLog`, `roverlog.ts`), on the rover target
 alone, sharing the view's height with the card, the larger part its own:
 the fan thins out as it shrinks, as on any short view. While the drawer is
 closed Log counts the warnings that came meanwhile. `RoverHistory`
-(`js/history.js`) keeps, in memory only, the rover's last 500 lines of log,
+(`history.ts`) keeps, in memory only, the rover's last 500 lines of log,
 each once by its `seq` (the rover resends every line it holds as a client
 connects; a Clear is remembered, so a link that comes back does not bring
 the lines back), and for the last 10 minutes telemetry sampled at most once
@@ -765,7 +790,7 @@ downloads a `.jsonl` of every line and sample by when it arrived, one
 `{"at": <ms since 1970>, "frame": <as received>}` a line, which
 `client/recorder.py`'s `import_lines()` reads
 (`ws.py --db ... --import FILE --no-listen`).
-`RoverGraphs` (`js/graphs.js`) draws the loop rate, the free heap and the
+`RoverGraphs` (`graphs.ts`) draws the loop rate, the free heap and the
 WiFi signal from the metrics, and the chip's temperature and the front
 distance from telemetry, each a row of inline SVG with its latest value
 and its range, the line in `--live`, broken where nothing came for 3.5 of
@@ -839,7 +864,7 @@ sums each layout's budget, from the viewport alone (`--stick`), over dock
 rows of fixed height. The editor refits as its box changes size, which
 Blockly does only for a window's resize. No ancestor of either stick may
 be positioned, transformed, filtered or contained: joy.js places a touch by
-its canvas's offsetParent, and `panel.test.js` reads every stylesheet for
+its canvas's offsetParent, and `panel.test.ts` reads every stylesheet for
 it. Any move of a stick's box on the screen while it is held lets go of
 that stick: a thumb resting where it was would otherwise steer the moved
 stick another way. A window resize or a turned phone lets go at once; a
@@ -868,17 +893,18 @@ its scheme. joy.js sizes its canvas once, as it is built, so when the
 boxes settle at a new size (a turned phone's, say) the Driver builds the
 sticks again; it paints them once too, so it builds them again when the
 look changes, in the new look's `--live`, `--stick-rim` and `--stick-ring`
-(`js/drive.js`), letting go of a held stick first. A look picked while the
+(`drive.ts`), letting go of a held stick first. A look picked while the
 Drive tab is hidden is drawn as the tab is shown, before a press can land.
 
 **The look.** The page's colours are `css/looks.css`'s (and the rover's
 parts', `css/rover.css`, on the same tokens): six looks, three
 themes (Console, the default, Field and Blueprint) in Dark and Light, worn
 as `<html data-look>`. The gear, at the end of the top's second cell,
-opens Options (the rover's settings first, below), where `js/look.js` offers a Dark | Light toggle that keeps
+opens Options (the rover's settings first, below), where `look.ts` offers a Dark | Light toggle that keeps
 the theme and a tile per theme that keeps the flavour, and remembers the
-look; it loads in `<head>`, so the page is drawn in that look from the
-first paint, and paints the browser's bar (`theme-color`) then too. Every
+look. `index.html`'s inline scripts put the remembered look on and paint
+the browser's bar (`theme-color`) before the first paint, and `look.ts`
+checks that look as the module starts. Every
 look keeps four
 signal hues, each with one job: blue (`--live`) for the operator's own
 controls (the knob, the slider, focus, Connect, Run, and Autonomous's
@@ -897,18 +923,18 @@ well as lighting it. The popover is not modal: Stop stays one press while
 it is open. What takes a colour as a plain value (joy.js's canvas,
 Blockly's theme, the browser's bar) is given it again on a change, through
 `lookToken()`; everything else follows through `var()`. A new colour is a
-token in every look, never a literal: `test/looks.test.js` fails a
+token in every look, never a literal: `test/looks.test.ts` fails a
 stylesheet that writes one, a token missing from a look, a pairing in its
 contrast audit that falls short, a teal among a look's greens and tints as
 drawn on their grounds or among the block colours, which the owner turned
 down, and a stylesheet that fades a colour out over a ground it cannot
 know (a faint green over a blue ground mixes to teal). The audit is a
 hand-kept list, so a rule that paints a token on a new surface adds its
-pairing. The blocks' `PALETTE` (`js/blocks.js`) is the one set of
+pairing. The blocks' `PALETTE` (`blocks.ts`) is the one set of
 colours the same in every look.
 
 **The scheme toggle**, Normal | Advanced in the top's second cell
-(`js/scheme.js`), shows only what telemetry reports, never what it asked
+(`scheme.ts`), shows only what telemetry reports, never what it asked
 for. On the simulator target it is the simulator's instead (below). It is
 never greyed out for want of a link, which the owner read as broken: until
 a frame names a scheme (no link yet, connecting, or a link that went)
@@ -940,7 +966,7 @@ translate stick, a held rotate button and a running program carry on. A
 family chosen under a held pivot stick re-steers it at once, as on the
 gamepad.
 
-**The Autonomous toggle** (`js/autotoggle.js`), a switch in the top's
+**The Autonomous toggle** (`autotoggle.ts`), a switch in the top's
 first cell after Rover | Simulator, the other cell from Stop, is on while the target
 explores, as telemetry reports it (the simulator's mode on the simulator
 target, `AutoToggle.bind()`), never as asked. A press turns it the other
@@ -969,10 +995,10 @@ retries it at once, the second press once the switch shows off (a frame,
 up to half a second): pressed before then, it is a STOP.
 
 **The target switch**, Rover | Simulator, first in the top's first cell on
-every layout and both tabs, is a `TargetSwitch` (`js/targetswitch.js`) for
+every layout and both tabs, is a `TargetSwitch` (`targetswitch.ts`) for
 the whole page: what the Drive tab's controls drive, and what a program
 runs on. On the simulator the Driver sends to it
-in the Link's place (`driven` in `js/app.js`), through the same arbitration,
+in the Link's place (`driven` in `app.ts`), through the same arbitration,
 re-sends and deadlines, and no move the Drive tab makes reaches the rover.
 Stop stops a connected rover too, first, so nothing the simulator does can
 keep it from the rover. Autonomous there takes the simulated rover's mode
@@ -1001,7 +1027,7 @@ above), holds Run (Run on rover, or Preview; on the rover "Run" alone at
 the narrowest, its title saying the rest), Stop program (neutral, never red,
 and never shortened: it ends the program, and sends STOP only if the
 program was driving, where the top's Stop always stops the rover), the
-File menu, and the View toggle (`js/programtab.js`), quiet whether pressed
+File menu, and the View toggle (`programtab.ts`), quiet whether pressed
 or not, which shows or hides the view pane on this tab alone: hidden, the
 pane is gone, no strip left behind, and the editor takes its room. The
 view starts shown where the screen has room for both (a wide screen, or a
@@ -1037,10 +1063,10 @@ program runs the Program tab's corner says so, on either tab: a pulsing
 green dot for a run on the rover, and a still, hollow green ring for a
 preview (`data-running`), whose title says that any drive press takes
 over. Its commands are paced (`COMMAND_GAP_MS` and `REPEAT_GAP_MS` in
-`js/program.js`), so no loop floods the rover; it acts only on fresh
+`program.ts`), so no loop floods the rover; it acts only on fresh
 readings, and never takes no echo for a clear way; every loop yields. Its
 limits on a drive, a drive-until and a wait are `ProgramRunner`'s
-(`js/program.js`). The compiled code runs with the page's globals in
+(`program.ts`). The compiled code runs with the page's globals in
 reach, so a program loaded from anywhere goes through
 `RoverBlocks.sanitize()`, which drops block ids, and `RoverBlocks.harden()`
 keeps comments out of the code. On the rover, Run asks first when the editor
@@ -1053,18 +1079,18 @@ saved value it does not offer, so a saved pivot would drive forward. A program's
 the Driver raises no event for them. The tab's File menu holds the
 examples, Import, Export and Clear; loading an example or importing over a
 program, and Clear, ask first too. Every question the panel asks goes
-through `AskDialog` (`js/ask.js`), in the page's one `<dialog>`, never
+through `AskDialog` (`ask.ts`), in the page's one `<dialog>`, never
 `window.confirm()`, `alert()` or `prompt()`: desktop Chrome blurs the window
 as its own dialog closes, and the blur stopped the run just confirmed; the
 desktop app's browser pane dismisses native dialogs unseen. Blockly's own
 questions (deleting every block, or a variable in use) go through it too
-(`app.js`), with Cancel focused; only its prompts for a variable's name (new
+(`app.ts`), with Cancel focused; only its prompts for a variable's name (new
 or renamed), which need a text field, and its note that a name is taken stay
 Blockly's own in-page dialogs. The link's popover, the File menu, the
-simulator's settings and Options share `Popover` (`js/popover.js`).
+simulator's settings and Options share `Popover` (`popover.ts`).
 
 **The rover's settings** are the first section of Options, Rover
-(`js/roversettings.js`): where manual mode points the sonar (Sweep | Front
+(`roversettings.ts`): where manual mode points the sonar (Sweep | Front
 | Aim, and while it aims the Aim slider, the rover's left at its left end,
 its value the aim's negative, the angle in words beside it), the pad (On |
 Off, and what telemetry says of it: connected, waiting, or "This build has
@@ -1093,7 +1119,7 @@ settings belong to the link they came over.
 stand, since its checks ping the sonar at five bearings, turn each wheel
 alone, then drive it forward, sideways and round in four short moves, and
 run only while this panel stays open and in front. On a yes, `Checks`
-(`js/checks.js`) has the Driver hold them as it holds a move
+(`checks.ts`) has the Driver hold them as it holds a move
 (`Driver.runChecks()`): `RUN_CHECKS` (20) at once and again every
 `REPEAT_MS`, well inside the rover's `CHECK_HOLD_MS` (1 s,
 `tools/check_protocol.py` holds `REPEAT_MS` to half of it), without which
@@ -1121,12 +1147,13 @@ firmware's wheel table with ideal mecanum kinematics, `MOTOR_SPEED_LIMIT`, the
 old as the rover's) and telemetry every 500 ms. It does not model exploring,
 wheel slip, inertia, motor lag, the sonar's beam width, or temperature, phase
 and halt. The numbers that describe this rover are estimates, in the
-calibration block of `js/sim.js` with how to measure each.
+calibration block of `sim.ts` with how to measure each.
 
 ## Firmware updates over the link
 
 The panel's Options (the gear) has a Firmware section after Keys: the
-build the rover runs, Choose for a `firmware.bin`, an OTA password field,
+build the rover runs, the commit the panel itself was built from, Choose
+for a `firmware.bin`, an OTA password field,
 Update and Cancel, a progress bar and a status line, which says why Update
 is off while it is ("Connect to the rover first.") and an update's result
 until the next file is chosen. It is the panel's own
@@ -1168,7 +1195,7 @@ one OTA password `config.h` may set, which the panel's updates need.
   keep out a determined one: a sandboxed frame's Origin is `null`, like a
   file's. That is why updates need the password. Clients that are not
   browsers send no Origin.
-- **The panel** (`js/firmware.js`, with `js/md5.js`) offers Update only on a
+- **The panel** (`firmware.ts`, with `md5.ts`) offers Update only on a
   live link, with telemetry naming the running firmware, and a file that is
   an ESP32 app image (its first byte 0xE9 and the app description's magic
   at byte 32). It stops a program running on the rover first, gives up on
@@ -1286,8 +1313,8 @@ operator passes one to an upload instead.
   them), autonomy thresholds in `ExploreParams`, pins in `Pins.h`. A value a
   client mirrors names its copy in a comment, and `tools/check_protocol.py`
   checks the copy. The panel simulator's copies in
-  `extras/joystick/js/sim.js` (the wheel table, the sweep timing, the
-  command duration cap) are checked by `extras/joystick/test/sim.test.js`
+  `extras/joystick/src/sim.ts` (the wheel table, the sweep timing, the
+  command duration cap) are checked by `extras/joystick/test/sim.test.ts`
   instead.
 - Optional features are switches in `Features.h`, not commented-out code, and
   every setting keeps compiling (CI builds `car_wire_gamepad` for the gamepad

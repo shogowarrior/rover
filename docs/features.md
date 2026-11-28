@@ -19,7 +19,10 @@ comments of 2026-11-05 again and replaces the layout F3 to F3j built: two
 cells at the top and two panes under them. F3's entries stay as the
 history of how the panel got there. The owner's question of 2026-11-28,
 whether a finer sonar sweep would be better, is
-[F10](#f10-a-finer-sweep-when-exploring), done.
+[F10](#f10-a-finer-sweep-when-exploring), done; its panel half, the panel
+in TypeScript on well-kept libraries, an installable PWA, and simple UI
+improvements, is [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements),
+under way.
 [project/handoff.md](project/handoff.md) says where the
 project stands and how a thread starts; this file is the goal's detail.
 
@@ -249,7 +252,7 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
 | think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
-| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | The thread moving the panel to TypeScript and Vite |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the PWA and libraries, then the UI improvements, next |
 | i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
 | and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
 
@@ -259,10 +262,10 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
    ([F3f](#f3f-consistency-rules)) into this file, and send it to the owner
    with the questions (see above).
 2. **Done.** Shared parts first, each with its tests: the in-page ask dialog
-   in place of every `window.confirm()` (`AskDialog`, `js/ask.js`), one
+   in place of every `window.confirm()` (`AskDialog`, `ask.ts`), one
    menu/popover helper shared with the simulator's settings popover
-   (`Popover`, `js/popover.js`), and a target switch class (`TargetSwitch`,
-   `js/targetswitch.js`).
+   (`Popover`, `popover.ts`), and a target switch class (`TargetSwitch`,
+   `targetswitch.ts`).
 3. **Done.** [F2](#f2-file-actions-in-one-menu): it shortens the Program
    toolbar, which was what held the right column narrow.
 4. **Done.** [F3](#f3-one-layout-for-both-tabs) and F3a to F3e: one
@@ -335,7 +338,7 @@ on.
 
 - No ancestor of a stick canvas may be positioned, transformed, filtered or
   contained, and nothing above a held stick may change height
-  (`panel.test.js` reads every stylesheet for the first).
+  (`panel.test.ts` reads every stylesheet for the first).
 - Stop is one press, always visible, in the same place on both tabs, and
   always sends STOP. Autonomous, Run, Stop program and the target switch stay
   one visible press too.
@@ -347,8 +350,10 @@ on.
   ([F8](#f8-two-cells-at-the-top-two-panes-below)); on the simulator
   target it shows and sets the simulator's own scheme and sends nothing.
 - Every new way to lose control comes with its failsafe in the same change.
-- Classic scripts from `file://`, no modules or packages; each new class is
-  named in `js/app.js`'s header.
+- The page opens from disk (`dist/index.html`, one file, built by Vite) and
+  fetches nothing; strict TypeScript modules in `extras/joystick/src/`, each
+  new one named in `app.ts`'s header ([F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements);
+  until then, classic scripts from `file://`, no modules or packages).
 - Never delete a feature; consolidate rather than copy (shared helpers, one
   template for production and tests).
 
@@ -357,11 +362,11 @@ on.
 **Asked:** "add simualtor for the drive mode also so we can see how the
 controls work. just like the simulator for program (in blockly)."
 
-**Today.** Only the Program tab has one. `js/app.js` builds one `SimTarget`
+**Today.** Only the Program tab has one. `app.ts` builds one `SimTarget`
 drawn by one `SimView` in `#simSlot`, and one `TargetSwitch`
-(`js/targetswitch.js`), drawn as the Program toolbar's Rover | Simulator
+(`targetswitch.ts`), drawn as the Program toolbar's Rover | Simulator
 switch (`#programTarget`), picks where Run goes.
-The Drive tab's controls feed only the `Driver` (`js/drive.js`), which sends
+The Drive tab's controls feed only the `Driver` (`drive.ts`), which sends
 through the Link; `SimTarget` offers only the program target API (hold,
 release, stop, explore) and has no public raw command. The Drive tab has no
 room reserved for a view.
@@ -377,7 +382,7 @@ input.
 
 **Proposal.** One Rover | Simulator switch for the whole page, in the header
 row beside Normal | Advanced: the `TargetSwitch` moved there, under one
-storage key read once from the old `rover.programTarget`. In Simulator mode `app.js`
+storage key read once from the old `rover.programTarget`. In Simulator mode `app.ts`
 gives the Driver a sink in place of the Link: an adapter whose
 `send({move, speed, duration})` calls a new public `SimTarget.command()` that
 mirrors `Rover::command` (STOP stops, RESUME_AUTONOMOUS explores, an unknown
@@ -422,10 +427,10 @@ the stick (no room).
   Simulator, or fold away like the Program tab's? *(default: replace the fan;
   the readouts stay)*
 
-**Tests.** Extend `sim.test.js`'s "a preview never sends: a spy link, socket
+**Tests.** Extend `sim.test.ts`'s "a preview never sends: a spy link, socket
 and driver see nothing" and "in the page, a preview sends nothing over the
 real, open Link" to driving; update the Program-tab target tests in
-`panel.test.js` for the moved switch and its storage key. New: in Simulator
+`panel.test.ts` for the moved switch and its storage key. New: in Simulator
 mode the stick and rotate buttons send nothing over an open Link while Stop
 still does; a switch under a held stick or rotate button sends one STOP to
 the old target; playback is held at 1x; with a preview running, a stick press
@@ -574,7 +579,7 @@ visible control, for the reasons in
 - Should the simulator's 1x/2x/4x become a dropdown? *(default: only in a
   narrow view)*
 
-**Tests.** Keep the toolbar ids on the menu items (`panel.test.js`'s toolbar
+**Tests.** Keep the toolbar ids on the menu items (`panel.test.ts`'s toolbar
 and offline file-tool tests). Extend "program: Run asks in the page, so a run
 the operator confirmed drives on", whose stand-in `confirm` must never be
 called, to Clear, Import and Examples. New: the menu opens and closes on
@@ -615,10 +620,10 @@ stuff all over the place."
 
 **Binding rules.** AGENTS.md describes the current wide layout (two column
 widths, Stop under the controls) and must be rewritten with it. `--stick`
-budgets the Drive column, and the Driver (`js/drive.js`) builds the stick
+budgets the Drive column, and the Driver (`drive.ts`) builds the stick
 again whenever `--stick` changes (joy.js sizes it only once), so it must
 stay a function of the viewport only. The stick-ancestor,
-landscape-fault, landscape-caveat and token checks in `panel.test.js` all
+landscape-fault, landscape-caveat and token checks in `panel.test.ts` all
 bind. Layout has no Node test: measure it in a browser.
 
 **Proposal.** One `--rail` width for both tabs, used by every part of the
@@ -683,7 +688,7 @@ modestly; Stop stays the most prominent)*
 **Done when**, measured at 1280 and about 1600 px on both tabs, Stop's cell
 lies under the left pane and Autonomous's under the right column, both 56 px
 tall, Stop still the most prominent control; the phone bar is unchanged; and
-`panel.test.js`'s Stop tests (always sends STOP, on every tab, named apart
+`panel.test.ts`'s Stop tests (always sends STOP, on every tab, named apart
 from Stop program) pass.
 
 **Done** (step 4). Stop starts at the left pane's edge, 480 px wide at every
@@ -777,7 +782,7 @@ rover? *(default: stay at all times, with the empty state)*
 **Done when** with no rover connected the right column shows the empty
 state at the same width as with a link, on both tabs and at every width,
 and the Move and Chip readouts (and Phase while the rover explores) never
-leave the screen. `panel.test.js`
+leave the screen. `panel.test.ts`
 gains a test for the empty state; its tests for a new link starting from
 nothing and a lost link keeping the dimmed scan still pass.
 
@@ -852,7 +857,7 @@ above and below the room; the Corridor fills about an eighth of the height.
 **Binding rules.** `#simSlot` stays a definite box the simulator fills.
 Below about 300 px the view no longer fits its own controls. Dragging and
 the arrow-key nudges work in world axes; a rotated view must rotate them too
-(`sim.test.js` "the view: a bearing to the rover's left reads, and is drawn,
+(`sim.test.ts` "the view: a bearing to the rover's left reads, and is drawn,
 on its left"). Blockly
 needs width for its toolbox and flyout.
 
@@ -873,10 +878,10 @@ portrait pane remains.
   more, under the editor on shorter ones, where under the view it left the
   room a strip; first "under the simulator on wide screens")*
 
-**Tests.** `sim.test.js`'s view tests (drag, the turn handle, "the view: a
+**Tests.** `sim.test.ts`'s view tests (drag, the turn handle, "the view: a
 bearing to the rover's left reads, and is drawn, on its left", pause, bump
 marks, frames), plus a new one that SimView sets `--room-aspect` for each
-room; `panel.test.js`'s `#simSlot` placement tests.
+room; `panel.test.ts`'s `#simSlot` placement tests.
 
 **Done when**, for each of the four rooms at 1280 and about 1600 px on the
 Program tab (and on the Drive tab once F1 lands), the room fills its stage's width or height with no empty band above
@@ -1069,7 +1074,7 @@ report ADVANCED. A preview never asks.
 **Binding rules.** On the rover target the toggle shows only what telemetry
 reports, and its message is configuration. Never filter the motion menu by scheme: Blockly
 quietly puts the menu's first choice, MOVE_FORWARD, in place of a saved value
-the menu does not offer (`blocks.js`), so a saved pivot would become a drive
+the menu does not offer (`blocks.ts`), so a saved pivot would become a drive
 forward.
 
 **Proposal.**
@@ -1093,10 +1098,10 @@ forward.
 until telemetry names a scheme", "schemes: Advanced sends one
 {"scheme":"ADVANCED"} and nothing else, and the rover explores on",
 "schemes: the family selector is offered under ADVANCED only; corner hints
-under a pivot family"), the Run-question tests, `sim.test.js` "the preview reports the rover's scheme; nothing of its own
+under a pivot family"), the Run-question tests, `sim.test.ts` "the preview reports the rover's scheme; nothing of its own
 reaches the page" (which F3g changes: in Simulator mode the simulator's
 scheme reaches the toggle, and follows the rover's only at the start),
-and `program.test.js`'s motion-menu tests. New: bound to the simulator, the
+and `program.test.ts`'s motion-menu tests. New: bound to the simulator, the
 toggle works with no link and sends nothing over the Link.
 
 **Done when** Normal | Advanced can be switched on both tabs with no rover
@@ -1130,7 +1135,7 @@ Advanced, and the warning already says it. Checked in a headless browser
 with Blockly 13.3.0: the Mecanum tour's eight pivots warn under NORMAL on
 either target and under no other scheme, and nothing reaches the Link.
 
-The tests named above pass, `sim.test.js`'s now named for the rover target.
+The tests named above pass, `sim.test.ts`'s now named for the rover target.
 New ones hold the toggle on the simulator with no rover, the start from the
 rover's scheme, a pending request across a switch, the editor told the
 target's scheme, the editor's marks on a stand-in workspace (a pivot in a
@@ -1155,7 +1160,7 @@ right-stick fields), so neither controller has a second working stick today.
 only if neither has a positioned or contained ancestor. The box-move and
 resize rules, and "nothing above the stick changes height while held", apply
 to both sticks. A mapping shared with the pad lives in `Kinematics`,
-`js/mecanum.js` and `test/vectors/stick_moves.json`, and a pad change runs
+`mecanum.ts` and `test/vectors/stick_moves.json`, and a pad change runs
 the `car_wire_gamepad` build and the hardware-safety-reviewer. `--stick`
 budgets one stick, and the fake DOM finds one canvas. On an upright phone the
 stick is 112 to 236 px by the screen's height (about 202 px at 375 x 812), so
@@ -1167,7 +1172,7 @@ floors they take most of it.
   held upright) and under both schemes, the ones NORMAL cannot use shown
   disabled, never hidden;
 - every stick's moves from the one shared mapping, `moveForStick(x, yUp,
-  family)` in `js/mecanum.js` and `kinematics::moveForStick` in the firmware,
+  family)` in `mecanum.ts` and `kinematics::moveForStick` in the firmware,
   with the `PIVOT` and `PIVOT_SIDEWAYS` families, tested against
   `test/vectors/stick_moves.json`;
 - the panel's and the pad's controls listed side by side in the README's
@@ -1201,7 +1206,7 @@ reaches the same pivots with L1 or R1 held).
 **Tests.** The stick, touch and rotate arbitration tests, `setFamily`
 re-steering, the resize/refit/box-move tests, the stick-ancestor check (both
 canvases), the quadrant and scheme-flip tests, `fake-dom.js` (a second canvas
-and joy.js capture); `mecanum.test.js` and the vectors if the mapping is new;
+and joy.js capture); `mecanum.test.ts` and the vectors if the mapping is new;
 `test_kinematics` and `test_gamepad` if the pad changes.
 
 **Done when** every layout shows both sticks and the same controls under both
@@ -1358,7 +1363,7 @@ asked the rover to explore, lit while it did.
 - there is no foot bar on a wide screen: the height it and the header's
   second row took goes to the sticks, the view and the Program tab.
 
-**Autonomous is a toggle** on every layout (`js/autotoggle.js`): on while
+**Autonomous is a toggle** on every layout (`autotoggle.ts`): on while
 the target explores, as telemetry reports it, and a press turns it the
 other way: pressed while off it sends RESUME_AUTONOMOUS, pressed while on
 STOP, each a press as before, and a program it stops says Autonomous was
@@ -1446,7 +1451,7 @@ deferred)*
 
 **Tests.** `test/test_gamepad` for Cross (an edge, like START, that stops an
 exploring rover and switches to manual), the `car_wire_gamepad` build and
-the hardware-safety-reviewer; `panel.test.js` for the keys (each drives
+the hardware-safety-reviewer; `panel.test.ts` for the keys (each drives
 through the Driver, a held key re-sends and its release sends one STOP, the
 keys are ignored in the places above, blur and a hidden page stand them
 down; with Autonomous or Run focused, space sends exactly one STOP and
@@ -1513,7 +1518,7 @@ stopped. The hardware-safety review of Cross found nothing; it noted that
 a pad silent for 500 ms forgets a hold through Cross, as it does a scheme
 change's.
 
-Tests: `test/keys.test.js`, 20 tests, among them the table checked against
+Tests: `test/keys.test.ts`, 20 tests, among them the table checked against
 `drive.py`'s `KEYS`, each key held, re-sent and let go, repeats, the last
 press winning over a rotate button and a stick, Space and T on both tabs and
 with a button focused, every place a key is left alone, the modifiers, blur,
@@ -1549,9 +1554,10 @@ on each change, and a script holds every look to WCAG AA.
   replaced the teal colours and the six tiles with a Dark | Light toggle
   and a tile per theme.
 - Every colour is a token in `css/looks.css`, one block per look, keyed by
-  `data-look` on `<html>`. `js/look.js` loads in `<head>` and puts on the
-  remembered look (`rover.look` in localStorage, prefixed because Chrome
-  gives every `file://` page one storage origin). A storage that throws, or
+  `data-look` on `<html>`. The remembered look goes on from `<head>`
+  (since F11 by an inline script in `index.html`, which `look.ts` checks as
+  the module starts): `rover.look` in localStorage, prefixed because Chrome
+  gives every `file://` page one storage origin. A storage that throws, or
   an id no look has, gives the default.
 - The gear (`#options`) in the header opens Options (`#optionsPanel`), the
   tiles under Theme. On an upright phone narrower than 440 px, and on a
@@ -1569,9 +1575,10 @@ on each change, and a script holds every look to WCAG AA.
   joy.js's stick (built again, letting go of a held stick first as a scheme
   change does: one STOP only if it was driving, and its caption asks for a
   fresh press), Blockly's theme and the browser's `theme-color`, which
-  `look.js` paints in `<head>`, with the first paint. The stick's knob
+  is painted before the first paint too (since F11 by a script first in
+  `index.html`'s `<body>`, once the stylesheets are in). The stick's knob
   shades toward a rim of its look's own (`--stick-rim`): Console Dark's was
-  the one `drive.js` gave joy.js before (`#1c1e21`), and a light look's its
+  the one `drive.ts` gave joy.js before (`#1c1e21`), and a light look's its
   dark teal, where the case colour had faded the knob into its well; since
   [F7](#f7-darker-looks-and-a-dark--light-toggle) every look's rim is a dark
   blue (Console Dark's `#1d3f73`). A
@@ -1579,7 +1586,7 @@ on each change, and a script holds every look to WCAG AA.
   shown.
   Where no look can be read (`css/looks.css` missing), the stick takes
   joy.js's own colours, and Stop still works.
-- `test/looks.test.js` holds every look to the same tokens, fails a colour
+- `test/looks.test.ts` holds every look to the same tokens, fails a colour
   written into any other stylesheet, and holds each pairing of ink and
   surface in its audit (a hand-kept list: a new pairing adds its row) to its
   contrast: text 4.5:1, marks 3:1, quiet marks 1.1:1, and Field's ink 7:1
@@ -1605,11 +1612,11 @@ on each change, and a script holds every look to WCAG AA.
 - Its service worker and module scripts, and the lessons that came with
   them: the panel is classic scripts opened from `file://`.
 
-**Tests.** `test/looks.test.js` as above; `panel.test.js` for the tiles,
+**Tests.** `test/looks.test.ts` as above; `panel.test.ts` for the tiles,
 the remembered look and its fallbacks, the popover staying non-modal with
 Stop one press, a look change under a held stick, on a hidden tab and
 mid-program, the block editor built in the look and repainted, and the
-panel with no look to read; `program.test.js` for Blockly's theme, built
+panel with no look to read; `program.test.ts` for Blockly's theme, built
 from the look in force (two stand-in looks) under one name.
 
 **Checks for the owner,** which need a real screen: the six looks on a
@@ -1690,7 +1697,7 @@ it already holds:
 **Tests.** `test/test_firmware_update` (the rules: one owner, the password,
 stand-down and rest, motion, silence, cancel, fragments, sizes, the image
 check, the restart), `test_protocol` (the messages and the telemetry key)
-and `test_rover` (`atRest()`); the panel's `ota.test.js` (MD5 against RFC
+and `test_rover` (`atRest()`); the panel's `ota.test.ts` (MD5 against RFC
 1321 and Node's, the Link, when Update is offered, an update end to end,
 the password, every way one ends, the restart, a program stopped);
 `tools/check_protocol.py` checks the panel's copies of the names and that
@@ -1739,7 +1746,7 @@ set, a tile per look.
   to an SVG shape), the simulator's clear rays fade in `--ok-body` too, a
   running program's halo breathes in its own tint, the running block is
   edged in green with no glow, and the chosen toolbox category is ringed
-  in the ink on a raised ground, not tinted. `looks.test.js` holds
+  in the ink on a raised ground, not tinted. `looks.test.ts` holds
   every look's greens, as drawn on their grounds, and every block colour
   out of the teal hues, and fails a stylesheet that fades a colour out. Its one job is split in two, so each
   hue has one: blue (`--live`) for the operator's own controls (the knob,
@@ -1765,7 +1772,7 @@ set, a tile per look.
   explores. On a phone on its side, where the pills drop their lamps to
   fit, Link and Motors OK keep theirs.
 - The Program tab's motion blocks were teal too (`PALETTE.motion` in
-  `js/blocks.js`, the same in every look): they are a dusky rose
+  `blocks.ts`, the same in every look): they are a dusky rose
   (`#805362`), 10 or more (CIEDE2000) from every other category in normal
   vision and under simulated protanopia and deuteranopia, where the teal
   fell to 7 and an olive tried in review to 2 (it looked like control's
@@ -1775,7 +1782,7 @@ set, a tile per look.
   in force. The toggle keeps the theme and a tile keeps the flavour. Every
   look keeps its id, so a look remembered before this change still
   applies.
-- `test/looks.test.js`'s audit takes in the new pairings: the chosen
+- `test/looks.test.ts`'s audit takes in the new pairings: the chosen
   segment's word, the edges on the case and on a card, blue and green as
   text and as marks, green's own word on its fill, and the scan's rover
   dot on its haze. Its rows for the knob at the smallest and the largest
@@ -1789,7 +1796,7 @@ dark (it must hold as text on white), and amber and red come close in a
 light look, as before: for a protanope, and as text for a deuteranope. A no-echo wedge is full length at
 2.5:1, as before.
 
-**Tests.** `panel.test.js`: the toggle and the tiles in the popover with the
+**Tests.** `panel.test.ts`: the toggle and the tiles in the popover with the
 look in force shown, the toggle keeping the theme and a tile the flavour,
 the tiles previewing the flavour in force, a remembered look restored,
 whatever is filled in `--chosen` written in `--on-chosen` (disabled and
@@ -1800,8 +1807,8 @@ words a size down where a chip is narrowest, the running dot in its
 chip's corner on a phone, the clear wedge drawn open in `--ok-body`,
 gliding in its fill's opacity too, and grey by its colours once the link
 goes, Blockly's flyout button in the look's ink, the chosen toolbox
-category ringed in it; `sim.test.js`: each ray's zone, a near one heavy,
-a clear one and its key in `--ok-body`; `looks.test.js`: the
+category ringed in it; `sim.test.ts`: each ray's zone, a near one heavy,
+a clear one and its key in `--ok-body`; `looks.test.ts`: the
 audit above, Autonomous lit on the bare bar of a phone on its side, no
 teal drawn in any look or block, no stylesheet fading a colour out over
 its ground, and the motion blocks apart from every category for a
@@ -2013,7 +2020,7 @@ panel", says how each part works; this says what changed and why.
   simulator strip and fold; the icons in the tabs' and switches' segments;
   `--on-ok`, which only the mode pill used; and the wheels' drag in the
   simulator's settings, which no row of the wheel table needs
-  (`releasedDrag` stays in `js/sim.js`, calibration).
+  (`releasedDrag` stays in `sim.ts`, calibration).
 
 **Where the build differs from the spec, and why.** The critic's two
 rounds of screenshots, at twelve sizes from 320 x 568 to 1440 x 900, and
@@ -2078,7 +2085,7 @@ two reviews of the result by phone, tablet, laptop and code, led to these:
 | so much wasted space on this and the right most pane whatever that is for. | The right-most pane, the rail, is gone: the readouts are one line in the view. The stacked sticks fill their column on a wide screen |
 | can you please tile them vertically with a side split for the preview? | On a wide screen the Drive tab stacks the two sticks in one column (each up to 280 px, the spare height spread around them) beside the view, which takes the rest of the width |
 | this is BIGGG.. move it to the top next or left of setting for stop with just icon and hover to see more info. | Stop is a red square, icon alone, left of the gear at the end of the top's second cell, on every layout; its title says the rest |
-| all buttons should have that | Every button on the page is titled, and every icon-only one has an `aria-label` (`panel.test.js`, "every button titled with what it does") |
+| all buttons should have that | Every button on the page is titled, and every icon-only one has an `aria-label` (`panel.test.ts`, "every button titled with what it does") |
 | also move autonomus as a toggle | Autonomous is a switch in the top's first cell; a press on the rover waits, its track dashed, for the rover to report the mode, and with no link it opens the link's popover and says why |
 | instead of 2-3 lines...can this be converged into one line? and yet be ergonomical | One row of two cells where the top is wide enough, two rows of one cell each on a narrow screen; no address row, no pills, no foot bar |
 | Why is this here (Autonomous at the foot) | The foot bar is gone on every layout; Autonomous is in the top |
@@ -2102,7 +2109,7 @@ Stop and T Autonomous. No ancestor of a stick is positioned, transformed,
 filtered or contained. Nothing above or beside a held stick changes size or
 place on a scheme change, a link lost or stale, a fault, an alert or a
 switch of target. The Driver, the keys and the simulator's model
-(`js/sim.js`) are as F3j left them, and the firmware update's messages and
+(`sim.ts`) are as F3j left them, and the firmware update's messages and
 rules are unchanged. The other parts changed only as Done says: Link's one
 word for each state, "Not reachable", the card's words for the address and
 `onSay()`; AutoToggle's pending press and its press with no link;
@@ -2378,6 +2385,75 @@ belong to its own thread.
 7. With the IMU: turn by heading to the centre of the widest gap, and scan
    its edges finely first.
 
+## F11. The panel in TypeScript, a PWA, and UI improvements
+
+**Asked.** On 2026-11-28 (verbatim above): "think about other improvements,
+features ( not necessarily complicated) but UI ones too or to modify control
+UI stack etc. BTW, make sure the artifact and eventually the PWA is optmized
+and use good code like TS, JS and not just python. [...] we can use those UI
+items instead of our own to reduce custom codebase and feature which are far
+more better in these libs."
+
+**Before.** The panel was 30 classic scripts loaded in order from
+`extras/joystick/js/`, sharing one global scope, with no build, no packages
+and no types; Blockly came from a CDN at run time, so the Program tab needed
+the internet. Its 367 tests ran under `node --test`.
+
+**Plan.** Three pull requests, each merged before the next, so that each is
+reviewed on its own and nothing is lost on the way:
+
+1. **TypeScript, Vite and Vitest (PR 1, this one).** The same panel, every
+   feature and test kept, as strict TypeScript modules built by Vite, the
+   owner's printer dashboard's toolchain (Vite 8, Vitest 5, TypeScript 5.9,
+   pinned exactly).
+2. **An installable PWA, and libraries in place of custom code.** A manifest,
+   icons and a service worker (vite-plugin-pwa), and well-kept libraries
+   wherever one does a part's job better than the panel's own code does.
+3. **Simple UI improvements,** the control stack among them.
+
+**Done in PR 1.**
+
+- `extras/joystick/src/*.ts`: the modules, each exporting what it defined,
+  wired by `app.ts`, which `main.ts` loads. Strict TypeScript (`tsc` reports
+  nothing, `allowJs` off); `protocol.ts` holds the shapes of what goes over
+  the link (`Telemetry`, the settings, log and metrics frames, an update's
+  replies, a command). No behaviour changed: where a type needed the code
+  reshaped, it runs as before.
+- `npm run build` writes one file, `dist/index.html`, with every module, the
+  stylesheets and Blockly inside (vite-plugin-singlefile), which opens from
+  disk as the panel always did, and Blockly's icons beside it
+  (`dist/blockly-media/`). The page fetches nothing: the Program tab works
+  offline. Blockly starts after the rest, so driving never waits for it.
+  `dist/` is not in git, so the operator builds it again after every
+  update; Options, Firmware, says which commit the page was built from
+  ("This panel"), so a page built before a pull can be told apart.
+  `npm run dev` serves it on `localhost:8766` as it is edited.
+- The tests run under Vitest against the same fake DOM, which now runs the
+  page's modules built into one script, and are type-checked too
+  (`test/tsconfig.json`); `npm run typecheck` checks both.
+  `test/build.test.ts` builds the shipped page with the real
+  `vite.config.ts` each run and checks it: every script and style inside,
+  nothing fetched, the bar's colour set after the stylesheets, Blockly's
+  icons beside it.
+- CI has a panel job (install, type check, tests, build);
+  `tools/check_protocol.py` reads the panel's TypeScript; the build hook runs
+  the panel's tests with Vitest; the desktop pane's preview runs Vite.
+- What a classic page needed and a module does not is gone: app.ts's checks
+  for a simulator script left out of the page.
+
+**Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
+UI. Moving the panel to a framework would throw away a layout, its measured
+steps and its hundreds of tested behaviours, for the same page. Typed
+modules on Vite keep all of it, and let PR 2 bring in libraries part by
+part.
+
+**Why the PWA serves from this computer.** An installed PWA must come from
+https or localhost. A page served over https may not open the rover's
+`ws://` link (mixed content), and the rover takes browser pages only from a
+file, this computer or the local network (`protocol::originAllowed()`). So
+PR 2's PWA installs from `localhost`, served by this computer; the file
+from disk stays the way that needs nothing running.
+
 ## Menu or explicit: every control
 
 | Control | Where | Menu? | Why |
@@ -2416,7 +2492,7 @@ belong to its own thread.
 In scope only where an item or step below says what takes it up; the rest
 waits for the owner.
 
-- **Done** (step 2): `js/programtab.js` asked with native `confirm()` to
+- **Done** (step 2): `programtab.ts` asked with native `confirm()` to
   load an example, import over a program, and Clear, which the desktop
   app's browser pane dismisses unseen. They ask in the page now.
 - **Done** ([F8](#f8-two-cells-at-the-top-two-panes-below)): at 480 x 320

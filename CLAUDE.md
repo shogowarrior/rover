@@ -27,12 +27,17 @@ guard blocks every call, and the build check says what it skipped.
     `FirmwareUpdate`, `Settings`, `Control`), `Source.h`, `MoveCodes.h`,
     `Tuning.h`, `Timing.h`, `Hardware.h`, anything under `test/`, or
     `platformio.ini`: also `pio test -e native`;
-  - anything in `src/` or `client/`, any `.js` file under
-    `extras/joystick/` at any depth, or the checker itself:
-    `tools/check_protocol.py` (a fifth of a second);
-  - anything in `src/`, `extras/joystick/` (the panel's page, styles, scripts
-    and tests) or `test/vectors/` (the cases the panel's tests share with the
-    host tests): `node --test extras/joystick/test/` (about two seconds);
+  - anything in `src/`, `client/` or `extras/joystick/src/` (the panel's
+    modules), or the checker itself: `tools/check_protocol.py` (a fifth of
+    a second);
+  - anything in `src/`, `extras/joystick/` (the panel's page, modules,
+    styles, tests and build settings, but not `node_modules/` or `dist/`)
+    or `test/vectors/` (the cases the panel's tests share with the host
+    tests): the panel's type check, then its tests (`npm run typecheck`,
+    then `npx vitest run`, in `extras/joystick`; about eleven seconds;
+    `npm ci` there first, or it says so once the other checks have run,
+    which a missing `node_modules` never holds back), which build the
+    shipped page too and check it (`test/build.test.ts`);
   - a `.py` file in `client/`, or anything in `test/vectors/`:
     `python3 -m unittest discover -s client -p 'test_*.py'`, the recorder
     and exporter against the firmware's frames, and `ws.py`'s usage (under
@@ -123,9 +128,9 @@ Check the panel's look and behaviour in the desktop app's built-in browser
 pane: it shows the live DOM, and the operator sees the same view. The pane
 renders a `file://` page as a static snapshot, with no CSS or JS, so serve the
 panel instead. `.claude/launch.json` defines the `panel` preview: it runs
-`.claude/serve_panel.py`, which serves `extras/joystick/` on
-`http://localhost:8766` with every response marked `no-store`. Python's plain
-`http.server` let the pane run a fresh script against a stale cached one.
+`npm run dev` in `extras/joystick/`, Vite's server, on
+`http://localhost:8766`, which reloads the page as its files change (run
+`npm ci` there first).
 
 - Measure the layout with JavaScript, and resize the pane to 375 and 1280 px
   wide. Take screenshots only where they add something.
