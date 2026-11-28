@@ -8,9 +8,9 @@
  *
  *   new TargetSwitch({ group, targets, storageKey, formerKey })
  *     group       the empty .segmented element it fills.
- *     targets     the registry, {kind: Target} (program.js): "rover" always,
- *                 "simulator" when the simulator's scripts loaded. Read once:
- *                 app.js fills it before building the switch.
+ *     targets     the registry, {kind: Target} (program.ts): app.ts's holds
+ *                 "rover", then "simulator". Read once: app.ts fills it
+ *                 before building the switch.
  *     storageKey  where the choice is remembered.
  *     formerKey   where it was remembered before, read only while
  *                 storageKey holds nothing: the switch was the Program
@@ -22,32 +22,42 @@
  *   onChange(fn)  fn(kind, previous) once the operator has switched.
  *
  * Choosing is all it does. What a switch must stop (a program running on the
- * target left behind, and every held control) is app.js's to wire.
+ * target left behind, and every held control) is app.ts's to wire.
  */
 
 import { Listeners, labelSegment, memory, pressSegment, segment } from "./support.ts";
-export class TargetSwitch {
-  static LABELS = Object.freeze({ rover: "Rover", simulator: "Simulator" });
+
+// Target is what the page's registry holds for each kind (program.ts's
+// Target): this class only chooses among them.
+export interface TargetSwitchOptions<Target> {
+  group: HTMLElement;
+  targets: Record<string, Target>;
+  storageKey: string;
+  formerKey?: string | null;
+}
+
+export class TargetSwitch<Target> {
+  static LABELS: Readonly<Record<string, string>> = Object.freeze({ rover: "Rover", simulator: "Simulator" });
   // Where its cell is narrow (panel.css): the word it shows instead.
-  static SHORT = Object.freeze({ simulator: "Sim" });
-  static HINTS = Object.freeze({
+  static SHORT: Readonly<Record<string, string>> = Object.freeze({ simulator: "Sim" });
+  static HINTS: Readonly<Record<string, string>> = Object.freeze({
     rover: "Rover: the controls drive the rover, and programs run on it.",
     simulator: "Simulator: the controls drive a simulated rover, and programs preview on it. Nothing goes to the rover but Stop.",
   });
 
-  #targets;
-  #storageKey;
-  #kind;
-  #segments = new Map(); // kind -> its button
-  #listeners = new Listeners();
+  #targets: Record<string, Target>;
+  #storageKey: string;
+  #kind: string;
+  #segments = new Map<string, HTMLButtonElement>(); // kind -> its button
+  #listeners = new Listeners<[string, string]>();
 
-  constructor({ group, targets, storageKey, formerKey = null }) {
+  constructor({ group, targets, storageKey, formerKey = null }: TargetSwitchOptions<Target>) {
     this.#targets = targets;
     this.#storageKey = storageKey;
     const kinds = Object.keys(targets);
     let remembered = memory.recall(storageKey);
     if (remembered === null && formerKey !== null) remembered = memory.recall(formerKey);
-    this.#kind = kinds.includes(remembered) ? remembered : kinds[0];
+    this.#kind = remembered !== null && kinds.includes(remembered) ? remembered : kinds[0];
     for (const kind of kinds) {
       const button = labelSegment(segment(group, () => this.#choose(kind)), {
         word: TargetSwitch.LABELS[kind] || kind,
@@ -60,23 +70,23 @@ export class TargetSwitch {
     pressSegment(this.#segments, this.#kind);
   }
 
-  get kind() {
+  get kind(): string {
     return this.#kind;
   }
 
-  get target() {
+  get target(): Target {
     return this.#targets[this.#kind];
   }
 
-  get kinds() {
+  get kinds(): string[] {
     return [...this.#segments.keys()];
   }
 
-  onChange(fn) {
+  onChange(fn: (kind: string, previous: string) => void): () => void {
     return this.#listeners.add(fn);
   }
 
-  #choose(kind) {
+  #choose(kind: string): void {
     const previous = this.#kind;
     if (kind === previous) return;
     this.#kind = kind;

@@ -33,21 +33,37 @@
  *   holder            the controller the line names, or null while hidden.
  */
 
+import type { Telemetry } from "./protocol.ts";
 import { CONTROL_HOLD_MS, SOURCES } from "./protocol.ts";
-export class HeldBy {
-  static NAMES = Object.freeze({ PAD: "The pad", USB: "The USB console" });
 
-  #element;
-  #who;
-  #driver;
-  #priority;
-  #control = null; // telemetry's "control", or null
+// The part of the Driver this line reads.
+export interface HeldByDriver {
+  readonly driving: unknown;
+  readonly checking: boolean;
+  onManualInput(fn: () => void): unknown;
+}
+
+export interface HeldByOptions {
+  element: HTMLElement;
+  who: HTMLElement;
+  driver: HeldByDriver;
+  priority: () => readonly string[] | null;
+}
+
+export class HeldBy {
+  static NAMES: Readonly<Record<string, string>> = Object.freeze({ PAD: "The pad", USB: "The USB console" });
+
+  #element: HTMLElement;
+  #who: HTMLElement;
+  #driver: HeldByDriver;
+  #priority: () => readonly string[] | null;
+  #control: string | null = null; // telemetry's "control", or null
   #live = false;
   #target = "rover";
   #activeAt = -Infinity; // when this panel last drove or was pressed
-  #timer = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor({ element, who, driver, priority }) {
+  constructor({ element, who, driver, priority }: HeldByOptions) {
     this.#element = element;
     this.#who = who;
     this.#driver = driver;
@@ -59,30 +75,30 @@ export class HeldBy {
     this.#say();
   }
 
-  get holder() {
+  get holder(): string | null {
     return this.#element.hidden ? null : this.#control;
   }
 
-  show(data) {
+  show(data: Telemetry): void {
     this.#control = typeof data.control === "string" ? data.control : null;
     this.#say();
   }
 
-  linkState(state) {
+  linkState(state: string): void {
     this.#live = state === "up";
     if (state === "down" || state === "connecting") this.#control = null;
     this.#say();
   }
 
-  target(kind) {
+  target(kind: string): void {
     this.#target = kind;
     this.#say();
   }
 
-  #say() {
-    clearTimeout(this.#timer);
+  #say(): void {
+    clearTimeout(this.#timer ?? undefined);
     this.#timer = null;
-    const name = this.#aboveWifi(this.#control) ? HeldBy.NAMES[this.#control] : undefined;
+    const name = this.#control !== null && this.#aboveWifi(this.#control) ? HeldBy.NAMES[this.#control] : undefined;
     const now = performance.now();
     if (this.#driver.driving !== null || this.#driver.checking) this.#activeAt = now;
     const since = now - this.#activeAt;
@@ -98,8 +114,8 @@ export class HeldBy {
 
   // Whether the rover refuses WiFi's moves while `who` drives: whether it
   // ranks above WiFi in the priority reported, or the default's.
-  #aboveWifi(who) {
-    const order = this.#priority() || SOURCES.slice(0, 3);
+  #aboveWifi(who: string): boolean {
+    const order: readonly string[] = this.#priority() || SOURCES.slice(0, 3);
     const rank = order.indexOf(who);
     return rank !== -1 && rank < order.indexOf("WIFI");
   }

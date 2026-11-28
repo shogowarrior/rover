@@ -4364,7 +4364,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // A program loaded (an example, a file) fitted to the editor's width,
   // from its top-left, never zoomed in past the start scale (the review's
   // phones 3: examples ran past a phone's editor); measured in a browser.
-  check(/load\(state\) \{[\s\S]*?this\.#showTopLeft\(true\);/.test(blocksJs) && /Math\.min\(this\.#startScale, \(view\.width - 2 \* margin\) \/ width\)/.test(blocksJs) && /workspace\.scroll\(margin - box\.left \* scale, margin - box\.top \* scale\)/.test(blocksJs), "a loaded program fitted to the width, from its top-left");
+  check(/load\(state(?:: \w+)?\)(?:: \w+)? \{[\s\S]*?this\.#showTopLeft\(true\);/.test(blocksJs) && /Math\.min\(this\.#startScale, \(view\.width - 2 \* margin\) \/ width\)/.test(blocksJs) && /workspace\.scroll\(margin - box\.left \* scale, margin - box\.top \* scale\)/.test(blocksJs), "a loaded program fitted to the width, from its top-left");
   // The toolbar keeps to one row in a phone's tab: its icons go first.
   const narrowPane = blockRules(programCss, "@container program (max-width: 459.98px) {") || [];
   check(narrowPane.some((r) => /\.viewWord/.test(r.selector) && /display:\s*none/.test(r.body)), "a narrow tab's View toggle its icon alone");

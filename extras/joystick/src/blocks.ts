@@ -1,15 +1,14 @@
 /**
  * The rover's blocks for Google Blockly, and the editor that holds them.
  *
- * Blockly comes from cdn.jsdelivr.net (joystick.html loads it deferred), so it
- * can be missing: offline, blocked, or refused by its integrity check. Driving
- * never depends on it, and nothing in this file touches it as the file loads:
- * a BlockEditor installs the blocks when app.js builds one, which it does only
- * once Blockly is there. RoverBlocks.TYPES, EXAMPLES, sanitize() and
+ * Blockly loads apart from the rest of the panel (blockly.ts), so it can be
+ * missing: a chunk that fails to load. Driving never depends on it, and
+ * nothing in this file touches it as the file loads: a BlockEditor installs
+ * the blocks when app.ts builds one, which it does only once Blockly is there. RoverBlocks.TYPES, EXAMPLES, sanitize() and
  * tooltip() need no Blockly, and load in Node for the tests.
  *
  * A block's code only ever awaits methods of `api`, the one argument the
- * compiled program is given by ProgramRunner (program.js). Every statement is
+ * compiled program is given by ProgramRunner (program.ts). Every statement is
  * preceded by `await api.step(id)`, which lights the block up and checks the
  * program has not been stopped, and every loop iteration by
  * `await api.tick()`, which yields, so a loop with no wait in it can neither
@@ -21,12 +20,82 @@
  *                 changes.
  */
 
+import type { Block, BlockSvg, WorkspaceSvg, utils } from "blockly";
+import type { BlocklyApi } from "./blockly.ts";
 import { lookToken } from "./look.ts";
 import { motionNamed } from "./mecanum.ts";
 import { ProgramRunner } from "./program.ts";
 import { FAR_CM, SCHEME_NORMAL } from "./protocol.ts";
 import { BEARINGS } from "./scan.ts";
 import { Listeners, memory } from "./support.ts";
+
+type BlockInfo = utils.toolbox.BlockInfo;
+
+// A toolbox category as the rover writes it: Blockly reads cssConfig as it
+// does cssconfig.
+interface RoverCategory {
+  kind: string;
+  name: string;
+  categorystyle: string;
+  cssConfig?: { row: string };
+  contents?: BlockInfo[];
+  custom?: string;
+}
+type ToolboxInfo = utils.toolbox.ToolboxInfo;
+type BlocklyLib = BlocklyApi["Blockly"];
+type CodeGenerator = BlocklyApi["generator"];
+type Precedence = BlocklyApi["Order"];
+
+// A workspace as Blockly.serialization saves it: JSON, whose shape
+// sanitize() checks before any load.
+export type WorkspaceState = Record<string, unknown>;
+
+// A rover program compiled: an async function of the one argument it is
+// given, api (ProgramRunner's).
+export type CompiledProgram = (api: unknown) => Promise<void>;
+
+// A serialised block, as far as the examples write one.
+interface BlockState {
+  type: string;
+  fields?: Record<string, unknown>;
+  inputs?: Record<string, Link>;
+  next?: Link;
+  extraState?: unknown;
+}
+
+// A number input's shadow block.
+interface ShadowState {
+  type: string;
+  fields: Record<string, unknown>;
+}
+
+// What a connection holds.
+interface Link {
+  block?: BlockState | null;
+  shadow?: BlockState;
+}
+
+// An example program: Blockly's own serialisation of a workspace.
+export interface RoverExample {
+  id: string;
+  name: string;
+  state: { blocks: { languageVersion: number; blocks: Array<Partial<BlockState> & { x?: number; y?: number }> } };
+}
+
+// The editor's view of the program, where the last fit left it.
+interface View {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+interface Fit extends View {
+  width: number;
+}
+
+export interface BlockEditorOptions extends BlocklyApi {
+  storageKey: string;
+}
 
 export class RoverBlocks {
   // More blocks than any hand-built program needs; a file with more is
@@ -55,12 +124,12 @@ export class RoverBlocks {
   // Mid-tones that hold the blocks' white 12 px text at 4.5:1 or better and
   // still read on a dark or a light look's workspace. Red is the panel's
   // stop red (--stop in css/looks.css, the same in every look;
-  // looks.test.js checks the copy), and only the stop block wears it:
+  // looks.test.ts checks the copy), and only the stop block wears it:
   // anywhere else it would stop meaning anything. Motion is a dusky rose:
   // not the teal the owner turned down (docs/features.md, F7), nor an
   // olive, which a red-green colour-blind eye takes for control's brown and
   // the stop block's red. It keeps apart from every other category for
-  // that eye too (looks.test.js).
+  // that eye too (looks.test.ts).
   static PALETTE = Object.freeze({
     motion: "#805362",
     sensors: "#3674b5",
@@ -84,7 +153,7 @@ export class RoverBlocks {
     "PIVOT_SIDEWAYS_BACKWARD_LEFT", "PIVOT_SIDEWAYS_BACKWARD_RIGHT",
   ]);
 
-  // Words for the scan's bearings (BEARINGS in scan.js, by label), front
+  // Words for the scan's bearings (BEARINGS in scan.ts, by label), front
   // first: the distance blocks start on it.
   static BEARING_WORDS = Object.freeze([["F", "front"], ["FL", "front-left"], ["FR", "front-right"], ["L", "left"], ["R", "right"]]);
 
@@ -103,7 +172,7 @@ export class RoverBlocks {
 
   // A number input holding n, as a shadow block: for the examples and the
   // toolbox.
-  static #number(n) {
+  static #number(n: number): { shadow: ShadowState } {
     return { shadow: { type: "math_number", fields: { NUM: n } } };
   }
 
@@ -111,29 +180,30 @@ export class RoverBlocks {
 
   // Serialised workspaces, as Blockly.serialization.workspaces.save() writes
   // them, built by a few helpers so each reads like the program it is.
-  static EXAMPLES = (() => {
+  static EXAMPLES: readonly Readonly<RoverExample>[] = (() => {
     const number = RoverBlocks.#number;
-    const drive = (move, speed, seconds) => ({
+    const drive = (move: string, speed: number, seconds: number): BlockState => ({
       type: "rover_drive_for", fields: { MOVE: move }, inputs: { SPEED: number(speed), SECONDS: number(seconds) },
     });
-    const chain = (blocks) => blocks.reduceRight((next, block) => (next ? { ...block, next: { block: next } } : block), null);
-    const repeat = (times, body) => ({ type: "controls_repeat_ext", inputs: { TIMES: number(times), DO: { block: chain(body) } } });
-    const forever = (body) => ({ type: "rover_forever", inputs: { DO: { block: chain(body) } } });
-    const ifElse = (condition, yes, no) => ({
+    const chain = (blocks: BlockState[]): BlockState | null =>
+      blocks.reduceRight<BlockState | null>((next, block) => (next ? { ...block, next: { block: next } } : block), null);
+    const repeat = (times: number, body: BlockState[]): BlockState => ({ type: "controls_repeat_ext", inputs: { TIMES: number(times), DO: { block: chain(body) } } });
+    const forever = (body: BlockState[]): BlockState => ({ type: "rover_forever", inputs: { DO: { block: chain(body) } } });
+    const ifElse = (condition: BlockState, yes: BlockState[], no: BlockState[]): BlockState => ({
       type: "controls_if", extraState: { hasElse: true },
       inputs: { IF0: { block: condition }, DO0: { block: chain(yes) }, ELSE: { block: chain(no) } },
     });
-    const driveUntil = (move, speed, condition) => ({
+    const driveUntil = (move: string, speed: number, condition: BlockState): BlockState => ({
       type: "rover_drive_until", fields: { MOVE: move }, inputs: { SPEED: number(speed), UNTIL: { block: condition } },
     });
-    const clear = (key, cm) => ({ type: "rover_clear", fields: { BEARING: key }, inputs: { LIMIT: number(cm) } });
-    const and = (a, b) => ({ type: "logic_operation", fields: { OP: "AND" }, inputs: { A: { block: a }, B: { block: b } } });
-    const not = (a) => ({ type: "logic_negate", inputs: { BOOL: { block: a } } });
+    const clear = (key: string, cm: number): BlockState => ({ type: "rover_clear", fields: { BEARING: key }, inputs: { LIMIT: number(cm) } });
+    const and = (a: BlockState, b: BlockState): BlockState => ({ type: "logic_operation", fields: { OP: "AND" }, inputs: { A: { block: a }, B: { block: b } } });
+    const not = (a: BlockState): BlockState => ({ type: "logic_negate", inputs: { BOOL: { block: a } } });
     // The front clear beyond `front` cm, and the bearings either side of it
     // beyond `sides`: they see what the chassis' corners would meet.
-    const wayAhead = (front, sides) =>
+    const wayAhead = (front: number, sides: number): BlockState =>
       and(and(clear("distanceFront", front), clear("distanceFrontLeft", sides)), clear("distanceFrontRight", sides));
-    const program = (blocks) => ({ blocks: { languageVersion: 0, blocks: [{ ...chain(blocks), x: 40, y: 40 }] } });
+    const program = (blocks: BlockState[]): RoverExample["state"] => ({ blocks: { languageVersion: 0, blocks: [{ ...chain(blocks), x: 40, y: 40 }] } });
 
     return Object.freeze([
       {
@@ -157,7 +227,7 @@ export class RoverBlocks {
       // reading can be over a second old when the program acts on it (the
       // sweep, then telemetry), so it drives slowly; and it starts only
       // beyond 60 cm and stops at 50, so it does not stutter at the edge.
-      // test/sim.test.js previews it in every room and fails on a bump.
+      // test/sim.test.ts previews it in every room and fails on a bump.
       {
         id: "patrol",
         name: "Patrol",
@@ -172,15 +242,15 @@ export class RoverBlocks {
         name: "Mecanum tour",
         state: program(RoverBlocks.MOTION_MENU.map((name) => drive(name, 40, 0.5))),
       },
-    ].map((example) => Object.freeze(example)));
+    ].map((example: RoverExample) => Object.freeze(example)));
   })();
 
   /* --- the toolbox ------------------------------------------------------- */
 
-  static toolbox() {
+  static toolbox(): ToolboxInfo {
     const number = RoverBlocks.#number;
-    const block = (type, extra = {}) => ({ kind: "block", type, ...extra });
-    const category = (name, key, contents) => ({
+    const block = (type: string, extra: Partial<BlockInfo> = {}): BlockInfo => ({ kind: "block", type, ...extra });
+    const category = (name: string, key: string, contents: { contents: BlockInfo[] } | { custom: string }): RoverCategory => ({
       kind: "category",
       name,
       categorystyle: `${key}_category`,
@@ -242,13 +312,13 @@ export class RoverBlocks {
           block("text_join"),
         ] }),
       ],
-    };
+    } as ToolboxInfo;
   }
 
   /* --- the blocks -------------------------------------------------------- */
 
   // Define the blocks and their code, once.
-  static install(Blockly, generator, Order) {
+  static install(Blockly: BlocklyLib, generator: CodeGenerator, Order: Precedence): void {
     if (RoverBlocks.#installed) return;
 
     RoverBlocks.#defineBlocks(Blockly);
@@ -274,14 +344,14 @@ export class RoverBlocks {
   // JavaScript generator writes text of the file's into the code besides,
   // each closed here. Public so that the tests can check it against a
   // stand-in generator, as Blockly does not load in Node.
-  static harden(generator) {
+  static harden(generator: CodeGenerator): CodeGenerator {
     // Blockly writes each block's id into the code between quotes as it is:
     // an id holding a quote would run as code (`a');link.send(...);//`).
     // Blockly's own ids never hold one, and every program loaded is stripped
     // of the ids it brought (sanitize), but should one ever get past both, it
     // is written here as a string literal (JSON's are JavaScript's), exactly
     // as it is.
-    generator.injectId = (msg, block) => msg.replace(/%1/g, () => JSON.stringify(block.id));
+    generator.injectId = (msg: string, block: Block) => msg.replace(/%1/g, () => JSON.stringify(block.id));
 
     // Blockly writes a block's comment into the code as `// ...` lines,
     // splitting it only at \n. A carriage return, U+2028 or U+2029 also ends
@@ -290,7 +360,7 @@ export class RoverBlocks {
     // every rule of the Driver, and even a preview ran it. Nobody reads the
     // code, so no comment is written into it at all; what Blockly's own
     // scrub_ does besides is go on to the next block, and so does this.
-    generator.scrub_ = (block, code, thisOnly = false) => {
+    generator.scrub_ = (block: Block, code: string, thisOnly = false): string => {
       const next = block.nextConnection && block.nextConnection.targetBlock();
       return code + (thisOnly ? "" : generator.blockToCode(next));
     };
@@ -301,14 +371,15 @@ export class RoverBlocks {
     // U+2028 and U+2029 are legal in a string literal today; escaped too, so
     // that the code holds no line break but \n.
     const quote = generator.quote_.bind(generator);
-    generator.quote_ = (text) =>
+    generator.quote_ = (text: string) =>
       quote(String(text)).replace(/\r/g, "\\r").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
     return generator;
   }
 
-  static #defineBlocks(Blockly) {
+  static #defineBlocks(Blockly: BlocklyLib): void {
     const motions = RoverBlocks.MOTION_MENU.map((name) => {
-      const motion = motionNamed(name);
+      // MOTION_MENU lists the table's own motions (program.test.ts checks).
+      const motion = motionNamed(name)!;
       return [`${motion.glyph}  ${motion.label}`, name];
     });
     // Separators between the translations, the rotations and the pivots.
@@ -320,7 +391,7 @@ export class RoverBlocks {
     // Each drive block's tooltip names the motion chosen, and warns about a
     // pivot.
     for (const type of RoverBlocks.DRIVES) {
-      Blockly.Extensions.register(`${type}_tooltip`, function () {
+      Blockly.Extensions.register(`${type}_tooltip`, function (this: Block) {
         this.setTooltip(() => RoverBlocks.tooltip(this.type, this.getFieldValue("MOVE")));
       });
     }
@@ -429,7 +500,7 @@ export class RoverBlocks {
     // it wears Control's colour rather than Logic's.
     const ifBlock = Blockly.Blocks.controls_if;
     const init = ifBlock.init;
-    ifBlock.init = function () {
+    ifBlock.init = function (this: Block) {
       init.call(this);
       this.setStyle("loop_blocks");
     };
@@ -437,16 +508,16 @@ export class RoverBlocks {
 
   // The tooltip of a block whose words depend on something: the drive
   // blocks name the motion chosen (move, a motion's name) and warn about a
-  // pivot. The limits quoted are the runner's own (program.js), so a tooltip
+  // pivot. The limits quoted are the runner's own (program.ts), so a tooltip
   // cannot promise one the runner does not keep.
-  static tooltip(type, move) {
+  static tooltip(type: string, move?: string): string {
     const R = ProgramRunner;
     if (type === "rover_wait") return `Wait this long, up to ${R.WAIT_SECONDS_MAX} s. A drive has already stopped by now.`;
     if (type === "rover_exploring") {
       return "True while the rover is exploring on its own. Right after a drive, a stop or start exploring, it " +
         `waits until the rover has reported ${R.MODE_FRAMES} more times (twice a second), so the answer comes from after the command.`;
     }
-    const motion = motionNamed(move);
+    const motion = move === undefined ? undefined : motionNamed(move);
     const label = motion ? motion.label.toLowerCase() : "in this direction";
     const text = type === "rover_drive_for"
       ? `Drive ${label} at a share of full speed (0 to 100 %) for this long (up to ${R.DRIVE_SECONDS_MAX} s), then stop.`
@@ -460,7 +531,7 @@ export class RoverBlocks {
   // Run is pressed, as Run on the rover would ask. Every motion stays in the
   // menu whatever the scheme: Blockly puts the menu's first choice in place
   // of a value it does not offer, and a saved pivot would drive forward.
-  static schemeWarning(move, scheme) {
+  static schemeWarning(move: string, scheme: string | null): string | null {
     const motion = motionNamed(move);
     return motion && motion.advanced && scheme === SCHEME_NORMAL ? RoverBlocks.PIVOT_WARNING : null;
   }
@@ -468,21 +539,21 @@ export class RoverBlocks {
   static #bearingMenu() {
     return RoverBlocks.BEARING_WORDS.map(([label, words]) => {
       const bearing = BEARINGS.find((b) => b.label === label);
-      if (!bearing) throw new Error(`scan.js has no ${label} bearing`);
+      if (!bearing) throw new Error(`scan.ts has no ${label} bearing`);
       return [words, bearing.key];
     });
   }
 
   /* --- their code -------------------------------------------------------- */
 
-  static #defineCode(generator, Order) {
-    const value = (block, name, fallback) => generator.valueToCode(block, name, Order.NONE) || fallback;
+  static #defineCode(generator: CodeGenerator, Order: Precedence): void {
+    const value = (block: Block, name: string, fallback: string): string => generator.valueToCode(block, name, Order.NONE) || fallback;
     const forBlock = generator.forBlock;
 
-    forBlock.rover_drive_for = (block) =>
+    forBlock.rover_drive_for = (block: Block) =>
       `await api.drive(${RoverBlocks.#moveCode(block)}, ${value(block, "SPEED", "0")}, ${value(block, "SECONDS", "0")});\n`;
 
-    forBlock.rover_drive_until = (block) => {
+    forBlock.rover_drive_until = (block: Block) => {
       const until = generator.valueToCode(block, "UNTIL", Order.NONE);
       if (!until) {
         throw Object.assign(new Error('A "drive until" block has nothing to wait for: give it a condition.'), { blockId: block.id });
@@ -493,32 +564,32 @@ export class RoverBlocks {
     forBlock.rover_stop = () => "await api.stop();\n";
     forBlock.rover_explore = () => "await api.explore();\n";
 
-    forBlock.rover_distance = (block) =>
+    forBlock.rover_distance = (block: Block) =>
       [`(await api.distance(${RoverBlocks.#bearing(block, generator)}))`, Order.ATOMIC];
-    forBlock.rover_clear = (block) =>
+    forBlock.rover_clear = (block: Block) =>
       [`(await api.clearBeyond(${RoverBlocks.#bearing(block, generator)}, ${value(block, "LIMIT", "0")}))`, Order.ATOMIC];
     forBlock.rover_exploring = () => ["(await api.isExploring())", Order.ATOMIC];
 
-    forBlock.rover_wait = (block) => `await api.wait(${value(block, "SECONDS", "0")});\n`;
+    forBlock.rover_wait = (block: Block) => `await api.wait(${value(block, "SECONDS", "0")});\n`;
 
-    forBlock.rover_forever = (block) => {
+    forBlock.rover_forever = (block: Block) => {
       const body = generator.addLoopTrap(generator.statementToCode(block, "DO"), block);
       return `while (true) {\n${body}}\n`;
     };
 
-    forBlock.rover_say = (block) => `await api.log(${value(block, "TEXT", "''")});\n`;
+    forBlock.rover_say = (block: Block) => `await api.log(${value(block, "TEXT", "''")});\n`;
   }
 
   // The move code, a number, for the motion a block names. A name that is not
   // a motion (an edited file) stops the program being built, not run.
-  static #moveCode(block) {
+  static #moveCode(block: Block): string {
     const name = block.getFieldValue("MOVE");
     const motion = motionNamed(name);
     if (!motion) throw Object.assign(new Error(`A drive block names no motion the rover knows: ${name}`), { blockId: block.id });
     return String(motion.move);
   }
 
-  static #bearing(block, generator) {
+  static #bearing(block: Block, generator: CodeGenerator): string {
     const key = block.getFieldValue("BEARING");
     if (!BEARINGS.some((b) => b.key === key)) {
       throw Object.assign(new Error(`A sensor block names no bearing the rover measures: ${key}`), { blockId: block.id });
@@ -535,23 +606,24 @@ export class RoverBlocks {
   // the program's code (STATEMENT_PREFIX), so a file must not choose them;
   // Blockly makes new ones. Every load goes through here: an import, an
   // example, the autosave.
-  static sanitize(state) {
-    const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
-    const notProgram = (why) => new Error(`This is not a rover program: ${why}`);
+  static sanitize(state: unknown): WorkspaceState {
+    const isObject = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
+    const notProgram = (why: string) => new Error(`This is not a rover program: ${why}`);
     if (!isObject(state)) throw notProgram("it is not a JSON object.");
-    let copy;
+    let copy: WorkspaceState;
     try {
       copy = JSON.parse(JSON.stringify(state));
     } catch {
       throw notProgram("it cannot be read.");
     }
     const top = copy.blocks;
-    if (top !== undefined && (!isObject(top) || !Array.isArray(top.blocks))) {
-      throw notProgram('its "blocks" are not a list of blocks.');
+    let pending: unknown[] = [];
+    if (top !== undefined) {
+      if (!isObject(top) || !Array.isArray(top.blocks)) throw notProgram('its "blocks" are not a list of blocks.');
+      pending = [...top.blocks];
     }
     if (copy.variables !== undefined && !Array.isArray(copy.variables)) throw notProgram('its "variables" are not a list.');
 
-    const pending = top ? [...top.blocks] : [];
     let count = 0;
     while (pending.length) {
       const block = pending.pop();
@@ -561,11 +633,11 @@ export class RoverBlocks {
       // Blockly would quietly put a menu's first choice in place of a value it
       // does not offer, or of one missing: a drive it does not know, or a
       // drive naming none, would become a drive forward.
-      const fields = isObject(block.fields) ? block.fields : {};
+      const fields: Record<string, unknown> = isObject(block.fields) ? block.fields : {};
       if (RoverBlocks.DRIVES.includes(block.type) && !("MOVE" in fields)) {
         throw notProgram(`it has a "${block.type}" block that names no motion.`);
       }
-      if ("MOVE" in fields && !motionNamed(fields.MOVE)) {
+      if ("MOVE" in fields && !(typeof fields.MOVE === "string" && motionNamed(fields.MOVE))) {
         throw notProgram(`it drives "${fields.MOVE}", which is not a motion the rover knows.`);
       }
       if (RoverBlocks.#READS_BEARING.includes(block.type) && !("BEARING" in fields)) {
@@ -600,12 +672,12 @@ export class RoverBlocks {
   // tooltips, the running block's glow), and the grid takes var() itself.
   // Every theme has the one name: Blockly lets a theme be defined again over
   // an earlier one.
-  static theme(Blockly) {
+  static theme(Blockly: BlocklyLib) {
     // Every colour read here is declared in every look, and --sans on
-    // panel.css's :root, which looks.test.js checks: no fallback, and so no
+    // panel.css's :root, which looks.test.ts checks: no fallback, and so no
     // second copy of a colour to drift.
     const ink = lookToken("--readout");
-    const style = (colour) => ({
+    const style = (colour: string) => ({
       colourPrimary: colour,
       colourSecondary: RoverBlocks.#mix(colour, "#ffffff", 0.25),
       colourTertiary: RoverBlocks.#mix(colour, "#000000", 0.3),
@@ -613,6 +685,7 @@ export class RoverBlocks {
     const P = RoverBlocks.PALETTE;
 
     return Blockly.Theme.defineTheme("rover", {
+      name: "rover",
       base: Blockly.Themes.Classic,
       blockStyles: {
         motion_blocks: style(P.motion),
@@ -648,8 +721,8 @@ export class RoverBlocks {
   }
 
   // colour mixed toward other by amount (0..1), both #rrggbb.
-  static #mix(colour, other, amount) {
-    const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  static #mix(colour: string, other: string, amount: number): string {
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     const [a, b] = [rgb(colour), rgb(other)];
     return `#${a.map((c, i) => Math.round(c + (b[i] - c) * amount).toString(16).padStart(2, "0")).join("")}`;
   }
@@ -659,7 +732,7 @@ export class RoverBlocks {
  * One Blockly workspace with the rover's blocks, injected into a container
  * and saved to storage as it changes.
  *
- *   new BlockEditor(container, { Blockly, generator, storageKey })
+ *   new BlockEditor(container, { Blockly, generator, Order, storageKey })
  *     container   an empty element with a size: the workspace fills it.
  *     Blockly, generator, Order
  *                 Blockly, its JavaScript generator and that generator's
@@ -693,7 +766,7 @@ export class RoverBlocks {
  *   setReadOnly(on)    lock editing while a program runs.
  *   resize()           fit the container again, after it is shown or
  *                      its box changes size.
- *   restyle()          take the page's look, after it changes (look.js): the
+ *   restyle()          take the page's look, after it changes (look.ts): the
  *                      workspace, toolbox and flyout repaint in it; the
  *                      blocks keep PALETTE.
  *   onChange(fn)       fn() after the program changes.
@@ -718,28 +791,28 @@ export class BlockEditor {
   // The margin round a program fitted to the editor's width, in pixels.
   static FIT_MARGIN = 16;
 
-  static #AsyncFunction = (async () => {}).constructor;
+  static #AsyncFunction = (async () => {}).constructor as new (...args: string[]) => CompiledProgram;
 
-  #Blockly;
-  #generator;
-  #container;
-  #storageKey;
-  #narrow;
-  #workspace = null;
+  #Blockly: BlocklyLib;
+  #generator: CodeGenerator;
+  #container: HTMLElement;
+  #storageKey: string;
+  #narrow: MediaQueryList;
+  #workspace!: WorkspaceSvg; // set by #inject, which the constructor runs
   #readOnly = false;
   #placed = false; // the program has been scrolled into a view with a size
   #fitPending = false; // a program loaded, to fit to the editor's width once it has one
   // The view as the last fit left it, { width, scale, x, y }, while nobody
   // has zoomed or panned since: refitted when the editor's width changes.
   // null otherwise. A width of 0: to fit once the editor has one.
-  #fit = null;
+  #fit: Fit | null = null;
   #startScale = 0.85;
-  #saveTimer = null;
-  #scheme = null;
-  #warned = new WeakMap(); // block -> the scheme warning it carries, or null
+  #saveTimer: ReturnType<typeof setTimeout> | null = null;
+  #scheme: string | null = null;
+  #warned = new WeakMap<Block, string | null>(); // block -> the scheme warning it carries, or null
   #changeListeners = new Listeners();
 
-  constructor(container, { Blockly, generator, Order, storageKey }) {
+  constructor(container: HTMLElement, { Blockly, generator, Order, storageKey }: BlockEditorOptions) {
     this.#Blockly = Blockly;
     this.#generator = generator;
     RoverBlocks.install(Blockly, generator, Order);
@@ -750,7 +823,7 @@ export class BlockEditor {
     // so the palette is written once.
     for (const [key, colour] of Object.entries(RoverBlocks.PALETTE)) container.style.setProperty(`--block-${key}`, colour);
 
-    let saved = null;
+    let saved: WorkspaceState | null = null;
     try {
       const text = memory.recall(storageKey);
       saved = text ? RoverBlocks.sanitize(JSON.parse(text)) : null;
@@ -768,19 +841,19 @@ export class BlockEditor {
     });
   }
 
-  get empty() {
+  get empty(): boolean {
     return this.#workspace.getTopBlocks(false).length === 0;
   }
 
   // A disabled stack never runs (Blockly writes no code for it), so it is not
   // counted: Run asks about loose stacks only when more than one will run.
-  get stacks() {
+  get stacks(): number {
     return this.#workspace.getTopBlocks(false).filter((block) => block.isEnabled()).length;
   }
 
   // A disabled block never runs, so its pivot is not counted.
-  get pivots() {
-    const labels = new Set();
+  get pivots(): string[] {
+    const labels = new Set<string>();
     for (const block of this.#workspace.getAllBlocks(false)) {
       if (!BlockEditor.#runs(block) || !RoverBlocks.DRIVES.includes(block.type)) continue;
       const motion = motionNamed(block.getFieldValue("MOVE"));
@@ -789,24 +862,24 @@ export class BlockEditor {
     return [...labels];
   }
 
-  onChange(fn) {
+  onChange(fn: () => void): () => void {
     return this.#changeListeners.add(fn);
   }
 
-  setScheme(scheme) {
+  setScheme(scheme: string | null): void {
     this.#scheme = scheme;
     this.#markPivots();
   }
 
-  compile() {
+  compile(): CompiledProgram {
     return new BlockEditor.#AsyncFunction("api", `"use strict";\n${this.#generator.workspaceToCode(this.#workspace)}`);
   }
 
-  save() {
+  save(): WorkspaceState {
     return this.#Blockly.serialization.workspaces.save(this.#workspace);
   }
 
-  load(state) {
+  load(state: unknown): void {
     const clean = RoverBlocks.sanitize(state);
     const before = this.save();
     const { workspaces } = this.#Blockly.serialization;
@@ -816,31 +889,31 @@ export class BlockEditor {
       // Blockly clears the workspace before it loads, so put back what was
       // there.
       workspaces.load(before, this.#workspace);
-      throw new Error(`It could not be loaded: ${err.message}`);
+      throw new Error(`It could not be loaded: ${(err as Error).message}`);
     }
     this.#fit = null;
     this.#showTopLeft(true);
   }
 
-  clear() {
+  clear(): void {
     this.#workspace.clear();
     this.#fit = null;
   }
 
-  highlight(id) {
+  highlight(id: string | null): void {
     const block = id ? this.#workspace.getBlockById(id) : null;
     this.#workspace.highlightBlock(block ? id : null);
     if (block) this.#reveal(block);
   }
 
-  select(id) {
+  select(id: string | null): void {
     const block = id ? this.#workspace.getBlockById(id) : null;
     if (!block) return;
     block.select();
     this.#reveal(block);
   }
 
-  setReadOnly(on) {
+  setReadOnly(on: boolean): void {
     this.#readOnly = on;
     this.#workspace.setIsReadOnly(on);
   }
@@ -852,7 +925,7 @@ export class BlockEditor {
   // past its right edge ("epeat" under the categories: the reviewers'
   // round 3). The view as the fit left it says nobody has moved it since,
   // read before Blockly resizes, which may scroll it itself.
-  resize() {
+  resize(): void {
     const fit = this.#fit;
     const kept = fit !== null && (fit.width === 0 || this.#unmoved(fit));
     this.#Blockly.svgResize(this.#workspace);
@@ -868,11 +941,11 @@ export class BlockEditor {
     this.#markOverflow();
   }
 
-  restyle() {
+  restyle(): void {
     this.#workspace.setTheme(RoverBlocks.theme(this.#Blockly));
   }
 
-  #inject(state) {
+  #inject(state: WorkspaceState | null): void {
     const narrow = this.#narrow.matches;
     this.#startScale = narrow ? 0.72 : 0.85;
     // Slim scrollbars: Blockly's own are 15 px, 25 on a touch screen, thick
@@ -924,7 +997,7 @@ export class BlockEditor {
 
   // Whether the program runs past the view, for program.css: the scrollbars
   // show only then. Where Blockly cannot say, they show.
-  #markOverflow() {
+  #markOverflow(): void {
     let over = true;
     try {
       const metrics = this.#workspace.getMetricsManager();
@@ -945,7 +1018,7 @@ export class BlockEditor {
 
   // A block inside a disabled one is drawn disabled and writes no code, but
   // still reports itself enabled.
-  static #runs(block) {
+  static #runs(block: Block): boolean {
     return block.isEnabled() && !block.getInheritedDisabled();
   }
 
@@ -958,7 +1031,7 @@ export class BlockEditor {
   // folds it, and takes the echo away only when that block is expanded: so
   // once the marks change, a collapsed block left holding no warning loses
   // its echo here.
-  #markPivots() {
+  #markPivots(): void {
     let changed = false;
     for (const block of this.#workspace.getAllBlocks(false)) {
       if (!RoverBlocks.DRIVES.includes(block.type)) continue;
@@ -984,15 +1057,16 @@ export class BlockEditor {
   // workspace has no size, and a program running there is followed by the
   // highlight alone. A run's own scroll is not the operator's: a fitted
   // program stays fitted through it.
-  #reveal(block) {
+  #reveal(block: BlockSvg): void {
     if (!(this.#container.clientWidth > 0)) return;
-    const kept = this.#fit !== null && this.#fit.width > 0 && this.#unmoved(this.#fit);
+    const fit = this.#fit;
+    const kept = fit !== null && fit.width > 0 && this.#unmoved(fit);
     this.#workspace.scrollBoundsIntoView(block.getBoundingRectangleWithoutChildren(), 24);
-    if (kept) Object.assign(this.#fit, this.#viewState());
+    if (kept) Object.assign(fit, this.#viewState());
   }
 
-  #scheduleSave() {
-    clearTimeout(this.#saveTimer);
+  #scheduleSave(): void {
+    clearTimeout(this.#saveTimer ?? undefined);
     this.#saveTimer = setTimeout(() => {
       memory.remember(this.#storageKey, JSON.stringify(this.save()));
     }, BlockEditor.SAVE_DELAY_MS);
@@ -1004,7 +1078,7 @@ export class BlockEditor {
   // start scale: at full scale an example ran past a phone's editor, "1 s"
   // cut off at its edge and the trash can under its blocks (the review's
   // phones 3). In a hidden tab, once it is shown (resize()).
-  #showTopLeft(fit = false) {
+  #showTopLeft(fit = false): void {
     const workspace = this.#workspace;
     this.#fitPending = this.#fitPending || fit;
     this.#placed = this.#container.clientWidth > 0;
@@ -1020,7 +1094,7 @@ export class BlockEditor {
 
   // The program as wide as the editor's view at most, its top-left corner
   // FIT_MARGIN in from the view's: false where Blockly cannot say how wide.
-  #fitWidth() {
+  #fitWidth(): boolean {
     const workspace = this.#workspace;
     const margin = BlockEditor.FIT_MARGIN;
     const box = workspace.getBlocksBoundingBox();
@@ -1034,14 +1108,14 @@ export class BlockEditor {
     return true;
   }
 
-  #viewState() {
+  #viewState(): View {
     const workspace = this.#workspace;
     return { scale: workspace.scale, x: workspace.scrollX, y: workspace.scrollY };
   }
 
   // Whether the view is as fit left it: no zoom, no pan, by a wheel, a
   // pinch, a drag, a scrollbar or the zoom buttons.
-  #unmoved(fit) {
+  #unmoved(fit: Fit): boolean {
     const now = this.#viewState();
     return now.scale === fit.scale && Math.abs(now.x - fit.x) < 0.5 && Math.abs(now.y - fit.y) < 0.5;
   }

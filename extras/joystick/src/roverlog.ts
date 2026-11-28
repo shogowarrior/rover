@@ -1,5 +1,5 @@
 /**
- * The rover's log, and its graphs (graphs.js), in a drawer of the view's
+ * The rover's log, and its graphs (graphs.ts), in a drawer of the view's
  * own under the scan's card, opened by Log at the end of the readouts'
  * line: on the rover target only, as the scan is. The drawer takes its
  * height from the scan's card, inside the view, so nothing outside the
@@ -19,7 +19,7 @@
  * Where the drawer is wide enough (rover.css, a container query), the
  * graphs stand beside the lines; narrower, Log | Graphs picks one.
  * Nothing here is a command: none of it takes control or stops anything.
- * Nothing in it is data-keys="own" (keys.js), so Space stops the rover
+ * Nothing in it is data-keys="own" (keys.ts), so Space stops the rover
  * with the focus on any of its buttons, as on the page's others.
  *
  *   new RoverLog({ history, graphs, ui })
@@ -39,8 +39,33 @@
  *                boot: "1:01.2", or "26:01:01" from an hour.
  */
 
+import type { RoverGraphs } from "./graphs.ts";
 import { RoverHistory } from "./history.ts";
+import type { Stamped } from "./history.ts";
+import type { LogFrame } from "./protocol.ts";
 import { dom, labelSegment, pressSegment, segment } from "./support.ts";
+
+// The drawer's elements, by name (see the header).
+export interface RoverLogUi {
+  toggle: HTMLElement;
+  badge: HTMLElement;
+  drawer: HTMLElement;
+  pane: HTMLElement;
+  filter: HTMLElement;
+  warnings: HTMLElement;
+  clear: HTMLButtonElement;
+  save: HTMLButtonElement;
+  lines: HTMLOListElement;
+  empty: HTMLElement;
+  graphs: HTMLElement;
+}
+
+export interface RoverLogOptions {
+  history: RoverHistory;
+  graphs: RoverGraphs;
+  ui: RoverLogUi;
+}
+
 export class RoverLog {
   static FILTERS = Object.freeze([
     Object.freeze({ value: "all", word: "All", hint: "Every line, whoever's it is." }),
@@ -50,7 +75,7 @@ export class RoverLog {
     Object.freeze({ value: "ROVER", word: "Rover", hint: "The rover's own lines alone: boot, checks, sensors, exploring." }),
   ]);
   // Who each line is, as the drawer names them.
-  static SOURCES = Object.freeze({ USB: "USB", PAD: "Pad", WIFI: "WiFi", ROVER: "Rover" });
+  static SOURCES: Readonly<Record<string, string>> = Object.freeze({ USB: "USB", PAD: "Pad", WIFI: "WiFi", ROVER: "Rover" });
   static PANES = Object.freeze([
     Object.freeze({ value: "lines", word: "Log", hint: "The rover's log." }),
     Object.freeze({ value: "graphs", word: "Graphs", hint: "The rover's loop rate, free heap, WiFi signal, chip temperature and front distance, over the last 10 minutes." }),
@@ -59,16 +84,16 @@ export class RoverLog {
   // How near the foot the list may be scrolled and still follow new lines.
   static FOOT_PX = 8;
 
-  #history;
-  #graphs;
-  #ui;
+  #history: RoverHistory;
+  #graphs: RoverGraphs;
+  #ui: RoverLogUi;
   #filter = "all";
   #warningsOnly = false;
   #unseen = 0; // warnings since the drawer was last open
-  #filterButtons;
-  #paneButtons;
+  #filterButtons: Map<string, HTMLButtonElement>;
+  #paneButtons: Map<string, HTMLButtonElement>;
 
-  constructor({ history, graphs, ui }) {
+  constructor({ history, graphs, ui }: RoverLogOptions) {
     this.#history = history;
     this.#graphs = graphs;
     this.#ui = ui;
@@ -110,11 +135,11 @@ export class RoverLog {
     this.open(false);
   }
 
-  get isOpen() {
+  get isOpen(): boolean {
     return !this.#ui.drawer.hidden;
   }
 
-  open(on) {
+  open(on: boolean): void {
     const ui = this.#ui;
     ui.drawer.hidden = !on;
     ui.toggle.setAttribute("aria-expanded", String(Boolean(on)));
@@ -126,7 +151,7 @@ export class RoverLog {
     this.#refilter();
   }
 
-  save() {
+  save(): boolean {
     if (typeof Blob !== "function" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return false;
     const url = URL.createObjectURL(new Blob([this.#history.jsonl()], { type: "application/x-ndjson" }));
     const link = dom.html("a", { href: url, download: RoverLog.fileName(new Date()), hidden: "" }, this.#ui.drawer);
@@ -137,39 +162,39 @@ export class RoverLog {
     return true;
   }
 
-  static clock(t) {
+  static clock(t: number): string {
     const tenths = Math.floor(t / 100);
     const s = Math.floor(tenths / 10);
-    const two = (n) => String(n).padStart(2, "0");
+    const two = (n: number) => String(n).padStart(2, "0");
     if (s < 3600) return `${Math.floor(s / 60)}:${two(s % 60)}.${tenths % 10}`;
     return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
   }
 
   // rover-20261116-140503.jsonl, in the operator's own time.
-  static fileName(date) {
-    const two = (n) => String(n).padStart(2, "0");
+  static fileName(date: Date): string {
+    const two = (n: number) => String(n).padStart(2, "0");
     const day = `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}`;
     return `rover-${day}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}.jsonl`;
   }
 
-  #setFilter(value) {
+  #setFilter(value: string): void {
     this.#filter = value;
     pressSegment(this.#filterButtons, value);
     this.#refilter();
   }
 
-  #setPane(value) {
+  #setPane(value: string): void {
     this.#ui.drawer.dataset.pane = value;
     pressSegment(this.#paneButtons, value);
   }
 
-  #atFoot() {
+  #atFoot(): boolean {
     const list = this.#ui.lines;
     if (!(list.scrollHeight > 0)) return true;
     return list.scrollHeight - list.scrollTop - list.clientHeight <= RoverLog.FOOT_PX;
   }
 
-  #add({ at, frame }) {
+  #add({ at, frame }: Stamped<LogFrame>): void {
     const src = typeof frame.src === "string" ? frame.src : "";
     const warn = frame.warn === true;
     const li = dom.html("li", {}, this.#ui.lines);
@@ -185,15 +210,15 @@ export class RoverLog {
     li.title = `${warn ? "Warning" : "Line"} from ${RoverLog.SOURCES[src] || "the rover"}, ${t} after the rover booted, received at ${when.toLocaleTimeString()}.`;
   }
 
-  #shows(li) {
+  #shows(li: HTMLElement): boolean {
     if (this.#warningsOnly && li.dataset.warn !== "yes") return false;
     return this.#filter === "all" || li.dataset.src === this.#filter;
   }
 
-  #refilter() {
+  #refilter(): void {
     const ui = this.#ui;
     let shown = 0;
-    for (const li of ui.lines.children) {
+    for (const li of ui.lines.children as HTMLCollectionOf<HTMLElement>) {
       li.hidden = !this.#shows(li);
       if (!li.hidden) shown++;
     }
@@ -208,7 +233,7 @@ export class RoverLog {
     this.#sayButtons();
   }
 
-  #sayButtons() {
+  #sayButtons(): void {
     const ui = this.#ui;
     const lines = ui.lines.children.length;
     ui.clear.disabled = lines === 0;

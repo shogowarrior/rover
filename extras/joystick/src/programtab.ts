@@ -6,10 +6,10 @@
  * says.
  *
  *   new ProgramTab({ runner, targetSwitch, examples, ask, showView, ui })
- *     runner        a ProgramRunner (program.js).
- *     targetSwitch  the TargetSwitch that picks the target (targetswitch.js).
- *     examples      [{id, name, state}] for the File menu (blocks.js).
- *     ask           the page's AskDialog (ask.js), for every question here.
+ *     runner        a ProgramRunner (program.ts).
+ *     targetSwitch  the TargetSwitch that picks the target (targetswitch.ts).
+ *     examples      [{id, name, state}] for the File menu (blocks.ts).
+ *     ask           the page's AskDialog (ask.ts), for every question here.
  *     showView      whether the page has room for the view pane beside the
  *                   tab (a wide screen): there it shows at first, and again
  *                   once the target is switched to the simulator. A phone
@@ -47,21 +47,21 @@
  *                           while unknown. Under NORMAL the editor marks
  *                           each pivot before Run is pressed.
  *   note(text, tone)        add a line to the console, for what the runner
- *                           does not say itself (app.js: the simulator's
+ *                           does not say itself (app.ts: the simulator's
  *                           word). tone as the runner's log lines, or "bump".
  *
  * Run on the rover asks first when the editor holds more than one stack of
  * blocks, and when the program drives a pivot while the rover is not on the
  * ADVANCED scheme. A preview never asks: it sends nothing. Loading an
  * example or a file over a program, and Clear, ask too. Every question is
- * the AskDialog's, never window.confirm() (ask.js says why).
+ * the AskDialog's, never window.confirm() (ask.ts says why).
  *
  * The File menu holds what is used now and then and moves nothing: the
  * examples, Import, Export and Clear. Run and Stop program stay on the
  * toolbar, one press each, and the switch is in the page's header, for both
- * tabs (app.js).
+ * tabs (app.ts).
  *
- * The tab's Stop only asks the runner to abort; app.js wires it, with every
+ * The tab's Stop only asks the runner to abort; app.ts wires it, with every
  * other way a program is stopped. It is the operator ending their own
  * program (ProgramRunner's own stop), so the console says a plain
  * "Stopped.", where a stop the panel imposed (a lost link, a drive press,
@@ -70,15 +70,86 @@
  * runner and the rover's Target.
  */
 
+import type { AskDialog } from "./ask.ts";
+import type { BlockEditor, RoverExample } from "./blocks.ts";
 import { Popover } from "./popover.ts";
+import type { ProgramRunner, RunState, RunStateDetail, Target } from "./program.ts";
 import { SCHEME_ADVANCED, SCHEME_NORMAL } from "./protocol.ts";
 import { dom, reportFault } from "./support.ts";
+
+// The target switch, as far as this tab reads it.
+export interface ProgramTabSwitch {
+  readonly kind: string;
+  readonly target: Target;
+  onChange(fn: (kind: string) => void): unknown;
+}
+
+// The tab's elements, by name (the header says what each is).
+export interface ProgramTabUi {
+  tab: HTMLElement;
+  run: HTMLButtonElement;
+  runLabel: HTMLElement;
+  runShort?: HTMLElement | null;
+  stop: HTMLButtonElement;
+  menu: HTMLButtonElement;
+  menuList: HTMLElement;
+  examples: HTMLElement;
+  exportButton: HTMLButtonElement;
+  importButton: HTMLButtonElement;
+  importFile: HTMLInputElement;
+  clear: HTMLButtonElement;
+  workspace: HTMLElement;
+  hint: HTMLElement;
+  offline: HTMLElement;
+  viewToggle: HTMLButtonElement;
+  state: HTMLElement;
+  log: HTMLElement;
+  logToggle?: HTMLButtonElement | null;
+  logCount?: HTMLElement | null;
+}
+
+export interface ProgramTabOptions {
+  runner: ProgramRunner;
+  targetSwitch: ProgramTabSwitch;
+  examples: readonly Readonly<RoverExample>[];
+  ask: Pick<AskDialog, "open" | "ask">;
+  showView?: boolean;
+  ui: ProgramTabUi;
+}
+
+// A line of the console, where tone is the runner's or "bump".
+interface ConsoleLine {
+  text: string;
+  tone: string;
+}
+
+// What the console's state line says, and in what tone; whole, where the
+// line says it briefly, is its title.
+interface ConsoleStatus extends ConsoleLine {
+  whole?: string;
+}
+
+interface ProgramTabTitles {
+  menu: string;
+  example: string;
+  run: Readonly<Record<string, string>>;
+  running: string;
+  view: { shown: string; hidden: string };
+  import: string;
+  export: string;
+  nothingToExport: string;
+  clear: string;
+  busy: string;
+  nothingToClear: string;
+  log: { open: string; closed: string };
+}
+
 export class ProgramTab {
-  static RUN_LABELS = Object.freeze({ rover: "Run on rover", simulator: "Preview" });
+  static RUN_LABELS: Readonly<Record<string, string>> = Object.freeze({ rover: "Run on rover", simulator: "Preview" });
   // Where the toolbar is narrow (program.css): Run gives way, never Stop
   // program, which alone read "Stop" beside the top's red Stop (the
   // review's phones 6). Run's title names the target either way.
-  static RUN_SHORT = Object.freeze({ rover: "Run", simulator: "Preview" });
+  static RUN_SHORT: Readonly<Record<string, string>> = Object.freeze({ rover: "Run", simulator: "Preview" });
   // An empty editor: the console's line says only that, the reason Run is
   // off; the advice is the editor's own placeholder, said once (the
   // critic's round 2: the same advice three times). Run's title says both.
@@ -87,7 +158,7 @@ export class ProgramTab {
   static LOG_LINES = 200;
   // What the File menu's items do, and why one cannot now (F3f: disabled,
   // with a title that says why).
-  static TITLES = Object.freeze({
+  static TITLES: Readonly<ProgramTabTitles> = Object.freeze({
     menu: "The examples, Import, Export and Clear",
     example: "Load this example into the editor",
     run: { rover: "Run the program on the rover", simulator: "Preview the program on the simulator" },
@@ -105,17 +176,17 @@ export class ProgramTab {
     log: { open: "Hide the program's log", closed: "Show the program's log: what the program and the runner said" },
   });
 
-  #runner;
-  #targetSwitch;
-  #ask;
-  #ui;
-  #exampleItems = []; // the File menu's example buttons
-  #editor = null;
+  #runner: ProgramRunner;
+  #targetSwitch: ProgramTabSwitch;
+  #ask: Pick<AskDialog, "open" | "ask">;
+  #ui: ProgramTabUi;
+  #exampleItems: HTMLButtonElement[] = []; // the File menu's example buttons
+  #editor: BlockEditor | null = null;
   #editorWhy = "Loading the block editor…";
-  #outcome = null; // how the last run ended: {tone, text}, until something changes
-  #scheme = null; // the scheme the toggle shows: the rover's on the rover target
+  #outcome: ConsoleLine | null = null; // how the last run ended: {tone, text}, until something changes
+  #scheme: string | null = null; // the scheme the toggle shows: the rover's on the rover target
 
-  constructor({ runner, targetSwitch, examples, ask, showView = true, ui }) {
+  constructor({ runner, targetSwitch, examples, ask, showView = true, ui }: ProgramTabOptions) {
     this.#runner = runner;
     this.#targetSwitch = targetSwitch;
     this.#ask = ask;
@@ -147,8 +218,9 @@ export class ProgramTab {
     ui.importFile.addEventListener("change", () => this.#import().catch(reportFault));
     ui.clear.addEventListener("click", () => this.#clear().catch(reportFault));
     ui.viewToggle.addEventListener("click", () => this.#showView(ui.viewToggle.getAttribute("aria-pressed") !== "true"));
-    if (ui.logToggle) {
-      ui.logToggle.addEventListener("click", () => this.#openLog(ui.logToggle.getAttribute("aria-expanded") !== "true"));
+    const logToggle = ui.logToggle;
+    if (logToggle) {
+      logToggle.addEventListener("click", () => this.#openLog(logToggle.getAttribute("aria-expanded") !== "true"));
       this.#openLog(false);
     }
     // Blockly refits itself only to a window's resize. Its box also changes
@@ -168,7 +240,7 @@ export class ProgramTab {
     this.#update();
   }
 
-  attachEditor(editor) {
+  attachEditor(editor: BlockEditor): void {
     this.#editor = editor;
     this.#editorWhy = "";
     this.#ui.offline.hidden = true;
@@ -177,35 +249,35 @@ export class ProgramTab {
     this.#update();
   }
 
-  editorUnavailable(why) {
+  editorUnavailable(why: string): void {
     this.#editor = null;
     this.#editorWhy = why;
     this.#ui.offline.hidden = false;
     this.#update();
   }
 
-  refresh() {
+  refresh(): void {
     this.#update();
   }
 
-  shown() {
+  shown(): void {
     if (this.#editor) this.#editor.resize();
   }
 
-  restyle() {
+  restyle(): void {
     if (this.#editor) this.#editor.restyle();
   }
 
-  setScheme(scheme) {
+  setScheme(scheme: string | null): void {
     this.#scheme = scheme;
     if (this.#editor) this.#editor.setScheme(scheme);
   }
 
-  note(text, tone = "info") {
+  note(text: string, tone = "info"): void {
     this.#appendLog({ text, tone });
   }
 
-  #showView(shown) {
+  #showView(shown: boolean): void {
     const { tab, viewToggle } = this.#ui;
     viewToggle.setAttribute("aria-pressed", String(shown));
     viewToggle.title = ProgramTab.TITLES.view[shown ? "shown" : "hidden"];
@@ -214,18 +286,18 @@ export class ProgramTab {
 
   // A phone's log, under the state line, or out of sight (program.css keys
   // on the log's data-open). The Log button shows only once there is one.
-  #openLog(open) {
+  #openLog(open: boolean): void {
     const { logToggle, log } = this.#ui;
-    logToggle.setAttribute("aria-expanded", String(open));
-    logToggle.title = ProgramTab.TITLES.log[open ? "open" : "closed"];
+    logToggle!.setAttribute("aria-expanded", String(open));
+    logToggle!.title = ProgramTab.TITLES.log[open ? "open" : "closed"];
     log.dataset.open = open ? "yes" : "no";
   }
 
   /* --- running ----------------------------------------------------------- */
 
-  async #run() {
+  async #run(): Promise<void> {
     if (!this.#canRun()) return;
-    const editor = this.#editor;
+    const editor = this.#editor!;
     const target = this.#targetSwitch.target;
     // Run runs every stack on the canvas, top to bottom, as Blockly does: a
     // drive dragged out to look at and left lying there would drive the real
@@ -245,13 +317,14 @@ export class ProgramTab {
     // the target the answer was for. (A link lost meanwhile is the runner's
     // to refuse, below.)
     if (!this.#canRun() || this.#targetSwitch.target !== target) return;
-    let program;
+    let program: ReturnType<BlockEditor["compile"]>;
     try {
       program = editor.compile();
     } catch (err) {
-      this.#outcome = { tone: "failed", text: `Cannot run: ${err.message}` };
+      const { message, blockId } = err as Error & { blockId?: string };
+      this.#outcome = { tone: "failed", text: `Cannot run: ${message}` };
       this.#appendLog({ text: this.#outcome.text, tone: "failed" });
-      if (err.blockId) editor.select(err.blockId);
+      if (blockId) editor.select(blockId);
       this.#update();
       return;
     }
@@ -268,16 +341,16 @@ export class ProgramTab {
 
   // Whether Run can start anything: a program in the editor, nothing
   // running, and no question already waiting for its answer.
-  #canRun() {
+  #canRun(): boolean {
     const editor = this.#editor;
-    return Boolean(editor) && !editor.empty && this.#runner.state === "idle" && !this.#ask.open;
+    return editor !== null && !editor.empty && this.#runner.state === "idle" && !this.#ask.open;
   }
 
-  #askToRun(text) {
+  #askToRun(text: string): Promise<boolean> {
     return this.#ask.ask({ title: "Run on the rover?", text, yes: "Run on rover" });
   }
 
-  static #pivotQuestion(pivots, scheme) {
+  static #pivotQuestion(pivots: string[], scheme: string | null): string {
     const which = pivots.length === 1 ? `a pivot (${pivots[0]})` : `${pivots.length} pivots (${pivots.join("; ")})`;
     const where = scheme === SCHEME_NORMAL
       ? "The rover is on the NORMAL scheme, which keeps them off the stick and the pad."
@@ -287,14 +360,15 @@ export class ProgramTab {
       "Run it on the rover anyway, with the wheels off the ground or Stop in reach?";
   }
 
-  #onRunnerState(state, { kind, outcome, reason, own }) {
+  #onRunnerState(state: RunState, { kind, outcome, reason, own }: RunStateDetail): void {
     if (state === "idle" && outcome) {
-      this.#outcome = {
+      const outcomes: Record<string, ConsoleLine> = {
         done: { tone: "done", text: `Done on the ${kind}.` },
         // The operator's own Stop program: what they asked for, no warning.
         stopped: own ? { tone: "ended", text: "Stopped." } : { tone: "stopped", text: `Stopped: ${reason}` },
         failed: { tone: "failed", text: `Error: ${reason}` },
-      }[outcome];
+      };
+      this.#outcome = outcomes[outcome];
     } else {
       this.#outcome = null;
     }
@@ -307,28 +381,28 @@ export class ProgramTab {
   // Whether the editor may be changed: it is there, and no program runs.
   // Checked again after every question and file read, since the page lived
   // on meanwhile.
-  #canEdit() {
+  #canEdit(): boolean {
     return Boolean(this.#editor) && this.#runner.state === "idle";
   }
 
   // Before replacing a program, ask; an empty editor has nothing to lose.
-  #askToReplace(what) {
-    if (this.#editor.empty) return Promise.resolve(true);
+  #askToReplace(what: string): Promise<boolean> {
+    if (this.#editor!.empty) return Promise.resolve(true);
     return this.#ask.ask({ title: "Replace the program?", text: `Replace the program in the editor with ${what}?`, yes: "Replace" });
   }
 
-  async #loadExample(example) {
+  async #loadExample(example: Readonly<RoverExample>): Promise<void> {
     if (!this.#canEdit()) return;
     if (!(await this.#askToReplace(`the "${example.name}" example`)) || !this.#canEdit()) return;
     try {
-      this.#editor.load(example.state);
+      this.#editor!.load(example.state);
       this.#appendLog({ text: `Loaded the "${example.name}" example.`, tone: "info" });
     } catch (err) {
-      this.#appendLog({ text: err.message, tone: "failed" });
+      this.#appendLog({ text: (err as Error).message, tone: "failed" });
     }
   }
 
-  #export() {
+  #export(): void {
     if (!this.#editor) return;
     const text = JSON.stringify(this.#editor.save(), null, 2);
     const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -344,14 +418,14 @@ export class ProgramTab {
 
   // Read a file the operator picked and load it, keeping the current program
   // if it is not one.
-  async #import() {
+  async #import(): Promise<void> {
     const input = this.#ui.importFile;
     const file = input.files && input.files[0];
     input.value = ""; // so the same file can be picked again
     if (!file || !this.#canEdit()) return;
     try {
       if (file.size > 2 * 1024 * 1024) throw new Error("This file is too big to be a rover program.");
-      let state;
+      let state: unknown;
       try {
         state = JSON.parse(await file.text());
       } catch {
@@ -359,26 +433,26 @@ export class ProgramTab {
       }
       if (!this.#canEdit()) return;
       if (!(await this.#askToReplace(file.name)) || !this.#canEdit()) return;
-      this.#editor.load(state);
+      this.#editor!.load(state);
       this.#appendLog({ text: `Imported ${file.name}.`, tone: "info" });
     } catch (err) {
-      this.#appendLog({ text: `Kept the program you had. ${err.message}`, tone: "failed" });
+      this.#appendLog({ text: `Kept the program you had. ${(err as Error).message}`, tone: "failed" });
     }
   }
 
-  async #clear() {
-    if (!this.#canEdit() || this.#editor.empty) return;
+  async #clear(): Promise<void> {
+    if (!this.#canEdit() || this.#editor!.empty) return;
     const yes = await this.#ask.ask({
       title: "Clear the program?",
       text: "Remove every block? Ctrl+Z (Cmd+Z on a Mac) in the editor brings them back.",
       yes: "Clear",
     });
-    if (yes && this.#canEdit()) this.#editor.clear();
+    if (yes && this.#canEdit()) this.#editor!.clear();
   }
 
   /* --- what the tab shows ------------------------------------------------ */
 
-  #update() {
+  #update(): void {
     const ui = this.#ui;
     const kind = this.#targetSwitch.kind;
     const readiness = this.#targetSwitch.target.ready();
@@ -415,7 +489,7 @@ export class ProgramTab {
     ui.hint.hidden = !editor || !editor.empty;
 
     const running = this.#runner.target ? this.#runner.target.kind : kind;
-    let status;
+    let status: ConsoleStatus;
     // Short, as the line is one line: a preview is on the simulator, whose
     // name the top's switch shows, and a target not ready says so briefly
     // (Run's title, and the line's, say why in full).
@@ -432,7 +506,7 @@ export class ProgramTab {
     ui.state.dataset.tone = status.tone;
   }
 
-  #appendLog({ text, tone }) {
+  #appendLog({ text, tone }: ConsoleLine): void {
     const log = this.#ui.log;
     const line = document.createElement("li");
     line.textContent = text;

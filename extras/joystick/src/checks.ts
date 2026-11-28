@@ -38,10 +38,33 @@
  */
 
 import { TELEMETRY_MS } from "./protocol.ts";
+import type { AskQuestion } from "./ask.ts";
+import type { Telemetry } from "./protocol.ts";
 import { Listeners } from "./support.ts";
+
+// The part of the Driver the checks use.
+export interface ChecksDriver {
+  readonly checking: boolean;
+  runChecks(): void;
+  endChecks(): void;
+  onStandDown(fn: () => void): unknown;
+  onManualInput(fn: () => void): unknown;
+}
+
+// The part of the page's AskDialog the checks use.
+export interface ChecksAsk {
+  ask(question: AskQuestion): Promise<boolean>;
+}
+
+export interface ChecksOptions {
+  driver: ChecksDriver;
+  ask: ChecksAsk;
+  whyOff: () => string;
+}
+
 export class Checks {
   // How long checks this panel asked for may go unseen: three telemetry
-  // intervals, as the scheme toggle waits for a change (scheme.js).
+  // intervals, as the scheme toggle waits for a change (scheme.ts).
   static CONFIRM_MS = 3 * TELEMETRY_MS;
 
   static QUESTION = Object.freeze({
@@ -52,15 +75,15 @@ export class Checks {
 
   static RUNNING = "The checks are running: Stop ends them.";
 
-  #driver;
-  #ask;
-  #whyOff;
-  #running = null; // the check telemetry reports, or null
+  #driver: ChecksDriver;
+  #ask: ChecksAsk;
+  #whyOff: () => string;
+  #running: string | null = null; // the check telemetry reports, or null
   #heard = false; // a frame has shown a check since the press
-  #unseenTimer = null; // gives up on checks no frame has shown
+  #unseenTimer: ReturnType<typeof setTimeout> | null = null; // gives up on checks no frame has shown
   #listeners = new Listeners();
 
-  constructor({ driver, ask, whyOff }) {
+  constructor({ driver, ask, whyOff }: ChecksOptions) {
     this.#driver = driver;
     this.#ask = ask;
     this.#whyOff = whyOff;
@@ -70,27 +93,27 @@ export class Checks {
     driver.onManualInput(changed);
   }
 
-  get running() {
+  get running(): string | null {
     return this.#running;
   }
 
-  get held() {
+  get held(): boolean {
     return this.#driver.checking;
   }
 
-  onChange(fn) {
+  onChange(fn: () => void): () => void {
     return this.#listeners.add(fn);
   }
 
-  whyNot() {
+  whyNot(): string {
     return this.#whyOff() || (this.#running !== null ? Checks.RUNNING : "");
   }
 
-  async run() {
+  async run(): Promise<boolean> {
     if (this.whyNot()) return false;
     if (!(await this.#ask.ask(Checks.QUESTION)) || this.whyNot()) return false;
     this.#heard = false;
-    clearTimeout(this.#unseenTimer);
+    clearTimeout(this.#unseenTimer ?? undefined);
     this.#unseenTimer = setTimeout(() => {
       if (!this.#heard) this.#letGo();
     }, Checks.CONFIRM_MS);
@@ -99,7 +122,7 @@ export class Checks {
     return true;
   }
 
-  show(data) {
+  show(data: Telemetry): void {
     const running = typeof data.check === "string" ? data.check : null;
     const was = this.#running;
     this.#running = running;
@@ -110,8 +133,8 @@ export class Checks {
     if (running !== was) this.#listeners.emit();
   }
 
-  #letGo() {
-    clearTimeout(this.#unseenTimer);
+  #letGo(): void {
+    clearTimeout(this.#unseenTimer ?? undefined);
     this.#unseenTimer = null;
     if (!this.#driver.checking) return;
     this.#driver.endChecks();

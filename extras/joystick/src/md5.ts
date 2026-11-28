@@ -5,7 +5,7 @@
  *   input  a Uint8Array or any other view of bytes, an ArrayBuffer, or a
  *          string, which counts as its UTF-8 bytes.
  *
- * A firmware update (firmware.js) needs it three times over: the rover checks
+ * A firmware update (firmware.ts) needs it three times over: the rover checks
  * the image it receives against the MD5 the panel sends first, it reports
  * the image it runs by that image's MD5, and its OTA password check is
  * ArduinoOTA's, built on MD5. The browser's crypto.subtle has no MD5.
@@ -33,7 +33,7 @@ export const md5 = (() => {
   const HEX = "0123456789abcdef";
 
   // Mix the 64 bytes of `bytes` from `at` into the state.
-  function mix(state, bytes, at) {
+  function mix(state: Int32Array, bytes: Uint8Array, at: number): void {
     for (let i = 0; i < 16; i++, at += 4) {
       words[i] = bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24);
     }
@@ -42,8 +42,8 @@ export const md5 = (() => {
     let c = state[2];
     let d = state[3];
     for (let i = 0; i < 64; i++) {
-      let f;
-      let g;
+      let f: number;
+      let g: number;
       if (i < 16) {
         f = (b & c) | (~b & d);
         g = i;
@@ -70,8 +70,8 @@ export const md5 = (() => {
     state[3] += d;
   }
 
-  return function md5(input) {
-    const bytes = typeof input === "string" ? new TextEncoder().encode(input)
+  return function md5(input: string | ArrayBufferView | ArrayBuffer): string {
+    const bytes: Uint8Array = typeof input === "string" ? new TextEncoder().encode(input)
       : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
       : new Uint8Array(input);
     const state = new Int32Array([0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]);

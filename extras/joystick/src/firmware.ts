@@ -49,7 +49,51 @@
 
 import { md5 } from "./md5.ts";
 import { OTA_AUTH, OTA_BEGIN, OTA_CANCEL, OTA_CHUNK_BYTES, OTA_DONE, OTA_FAILED, OTA_NEXT } from "./protocol.ts";
+import type { LinkState, Link } from "./link.ts";
+import type { OtaReply, Telemetry } from "./protocol.ts";
 import { Listeners, reportFault } from "./support.ts";
+
+// The Firmware section's elements, by name (the header says each).
+export interface FirmwareElements {
+  build: HTMLElement;
+  choose: HTMLButtonElement;
+  file: HTMLInputElement;
+  chosen: HTMLElement;
+  password: HTMLInputElement;
+  start: HTMLButtonElement;
+  cancel: HTMLButtonElement;
+  progress: HTMLProgressElement;
+  status: HTMLElement;
+}
+
+export interface FirmwareUpdateOptions {
+  link: Link;
+  ui: FirmwareElements;
+}
+
+// The build the rover ran, as telemetry reported it: undefined before a
+// frame, null from a rover that reports none.
+type Build = string | null | undefined;
+
+// An update under way (#job).
+interface Job {
+  bytes: Uint8Array;
+  md5: string;
+  from: Build;
+  acked: number;
+  sent: number;
+  phase: "sending" | "ending";
+}
+
+// A file the rover may run now, its update over (#check).
+interface Check {
+  md5: string;
+  from: Build;
+  size: number;
+  restarting: boolean;
+  relinked: boolean;
+}
+
 export class FirmwareUpdate {
   // How long the rover may take to answer. A piece costs it one pass of its
   // loop, and erasing flash on the way some hundreds of ms (2 s at worst);
@@ -71,29 +115,29 @@ export class FirmwareUpdate {
 
   static NOT_FIRMWARE = "Not firmware the rover can run: pick firmware.bin from the build's folder under .pio/build/.";
 
-  #link;
-  #ui;
+  #link: Link;
+  #ui: FirmwareElements;
   #startListeners = new Listeners();
   // Telemetry's "firmware" on this link: undefined before its first frame,
   // null from a rover that reports none.
-  #running = undefined;
-  #file = null; // the chosen file, once it passed: { bytes, md5 }
+  #running: Build = undefined;
+  #file: { bytes: Uint8Array; md5: string } | null = null; // the chosen file, once it passed
   #picks = 0; // so that a slow read cannot outlast a later pick
   // The update under way: the image and its MD5, the build the rover ran
   // before (from), how much of the image the rover has (acked) and the panel
   // has sent (sent), and its phase: "sending", or "ending" (the panel ended
   // it, and waits for the rover's last word).
-  #job = null;
-  #timer = null;
+  #job: Job | null = null;
+  #timer: ReturnType<typeof setTimeout> | undefined = undefined;
   // A file the rover may run now, its update over: { md5, from, size,
   // restarting (after "done", until the link goes), relinked (the link has
   // gone since, so the next frame is a new link's) }.
-  #check = null;
+  #check: Check | null = null;
   // What the status line says of an update, how it went or how it goes,
   // and its tone; "" for nothing, where it says why Update is off instead.
-  #said = { text: "", tone: "" };
+  #said: { text: string; tone: string } = { text: "", tone: "" };
 
-  constructor({ link, ui }) {
+  constructor({ link, ui }: FirmwareUpdateOptions) {
     this.#link = link;
     this.#ui = ui;
     // The file picker opens only from the press itself (user activation).
@@ -107,11 +151,11 @@ export class FirmwareUpdate {
     this.#update();
   }
 
-  onStart(fn) {
+  onStart(fn: () => void): () => void {
     return this.#startListeners.add(fn);
   }
 
-  show(data) {
+  show(data: Telemetry): void {
     this.#running = typeof data.firmware === "string" ? data.firmware : null;
     const check = this.#check;
     if (check && check.relinked) {
@@ -130,7 +174,7 @@ export class FirmwareUpdate {
     this.#update();
   }
 
-  linkState(state) {
+  linkState(state: LinkState): void {
     const job = this.#job;
     if (state === "down") {
       this.#running = undefined;
@@ -151,7 +195,7 @@ export class FirmwareUpdate {
     this.#update();
   }
 
-  reply(message) {
+  reply(message: OtaReply): void {
     const job = this.#job;
     if (!job) return;
     if (message.ota === OTA_DONE) {
@@ -167,13 +211,13 @@ export class FirmwareUpdate {
     this.#update();
   }
 
-  get #busy() {
+  get #busy(): boolean {
     return Boolean(this.#job);
   }
 
   /* --- the steps of an update --------------------------------------------- */
 
-  async #pick() {
+  async #pick(): Promise<void> {
     const input = this.#ui.file;
     const file = input.files && input.files[0];
     input.value = ""; // so that the same file, rebuilt, can be picked again
@@ -186,11 +230,11 @@ export class FirmwareUpdate {
     this.#ui.chosen.textContent = about;
     this.#say("");
     this.#update();
-    let bytes;
+    let bytes: Uint8Array;
     try {
       bytes = new Uint8Array(await file.arrayBuffer());
     } catch (err) {
-      if (pick === this.#picks) this.#say(`Could not read ${file.name}: ${err.message}`, "bad");
+      if (pick === this.#picks) this.#say(`Could not read ${file.name}: ${(err as Error).message}`, "bad");
       return;
     }
     // The page lived on meanwhile: only the latest pick counts. Update stayed
@@ -205,9 +249,10 @@ export class FirmwareUpdate {
     this.#update();
   }
 
-  #start() {
-    if (this.#whyNot()) return;
-    const { bytes, md5: digest } = this.#file;
+  #start(): void {
+    const file = this.#file;
+    if (this.#whyNot() || !file) return;
+    const { bytes, md5: digest } = file;
     this.#startListeners.emit();
     if (!this.#link.send({ ota: OTA_BEGIN, size: bytes.length, md5: digest })) return;
     this.#job = { bytes, md5: digest, from: this.#running, acked: 0, sent: 0, phase: "sending" };
@@ -219,7 +264,7 @@ export class FirmwareUpdate {
   // The rover's password question, answered as ArduinoOTA's is, so that one
   // OTA password serves both: the MD5 of the password's MD5, the rover's
   // nonce and a fresh one of the panel's.
-  #answer(nonce) {
+  #answer(nonce: string | undefined): void {
     const password = this.#ui.password.value;
     if (!password) {
       this.#end("Not updated. This rover has an OTA password: type it in, then press Update again.");
@@ -232,8 +277,8 @@ export class FirmwareUpdate {
 
   // The rover asks for the bytes after those it has, which are all the panel
   // has sent: anything else, and the two have lost count.
-  #sendFrom(offset) {
-    const job = this.#job;
+  #sendFrom(offset: number | undefined): void {
+    const job = this.#job!;
     if (offset !== job.sent || offset >= job.bytes.length) {
       this.#end("Not updated. The rover asked for the wrong part of the file.");
       return;
@@ -246,41 +291,41 @@ export class FirmwareUpdate {
     this.#await();
   }
 
-  #done() {
-    this.#check = FirmwareUpdate.#checkFor(this.#job, true);
+  #done(): void {
+    this.#check = FirmwareUpdate.#checkFor(this.#job!, true);
     this.#finish();
     this.#say("Updated. The rover is restarting: connect again in a few seconds.", "good");
   }
 
   // What to look for on a later link, if the rover could have the whole
   // file: every piece sent, though its "done" may be lost. Else null.
-  static #allSent(job) {
+  static #allSent(job: Job): Check | null {
     return job.sent < job.bytes.length ? null : FirmwareUpdate.#checkFor(job, false);
   }
 
-  static #checkFor(job, restarting) {
+  static #checkFor(job: Job, restarting: boolean): Check {
     return { md5: job.md5, from: job.from, size: job.bytes.length, restarting, relinked: false };
   }
 
   // The panel ends the update. The rover is told, and its last word is waited
   // for, so that a late one is never taken for the next update's.
-  #end(text, tone = "bad") {
+  #end(text: string, tone = "bad"): void {
     this.#link.send({ ota: OTA_CANCEL });
-    this.#job.phase = "ending";
+    this.#job!.phase = "ending";
     this.#say(text, tone);
     this.#await();
   }
 
-  #finish() {
+  #finish(): void {
     clearTimeout(this.#timer);
     this.#job = null;
   }
 
   // One answer at a time, each awaited for ANSWER_MS; while ending, the last.
-  #await() {
+  #await(): void {
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => {
-      const job = this.#job;
+      const job = this.#job!;
       if (job.phase === "sending") {
         const check = FirmwareUpdate.#allSent(job);
         if (check) this.#check = check;
@@ -295,18 +340,18 @@ export class FirmwareUpdate {
 
   /* --- what the section shows --------------------------------------------- */
 
-  #whyNot() {
+  #whyNot(): string {
     const why = FirmwareUpdate.WHY_NOT;
     if (this.#job) return why.busy;
     if (this.#check && this.#check.restarting && !this.#check.relinked) return why.restarting;
     const state = this.#link.state;
-    if (state !== "up") return why[state];
+    if (state !== "up") return why[state!];
     if (this.#running === undefined) return why.unreported;
     if (this.#running === null) return why.tooOld;
     return this.#file ? "" : why.noFile;
   }
 
-  #update() {
+  #update(): void {
     const ui = this.#ui;
     const job = this.#job;
     const check = this.#check;
@@ -324,7 +369,7 @@ export class FirmwareUpdate {
     // are live again, and a key typed next would drive the rover and end
     // the update: the focus moves to the section's next live control, the
     // password's field at the last, which keeps the keys to itself.
-    if (focused && focused.disabled) [ui.cancel, ui.start, ui.choose, ui.password].find((control) => !control.disabled).focus();
+    if (focused && focused.disabled) [ui.cancel, ui.start, ui.choose, ui.password].find((control) => !control.disabled)!.focus();
     // Touch shows no title: the status line says why Update is off, when it
     // has nothing to say of an update, which says why itself (the link
     // lost, the rover restarting, a file that is not firmware). That is
@@ -333,17 +378,17 @@ export class FirmwareUpdate {
     const shown = job ? job.acked : check && check.restarting && !check.relinked ? check.size : null;
     ui.progress.hidden = shown === null;
     if (shown !== null) {
-      ui.progress.max = job ? job.bytes.length : check.size;
+      ui.progress.max = job ? job.bytes.length : check!.size;
       ui.progress.value = shown;
     }
   }
 
-  #say(text, tone = "") {
+  #say(text: string, tone = ""): void {
     this.#said = { text, tone };
     this.#show();
   }
 
-  #show() {
+  #show(): void {
     const said = this.#said;
     this.#ui.status.textContent = said.text || this.#whyNot();
     this.#ui.status.dataset.tone = said.text ? said.tone : "";
@@ -353,7 +398,7 @@ export class FirmwareUpdate {
   // byte, the chip it is for (0, the ESP32), and the magic word of the app's
   // description, which opens its first segment. A bootloader.bin from the
   // same folder passes the first two.
-  static #isApp(bytes) {
+  static #isApp(bytes: Uint8Array): boolean {
     return bytes.length >= 36 && bytes[0] === 0xe9 && bytes[12] === 0 && bytes[13] === 0 &&
       bytes[32] === 0x32 && bytes[33] === 0x54 && bytes[34] === 0xcd && bytes[35] === 0xab;
   }

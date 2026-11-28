@@ -68,52 +68,69 @@
  *                 bound, where it waits unseen), and whether a frame has
  *                 come since the link was last down ("once it reports its
  *                 scheme" rather than "once it connects"). The pivot
- *                 stick's line says it too (app.js).
+ *                 stick's line says it too (app.ts).
  */
 
+import type { Link } from "./link.ts";
 import { SCHEME_ADVANCED, SCHEME_NORMAL, TELEMETRY_MS } from "./protocol.ts";
+import type { Scheme, Telemetry } from "./protocol.ts";
 import { Listeners, labelSegment, pressSegment, segment } from "./support.ts";
+
+// The page's elements the toggle keeps, and the Link it sends on.
+export interface SchemeToggleElements {
+  link: Link;
+  group: HTMLElement;
+  choice: HTMLElement;
+  notes?: HTMLElement[];
+}
+
+// What bind() takes: a scheme shown and set instead of the rover's (a SimTarget).
+export interface SchemeSource {
+  readonly scheme: Scheme;
+  setScheme(name: string): void;
+}
+
 export class SchemeToggle {
-  // Telemetry arrives every TELEMETRY_MS (protocol.js). Three frames without
+  // Telemetry arrives every TELEMETRY_MS (protocol.ts). Three frames without
   // the scheme asked for, and the request was lost or someone has already
   // changed it back: show the rover's scheme again.
   static CONFIRM_MS = 3 * TELEMETRY_MS;
 
-  static OPTIONS = Object.freeze([
+  static OPTIONS: readonly Readonly<{ scheme: Scheme; label: string }>[] = Object.freeze([
     Object.freeze({ scheme: SCHEME_NORMAL, label: "Normal" }),
     Object.freeze({ scheme: SCHEME_ADVANCED, label: "Advanced" }),
   ]);
-  static HINTS = Object.freeze({
+  static HINTS: Readonly<Record<Scheme, string>> = Object.freeze({
     [SCHEME_NORMAL]: "Normal: the left stick and the rotate buttons. The pivots are off.",
     [SCHEME_ADVANCED]: "Advanced: the pivots too, on the right stick.",
   });
   // Where the cell is narrowest (panel.css): the word shown instead.
-  static SHORT = Object.freeze({ [SCHEME_ADVANCED]: "Adv" });
+  static SHORT: Readonly<Partial<Record<Scheme, string>>> = Object.freeze({ [SCHEME_ADVANCED]: "Adv" });
   static UNKNOWN_TITLE = "The rover has not reported its control scheme: a choice is sent to it as soon as it does.";
   static WISH_TITLE = "Sent to the rover as soon as it reports its scheme (firmware from before schemes never does). Press again to drop it.";
   // A wish in words, where the page shows it: before a link has brought
   // a frame, and after (firmware that names no scheme).
   static WISH_NOTE = Object.freeze({
-    waiting: (label) => `${label} goes to the rover once it connects.`,
-    heard: (label) => `${label} goes to the rover once it reports its scheme.`,
+    waiting: (label: string): string => `${label} goes to the rover once it connects.`,
+    heard: (label: string): string => `${label} goes to the rover once it reports its scheme.`,
   });
 
-  #link;
-  #group;
-  #notes;
-  #buttons = new Map(); // scheme -> its segment
-  #reported = null; // the rover's, as telemetry last reported it, or null
-  #local = null; // what bind() gave: shown and set instead, or null
+  #link: Link;
+  #group: HTMLElement;
+  #notes: HTMLElement[];
+  #buttons = new Map<Scheme, HTMLButtonElement>(); // scheme -> its segment
+  #reported: Scheme | null = null; // the rover's, as telemetry last reported it, or null
+  #local: SchemeSource | null = null; // what bind() gave: shown and set instead, or null
   #stale = false; // telemetry has stopped since it was reported
-  #pending = null; // the scheme asked for and not yet reported, or null
-  #wanted = null; // the scheme wished for while the rover's is unknown, or null
+  #pending: Scheme | null = null; // the scheme asked for and not yet reported, or null
+  #wanted: Scheme | null = null; // the scheme wished for while the rover's is unknown, or null
   #heard = false; // a frame has come over the link since it was last down
-  #pendingTimer = null;
-  #listeners = new Listeners();
-  #wishListeners = new Listeners();
+  #pendingTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #listeners = new Listeners<[Scheme | null, Scheme | null]>();
+  #wishListeners = new Listeners<[Scheme | null, boolean]>();
   #said = "none"; // the wish last said, as "wish heard", to tell its listeners of a change
 
-  constructor({ link, group, choice, notes = [] }) {
+  constructor({ link, group, choice, notes = [] }: SchemeToggleElements) {
     this.#link = link;
     this.#group = group;
     this.#notes = notes.filter(Boolean);
@@ -127,19 +144,19 @@ export class SchemeToggle {
     this.#render();
   }
 
-  get scheme() {
+  get scheme(): Scheme | null {
     return this.#local ? this.#local.scheme : this.#reported;
   }
 
-  get wanted() {
+  get wanted(): Scheme | null {
     return this.#wanted;
   }
 
-  onChange(fn) {
+  onChange(fn: (scheme: Scheme | null, previous: Scheme | null) => void): () => void {
     return this.#listeners.add(fn);
   }
 
-  onWish(fn) {
+  onWish(fn: (wish: Scheme | null, heard: boolean) => void): () => void {
     return this.#wishListeners.add(fn);
   }
 
@@ -148,8 +165,9 @@ export class SchemeToggle {
   // firmware with a scheme the panel cannot drive in. One that names a
   // scheme settles a wish: the other scheme goes out as a request, pending
   // as a press's would, and the scheme wished for already goes nowhere.
-  show(data) {
-    const reported = SchemeToggle.OPTIONS.some((option) => option.scheme === data.scheme) ? data.scheme : null;
+  show(data: Telemetry): void {
+    const known = SchemeToggle.OPTIONS.find((option) => option.scheme === data.scheme);
+    const reported = known ? known.scheme : null;
     this.#stale = false;
     this.#heard = true;
     if (reported === null || reported === this.#pending) this.#settle();
@@ -159,13 +177,13 @@ export class SchemeToggle {
 
   // Stale is not lost: the scheme stays shown, for the stick still drives
   // with it. A request is given up at once, since nothing can confirm it.
-  linkStale() {
+  linkStale(): void {
     this.#stale = true;
     this.#settle();
     this.#render();
   }
 
-  linkDown() {
+  linkDown(): void {
     this.#stale = false;
     this.#heard = false;
     this.#settle();
@@ -174,7 +192,7 @@ export class SchemeToggle {
 
   // A request to the rover still pending goes on, unseen, and its report is
   // kept for when the rover's scheme is shown again.
-  bind(local) {
+  bind(local: SchemeSource | null): void {
     const previous = this.scheme;
     this.#local = local;
     this.#render();
@@ -187,7 +205,7 @@ export class SchemeToggle {
   // rover takes them in order, so the last one asked for is what it ends on.
   // While the rover's scheme is unknown a click is a wish, which a click on
   // the other replaces and a click on the same one drops.
-  #choose(scheme) {
+  #choose(scheme: Scheme): void {
     if (this.#local) {
       const previous = this.#local.scheme;
       if (scheme === previous) return;
@@ -211,7 +229,7 @@ export class SchemeToggle {
 
   // One {"scheme"} frame, pending until reported or CONFIRM_MS. Nothing is
   // marked when there is no socket to send it on.
-  #request(scheme) {
+  #request(scheme: Scheme): void {
     if (!this.#link.send({ scheme })) return;
     clearTimeout(this.#pendingTimer);
     this.#pending = scheme;
@@ -221,12 +239,12 @@ export class SchemeToggle {
 
   // A wish is settled once the rover has named a scheme, and only while the
   // toggle shows the rover's: bound to the simulator nothing goes to the
-  // rover but Stop (targetswitch.js), so a frame then leaves the wish
+  // rover but Stop (targetswitch.ts), so a frame then leaves the wish
   // waiting, unseen, and unbinding settles it (the reviewer's round 1: a
   // wish went to the rover from the simulator target, where nobody saw it).
   // A stale link waits for the next frame, as a press would. A wish for the
   // scheme the rover reports goes nowhere; one for the other is a request.
-  #spendWish() {
+  #spendWish(): void {
     const wanted = this.#wanted;
     if (this.#local || wanted === null || this.#reported === null || this.#stale) return;
     this.#wanted = null;
@@ -235,9 +253,9 @@ export class SchemeToggle {
   }
 
   // Forget the request, confirmed or given up on.
-  #settle() {
+  #settle(): void {
     clearTimeout(this.#pendingTimer);
-    this.#pendingTimer = null;
+    this.#pendingTimer = undefined;
     if (this.#pending === null) return;
     this.#pending = null;
     this.#render();
@@ -245,7 +263,7 @@ export class SchemeToggle {
 
   // Rendered every time, changed or not: a frame after a stale spell brings
   // back the same scheme, and the toggle must still light up again.
-  #set(reported) {
+  #set(reported: Scheme | null): void {
     const previous = this.scheme;
     this.#reported = reported;
     this.#render();
@@ -257,7 +275,7 @@ export class SchemeToggle {
   // a request that never lands cannot look applied. Unknown is no reason to
   // grey anything: both segments take a press, as a wish. Only a stale link
   // offers nothing, its scheme shown dimmed.
-  #render() {
+  #render(): void {
     const scheme = this.scheme;
     const known = scheme !== null;
     const stale = !this.#local && this.#stale && known;
@@ -285,7 +303,7 @@ export class SchemeToggle {
     // The wish in words, as well as in its segment's title, which a touch
     // screen never shows (the reviewer's round 1, on an iPad: a dashed
     // segment that said nothing).
-    const label = wish && SchemeToggle.OPTIONS.find((option) => option.scheme === wish).label;
+    const label = wish && SchemeToggle.OPTIONS.find((option) => option.scheme === wish)!.label;
     const note = label ? SchemeToggle.WISH_NOTE[this.#heard ? "heard" : "waiting"](label) : "";
     for (const element of this.#notes) {
       element.textContent = note;

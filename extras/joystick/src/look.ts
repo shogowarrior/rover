@@ -14,9 +14,9 @@
  *   LookPicker.LOOKS   every look, the default first: { id, theme, flavour }.
  *                      Every theme comes in every flavour.
  *   LookPicker.STORAGE_KEY
- *                      where the look is remembered. It is not app.js's to
+ *                      where the look is remembered. It is not app.ts's to
  *                      give, as other parts' keys are: the look is put on
- *                      before app.js runs.
+ *                      before app.ts runs.
  *   LookPicker.restore()
  *                      put the remembered look on <html>, and paint the
  *                      browser's own bar (theme-color) in its case colour.
@@ -41,55 +41,68 @@
  */
 
 import { Listeners, dom, memory, pressSegment, segment } from "./support.ts";
+// One look: a theme in a flavour, worn as <html data-look>.
+export interface Look {
+  id: string;
+  theme: string;
+  flavour: string;
+}
+
+export interface LookPickerOptions {
+  flavours: HTMLElement;
+  themes: HTMLElement;
+}
+
 export class LookPicker {
   static STORAGE_KEY = "rover.look";
 
   // What each theme is for: css/looks.css's header.
-  static LOOKS = Object.freeze([
+  static LOOKS: readonly Readonly<Look>[] = Object.freeze([
     { id: "console-dark", theme: "Console", flavour: "Dark" },
     { id: "console-light", theme: "Console", flavour: "Light" },
     { id: "field-dark", theme: "Field", flavour: "Dark" },
     { id: "field-light", theme: "Field", flavour: "Light" },
     { id: "blueprint-dark", theme: "Blueprint", flavour: "Dark" },
     { id: "blueprint-light", theme: "Blueprint", flavour: "Light" },
-  ].map(Object.freeze));
+  ].map((look) => Object.freeze(look)));
 
-  #look; // the entry of LOOKS in force
-  #flavours = new Map(); // flavour -> its segment
-  #swatches = new Map(); // theme -> its tile's miniature
-  #changeListeners = new Listeners();
+  #look: Readonly<Look>; // the entry of LOOKS in force
+  #flavours = new Map<string, HTMLButtonElement>(); // flavour -> its segment
+  #swatches = new Map<string, HTMLElement>(); // theme -> its tile's miniature
+  #changeListeners = new Listeners<[string]>();
 
-  static restore() {
+  static restore(): void {
     LookPicker.#wear(LookPicker.#find(memory.recall(LookPicker.STORAGE_KEY)));
   }
 
   // The look with this id, or the default if none has it.
-  static #find(id) {
+  static #find(id: string | null): Readonly<Look> {
     return LookPicker.LOOKS.find((look) => look.id === id) || LookPicker.LOOKS[0];
   }
 
   // The look of this theme in this flavour.
-  static #of(theme, flavour) {
-    return LookPicker.LOOKS.find((look) => look.theme === theme && look.flavour === flavour);
+  static #of(theme: string, flavour: string): Readonly<Look> {
+    // Every theme comes in every flavour (LOOKS).
+    return LookPicker.LOOKS.find((look) => look.theme === theme && look.flavour === flavour)!;
   }
 
   // Each value of a look's field, once, in LOOKS's order.
-  static #each(field) {
+  static #each(field: "theme" | "flavour"): string[] {
     return [...new Set(LookPicker.LOOKS.map((look) => look[field]))];
   }
 
   // Put the look on <html>. The browser's bar takes a colour as a plain
   // value: in <head>, the stylesheets before this file have loaded, so it is
-  // painted with the page's first paint, not when app.js runs. A look the
-  // page cannot read leaves it as joystick.html gives it.
-  static #wear(look) {
+  // painted with the page's first paint, not when app.ts runs. A look the
+  // page cannot read leaves it as index.html gives it.
+  static #wear(look: Readonly<Look>): void {
     document.documentElement.setAttribute("data-look", look.id);
     const bar = document.querySelector('meta[name="theme-color"]');
     const colour = lookToken("--case");
     if (bar && colour) bar.setAttribute("content", colour);
   }
 
-  constructor({ flavours, themes }) {
+  constructor({ flavours, themes }: LookPickerOptions) {
     this.#look = LookPicker.#find(document.documentElement.getAttribute("data-look"));
     for (const flavour of LookPicker.#each("flavour")) {
       const button = segment(flavours, () => this.#pick(LookPicker.#of(this.#look.theme, flavour)));
@@ -108,12 +121,12 @@ export class LookPicker {
     this.#show();
   }
 
-  onChange(fn) {
+  onChange(fn: (id: string) => void): () => void {
     return this.#changeListeners.add(fn);
   }
 
   // A press on the flavour already in force changes nothing.
-  #pick(look) {
+  #pick(look: Readonly<Look>): void {
     if (look === this.#look) return;
     this.#look = look;
     LookPicker.#wear(look);
@@ -123,7 +136,7 @@ export class LookPicker {
   }
 
   // The flavour in force pressed, and each tile previewed in it.
-  #show() {
+  #show(): void {
     pressSegment(this.#flavours, this.#look.flavour);
     for (const [theme, swatch] of this.#swatches) swatch.setAttribute("data-look", LookPicker.#of(theme, this.#look.flavour).id);
   }
@@ -133,7 +146,7 @@ export class LookPicker {
   // lines of text and a status pill; under it, a button in the controls'
   // blue, and Stop. The frame round it is the page's, and shows which tile
   // is checked and which has the focus. Returns the miniature.
-  static #preview(tile) {
+  static #preview(tile: HTMLElement): HTMLElement {
     const frame = dom.html("span", { class: "lookPreview", "aria-hidden": "true" }, tile);
     const swatch = dom.html("span", { class: "lookSwatch" }, frame);
     const card = dom.html("span", { class: "lookCard" }, swatch);
@@ -149,7 +162,7 @@ export class LookPicker {
   }
 }
 
-export function lookToken(name) {
+export function lookToken(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 

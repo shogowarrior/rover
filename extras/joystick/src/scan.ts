@@ -11,13 +11,13 @@
  *   fit(width, height)  lays the fan out for a box that size, in CSS
  *                       pixels; the observer calls it.
  *   aimable(on)         whether a drag on the fan aims the sonar: only while
- *                       the rover's settings can be changed (app.js asks
+ *                       the rover's settings can be changed (app.ts asks
  *                       RoverSettings). svg[data-aim] says so (panel CSS
  *                       keeps the page from scrolling under the drag).
  *   onAim(fn)           fn(deg) as a drag on the fan points, deg the bearing
  *                       from straight ahead, positive left, rounded and
  *                       within AIM_MAX_DEG either side: where to aim the
- *                       sonar. A setting, never a command (roversettings.js
+ *                       sonar. A setting, never a command (roversettings.ts
  *                       sends it); the fan draws a dashed ray there until the
  *                       drag ends, and the rover's own aim as it reports it.
  *
@@ -65,6 +65,7 @@
  */
 
 import { AIM_MAX_DEG, FAR_CM, GO_CM, MODE_MANUAL, STOP_CM } from "./protocol.ts";
+import type { Telemetry } from "./protocol.ts";
 import { Listeners, clamp, degrees, dom, isPrimaryPress, radians } from "./support.ts";
 
 // The five bearings Explorer sweeps (ExploreParams in src/Explorer.h), in
@@ -79,7 +80,45 @@ export const BEARINGS = [
   { key: "distanceFront", label: "F", bearing: 0 },
   { key: "distanceFrontRight", label: "FR", bearing: -35 },
   { key: "distanceRight", label: "R", bearing: -70 },
-];
+] as const;
+
+// The telemetry keys that carry a bearing's distance.
+export type BearingKey = (typeof BEARINGS)[number]["key"];
+
+// Where the fan is laid out: a box about twice as wide as tall, or squarer.
+type Layout = "wide" | "tall";
+
+type Zone = "stop" | "warn" | "clear";
+
+// A point, in the fan's units.
+type Point = readonly [number, number];
+
+// One bearing's parts on the page: the wedge, its reading and its name.
+interface BearingView {
+  key: BearingKey;
+  bearing: number;
+  screen: number;
+  wedge: SVGPathElement;
+  reading: SVGTextElement;
+  label: SVGTextElement;
+}
+
+// The sonar's aim: the rover's, and the drag's (wish).
+interface AimParts {
+  group: SVGGElement;
+  ray: SVGPathElement;
+  hit: SVGPathElement;
+  reading: SVGTextElement;
+  wish: SVGPathElement;
+}
+
+// Where #lay puts a bearing's reading and name.
+interface Placement {
+  x: number;
+  readingY: number;
+  labelY: number;
+  anchor: "start" | "middle" | "end";
+}
 
 export class ScanView {
   // Layout in the SVG's own units. Readings sit just beyond R_MAX; the strip
@@ -122,13 +161,13 @@ export class ScanView {
   // Square-root scale, so the near range -- where the rover makes its decisions
   // -- gets the room. A wall 20 cm away draws a 37-unit wedge instead of a
   // 12-unit stub, and the STOP and GO rings sit well clear of the rover.
-  static radiusFor(cm) {
+  static radiusFor(cm: number): number {
     const { R_MIN, R_MAX, RANGE_CM } = ScanView;
     return R_MIN + (R_MAX - R_MIN) * Math.sqrt(clamp(cm / RANGE_CM, 0, 1));
   }
 
   // Where a reading falls: inside STOP, closing in, or a clear way.
-  static zoneFor(cm) {
+  static zoneFor(cm: number): Zone {
     if (cm <= STOP_CM) return "stop";
     if (cm <= GO_CM) return "warn";
     return "clear";
@@ -137,20 +176,20 @@ export class ScanView {
   // Each zone's colour, as an echo's wedge is filled. A clear one's body
   // is drawn in --ok-body by css/panel.css, by its data-zone, over this:
   // the attribute is what an unstyled page shows.
-  static #ZONE_COLOURS = Object.freeze({ stop: "var(--stop)", warn: "var(--warn)", clear: "var(--ok)" });
+  static #ZONE_COLOURS: Readonly<Record<Zone, string>> = Object.freeze({ stop: "var(--stop)", warn: "var(--warn)", clear: "var(--ok)" });
 
-  static colorFor(cm) {
+  static colorFor(cm: number): string {
     return ScanView.#ZONE_COLOURS[ScanView.zoneFor(cm)];
   }
 
-  #svg;
-  #views; // per bearing: { key, bearing, screen, wedge, reading, label }
-  #aim; // the rover's aim: { group, ray, hit, reading }, and the drag's: wish
+  #svg: SVGSVGElement;
+  #views: BearingView[] = []; // per bearing
+  #aim!: AimParts; // the rover's aim: group, ray, hit, reading, and the drag's: wish
   #aimable = false;
-  #dragging = null; // the pointerId aiming, or null
-  #aimListeners = new Listeners();
+  #dragging: number | null = null; // the pointerId aiming, or null
+  #aimListeners = new Listeners<[number]>();
 
-  constructor(svg) {
+  constructor(svg: SVGSVGElement) {
     this.#svg = svg;
     this.#build();
     this.#lay("wide", 1);
@@ -169,7 +208,7 @@ export class ScanView {
   // it draws at. Tall wins only by a tenth, so a box near the wide layout's
   // shape (the Program tab's view is sized to it) never flips between them.
   // A box with no size (the view hidden) changes nothing.
-  fit(width, height) {
+  fit(width: number, height: number): void {
     if (!(width > 0 && height > 0)) return;
     const { VIEW_W, VIEW_H, TALL_W } = ScanView;
     const wide = Math.min(width / VIEW_W, height / VIEW_H);
@@ -178,7 +217,7 @@ export class ScanView {
     else this.#lay("wide", wide);
   }
 
-  show(data) {
+  show(data: Telemetry): void {
     // In manual mode the setting points the sonar, but for the checks'
     // sonar steps, each of which holds it at its own bearing whatever the
     // setting says (Rover::update). Their drive steps leave it to the
@@ -194,7 +233,7 @@ export class ScanView {
     // The one bearing the sonar is held at: undefined while it sweeps (or
     // points where the fan cannot tell), and an aim between bearings holds
     // it where none of the five is measured.
-    let at;
+    let at: number | undefined;
     if (typeof step === "number") at = step;
     else if (bySetting && data.sonar === "FRONT") at = 0;
     else if (aiming) at = data.aim;
@@ -206,42 +245,42 @@ export class ScanView {
         else node.removeAttribute("data-held");
       }
     }
-    this.#showAim(aiming ? data.aim : null, data.aimCm);
+    this.#showAim(aiming ? (data.aim as number) : null, data.aimCm);
     this.#svg.dataset.empty = "no";
   }
 
   // The bearing a check holds the sonar at. The checks' sonar steps
   // (SONAR_STEPS in src/SelfTest.cpp) are named "sonar " and the bearing's
-  // label, "sonar FL" for FL; rover.test.js reads them there. undefined for
+  // label, "sonar FL" for FL; rover.test.ts reads them there. undefined for
   // no check or any other step (the drive steps: "wheel FL", "forward"...),
   // which leaves the sonar to the setting; null for a sonar step this table
   // does not know, which holds no bearing the fan can name, so it holds none.
-  static #stepBearing(check) {
+  static #stepBearing(check: string | undefined): number | null | undefined {
     const name = typeof check === "string" ? /^sonar (.+)$/.exec(check) : null;
     if (!name) return undefined;
     const b = BEARINGS.find((x) => x.label === name[1]);
     return b ? b.bearing : null;
   }
 
-  aimable(on) {
+  aimable(on: boolean): void {
     this.#aimable = Boolean(on);
     this.#svg.dataset.aim = this.#aimable ? "yes" : "no";
     if (!this.#aimable) this.#endDrag();
   }
 
-  onAim(fn) {
+  onAim(fn: (deg: number) => void): () => void {
     return this.#aimListeners.add(fn);
   }
 
-  clear() {
+  clear(): void {
     this.show({});
     this.#svg.dataset.empty = "yes";
   }
 
   // Lay the fan out from the constants above, so a threshold that moves in the
-  // firmware (and in its copy in protocol.js) moves its ring, label and colour
+  // firmware (and in its copy in protocol.ts) moves its ring, label and colour
   // together.
-  #build() {
+  #build(): void {
     const { CY, RANGE_CM, CX } = ScanView;
     // Centred in a pane of another shape: pinned to the foot of a tall
     // pane, the fan left all its spare height in one empty band over it,
@@ -256,7 +295,7 @@ export class ScanView {
     // centimetres of the chassis makes it sidestep away. So a red L or R wedge
     // along a corridor wall, with the rover cruising on, is expected, not a
     // missed obstacle. The outer ring is full reach and needs no label.
-    const rings = [
+    const rings: Array<{ cm: number; kind: string; text?: string }> = [
       { cm: RANGE_CM, kind: "" },
       { cm: 100, kind: "", text: "100 cm" },
       { cm: GO_CM, kind: "go", text: `${GO_CM} cm go` },
@@ -282,12 +321,7 @@ export class ScanView {
       dom.html("span", {}, item, ring.text);
     }
 
-    this.#views = BEARINGS.map((b) => ({
-      key: b.key,
-      bearing: b.bearing,
-      screen: 90 + b.bearing,
-      wedge: dom.svg("path", { class: "wedge", d: "" }, this.#svg),
-    }));
+    const wedges = BEARINGS.map((b) => ({ b, wedge: dom.svg("path", { class: "wedge", d: "" }, this.#svg) }));
 
     // The sonar's aim, over the wedges and under the readings: the rover's
     // as it reports it, and a drag's, dashed, until the drag ends.
@@ -301,11 +335,14 @@ export class ScanView {
     };
 
     // Each reading, with its bearing's name over it, where #lay puts it.
-    BEARINGS.forEach((b, i) => {
-      const view = this.#views[i];
-      view.reading = dom.svg("text", { class: "reading" }, this.#svg, "—");
-      view.label = dom.svg("text", { class: "tick" }, this.#svg, b.label);
-    });
+    this.#views = wedges.map(({ b, wedge }) => ({
+      key: b.key,
+      bearing: b.bearing,
+      screen: 90 + b.bearing,
+      wedge,
+      reading: dom.svg("text", { class: "reading" }, this.#svg, "—"),
+      label: dom.svg("text", { class: "tick" }, this.#svg, b.label),
+    }));
 
     dom.svg("circle", { cx: CX, cy: CY, r: 4, fill: "var(--readout)" }, this.#svg);
   }
@@ -327,14 +364,14 @@ export class ScanView {
   // them: the wedges still show, by colour and length, what is close and
   // on which side. svg[data-labels] says which: "all" (names and
   // readings), "readings", "front" or "none".
-  #lay(layout, k) {
+  #lay(layout: Layout, k: number): void {
     const { VIEW_W, VIEW_H, TALL_X, TALL_W, R_MAX, CX, CY, HALF_WIDTH, READING_EMS, ASCENT, DESCENT } = ScanView;
     const tall = layout === "tall";
     const size = Math.max(ScanView.READING_MIN_PX / k, Math.min(ScanView.READING_UNITS, ScanView.READING_MAX_PX / k));
     const names = ScanView.TICK_PX / k <= ScanView.READING_UNITS;
     const [left, right] = tall ? [TALL_X, TALL_X + TALL_W] : [0, VIEW_W];
     const width = READING_EMS * size;
-    const place = (view) => {
+    const place = (view: BearingView): Placement => {
       const outward = Math.cos(radians(view.screen));
       if (Math.abs(outward) > 0.9 && (tall || !names)) {
         // Under the wedge's end, a little outside it: the name just under
@@ -348,7 +385,7 @@ export class ScanView {
       }
       // The reading by the arc, the name over it.
       const [px, py] = ScanView.#polar(view.screen, R_MAX + 12);
-      const anchor = outward < -0.3 ? "end" : outward > 0.3 ? "start" : "middle";
+      const anchor: Placement["anchor"] = outward < -0.3 ? "end" : outward > 0.3 ? "start" : "middle";
       if (tall && !names && anchor !== "middle") {
         // In its top corner, its inner end clear of the outer ring.
         const x = anchor === "end" ? left + 2 : right - 2;
@@ -368,7 +405,7 @@ export class ScanView {
       const x0 = anchor === "end" ? x - width : anchor === "start" ? x : x - width / 2;
       return { x0, x1: x0 + width, y0: readingY - ASCENT * size, y1: readingY + DESCENT * size };
     });
-    const fits = (shown) => shown.every((i, n) => {
+    const fits = (shown: number[]) => shown.every((i, n) => {
       const b = boxes[i];
       const inside = b.x0 >= left && b.x1 <= right && b.y0 >= 0 && b.y1 <= VIEW_H;
       return inside && shown.slice(n + 1).every((j) => {
@@ -377,7 +414,7 @@ export class ScanView {
       });
     });
     const outer = this.#views.map((view) => Math.abs(Math.cos(radians(view.screen))) > 0.9);
-    const every = places.map((p, i) => i);
+    const every = places.map((_, i) => i);
     const front = every.filter((i) => !outer[i]);
     const labels = names ? "all" : fits(every) ? "readings" : fits(front) ? "front" : "none";
 
@@ -385,7 +422,8 @@ export class ScanView {
     this.#svg.setAttribute("viewBox", tall ? `${TALL_X} 0 ${TALL_W} ${VIEW_H}` : `0 0 ${VIEW_W} ${VIEW_H}`);
     this.#views.forEach((view, i) => {
       const { x, readingY, labelY, anchor } = places[i];
-      for (const [text, y] of [[view.reading, readingY], [view.label, labelY]]) {
+      const texts: Array<[SVGTextElement, number]> = [[view.reading, readingY], [view.label, labelY]];
+      for (const [text, y] of texts) {
         text.setAttribute("x", x.toFixed(1));
         text.setAttribute("y", y.toFixed(1));
         text.setAttribute("text-anchor", anchor);
@@ -401,7 +439,7 @@ export class ScanView {
   // falls: a short arc across the ray, as a wedge's end is drawn, and the
   // reading by it, nearer the rover, haloed in the card's colour so a wedge
   // under it never hides it.
-  #showAim(deg, cm) {
+  #showAim(deg: number | null, cm: number | undefined): void {
     const aim = this.#aim;
     if (deg === null) {
       aim.group.setAttribute("display", "none");
@@ -457,14 +495,14 @@ export class ScanView {
       const deg = this.#bearingAt(event, false);
       if (deg !== null) this.#aimTo(deg);
     });
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
       svg.addEventListener(type, (event) => {
         if (event.pointerId === this.#dragging) this.#endDrag();
       });
     }
   }
 
-  #aimTo(deg) {
+  #aimTo(deg: number): void {
     const xy = ScanView.#xy;
     const screen = 90 + deg;
     this.#aim.wish.setAttribute("d", `M${xy(ScanView.#polar(screen, ScanView.R_MIN / 2))} L${xy(ScanView.#polar(screen, ScanView.R_MAX))}`);
@@ -472,7 +510,7 @@ export class ScanView {
     this.#aimListeners.emit(deg);
   }
 
-  #endDrag() {
+  #endDrag(): void {
     this.#dragging = null;
     this.#aim.wish.setAttribute("display", "none");
   }
@@ -482,7 +520,7 @@ export class ScanView {
   // rover's dot (pressing: a move may pass through it). The svg's box holds
   // its viewBox scaled to fit and centred (preserveAspectRatio
   // xMidYMid meet, #build()).
-  #bearingAt(event, pressing) {
+  #bearingAt(event: PointerEvent, pressing: boolean): number | null {
     const box = this.#svg.getBoundingClientRect();
     const view = (this.#svg.getAttribute("viewBox") || "").split(/\s+/).map(Number);
     if (view.length !== 4 || !(box.width > 0 && box.height > 0)) return null;
@@ -499,7 +537,7 @@ export class ScanView {
     return Math.round(clamp(bearing, -AIM_MAX_DEG, AIM_MAX_DEG));
   }
 
-  #showDistance(view, cm) {
+  #showDistance(view: BearingView, cm: number | undefined): void {
     if (typeof cm !== "number" || !Number.isFinite(cm)) {
       // The rover sends no distances until it has measured every bearing once
       // after booting. Clear the wedge rather than leave an old one standing.
@@ -515,7 +553,7 @@ export class ScanView {
     // green edge) by its data-zone. Every echo is at opacity 1, and one
     // closing in or at STOP is solid: the red wedge, at the 0.85 it once
     // was, fell under 3:1 on the card in Console Dark and Blueprint Dark
-    // (test/looks.test.js).
+    // (test/looks.test.ts).
     const noEcho = cm >= FAR_CM;
     const r = noEcho ? ScanView.R_MAX : ScanView.radiusFor(cm);
     view.wedge.setAttribute("d", ScanView.#wedgePath(view.screen, r));
@@ -525,19 +563,19 @@ export class ScanView {
     view.reading.textContent = noEcho ? "no echo" : `${Math.round(cm)}cm`;
   }
 
-  static #polar(screenDeg, r) {
+  static #polar(screenDeg: number, r: number): Point {
     const rad = radians(screenDeg);
     return [ScanView.CX + r * Math.cos(rad), ScanView.CY - r * Math.sin(rad)];
   }
 
-  static #xy([x, y]) {
+  static #xy([x, y]: Point): string {
     return `${x.toFixed(1)} ${y.toFixed(1)}`;
   }
 
   // An annular sector from R_MIN out to r. The outer arc runs anticlockwise on
   // screen (sweep flag 0) and the inner one back clockwise (1); the other way
   // round bows the outer edge in toward the rover.
-  static #wedgePath(screenDeg, r) {
+  static #wedgePath(screenDeg: number, r: number): string {
     const { R_MIN, HALF_WIDTH } = ScanView;
     const xy = ScanView.#xy;
     const a = ScanView.#polar(screenDeg - HALF_WIDTH, R_MIN);
@@ -550,7 +588,7 @@ export class ScanView {
   }
 
   // A range ring spans the fan, as the wedges do, rather than a full half circle.
-  static #ringPath(r) {
+  static #ringPath(r: number): string {
     const { FAN_HALF } = ScanView;
     const xy = ScanView.#xy;
     const R = r.toFixed(1);

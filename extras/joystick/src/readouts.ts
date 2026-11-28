@@ -5,7 +5,7 @@
  * move; the chip temperature; and the motor-shield warning, as the fault
  * line over the scan. The mode's
  * output, hidden, carries it as data-mode too. (The Autonomous toggle keeps
- * its own state: autotoggle.js; app.js has the link chip say "No motors"
+ * its own state: autotoggle.ts; app.ts has the link chip say "No motors"
  * where the view does not show the rover's own fault line, and "Rover
  * exploring" on the simulator target, kept dashed once the link goes.)
  *
@@ -23,26 +23,38 @@
  *                or null for nothing said over this link.
  */
 
+import type { Telemetry } from "./protocol.ts";
 import { MODE_AUTONOMOUS } from "./protocol.ts";
+
+export interface ReadoutsElements {
+  mode: HTMLElement;
+  move: HTMLElement;
+  phaseCell: HTMLElement;
+  phaseLabel: HTMLElement | null;
+  phase: HTMLElement;
+  temp: HTMLElement;
+  motorsFault: HTMLElement;
+}
+
 export class Readouts {
-  #ui;
+  #ui: ReadoutsElements;
 
-  #mode = null;
-  #motorsReady = null;
+  #mode: string | null = null;
+  #motorsReady: boolean | null = null;
 
-  constructor({ mode, move, phaseCell, phaseLabel, phase, temp, motorsFault }) {
+  constructor({ mode, move, phaseCell, phaseLabel, phase, temp, motorsFault }: ReadoutsElements) {
     this.#ui = { mode, move, phaseCell, phaseLabel, phase, temp, motorsFault };
   }
 
-  get mode() {
+  get mode(): string | null {
     return this.#mode;
   }
 
-  get motorsReady() {
+  get motorsReady(): boolean | null {
     return this.#motorsReady;
   }
 
-  show(data) {
+  show(data: Telemetry): void {
     const ui = this.#ui;
     if (typeof data.mode === "string") {
       const exploring = data.mode === MODE_AUTONOMOUS;
@@ -58,12 +70,13 @@ export class Readouts {
       // so the readout goes with it. The checks run in manual mode, and
       // say which is under way in the same place: while one wheel turns
       // alone the move says STOP, and the line said nothing of it.
-      const checking = typeof data.check === "string";
+      const check = data.check;
+      const checking = typeof check === "string";
       ui.phaseCell.hidden = !exploring && !checking;
       const halted = !checking && typeof data.halt === "string";
       if (ui.phaseLabel) ui.phaseLabel.textContent = checking ? "Check" : "Phase";
       ui.phase.textContent = checking
-        ? data.check
+        ? check
         : halted
           ? `Halted: ${data.halt}`
           : typeof data.phase === "string" ? data.phase : "—";
@@ -80,11 +93,11 @@ export class Readouts {
 
   // The warning belongs to the link it came over, so losing that link clears
   // it.
-  linkDown() {
+  linkDown(): void {
     this.#showMotorsReady(undefined);
   }
 
-  clear() {
+  clear(): void {
     const ui = this.#ui;
     for (const output of [ui.mode, ui.move, ui.phase, ui.temp]) output.textContent = "—";
     delete ui.mode.dataset.mode;
@@ -103,7 +116,7 @@ export class Readouts {
   // software fault. Only an explicit false raises the warning: firmware from
   // before the key existed sends none, and that says nothing about the motors.
   // data-ready keeps the three cases apart, for the page's CSS.
-  #showMotorsReady(ready) {
+  #showMotorsReady(ready: boolean | undefined): void {
     const said = ready === true ? "yes" : ready === false ? "no" : "unknown";
     this.#motorsReady = ready === true || ready === false ? ready : null;
     this.#ui.motorsFault.hidden = ready !== false;

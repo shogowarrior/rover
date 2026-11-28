@@ -4,11 +4,11 @@
  *
  * A program is an async function of one argument, api (see #api below), and
  * that is all it can reach. The Program tab's blocks compile to one
- * (blocks.js); the tests write them by hand. Nothing here knows about Blockly,
+ * (blocks.ts); the tests write them by hand. Nothing here knows about Blockly,
  * the DOM, the Driver or the Link, so this file also loads in Node.
  *
  * A Target is what a program drives: the rover, or the simulator a preview
- * runs on (js/sim.js). Both have this shape:
+ * runs on (sim.ts). Both have this shape:
  *
  *   kind               "rover" or "simulator".
  *   ready()            {ok, why, brief}: whether a program may start on it
@@ -16,7 +16,7 @@
  *                      brief, where given, says it in a few words, for the
  *                      Program tab's one-line console on a phone.
  *   hold(move, speed)  drive this motion until it is changed or released. move
- *                      is a motion code from protocol.js, speed 0..SPEED_MAX.
+ *                      is a motion code from protocol.ts, speed 0..SPEED_MAX.
  *   release()          stop what the program is driving, and nothing else.
  *   stop()             the "stop" block: stop, even a rover that is exploring.
  *   explore()          the "start exploring" block.
@@ -31,13 +31,92 @@
  *                      time, and rejects when the AbortSignal aborts.
  *   Every on...(fn) returns a function that unsubscribes fn.
  *
- * In Node there is no page: the panel's own scripts that this one reads are
- * loaded onto the global object first, as mecanum.js does.
+ * It imports only what it reads (mecanum.ts, protocol.ts, support.ts), none of
+ * which needs a page, so in Node it loads as a module like any other.
  */
 
 import { motionFor } from "./mecanum.ts";
 import { FAR_CM, MODE_AUTONOMOUS, MOVE_FORWARD, REPEAT_MS, SPEED_MAX, STICK_SEND_MS } from "./protocol.ts";
 import { Listeners, abortableWait, clamp } from "./support.ts";
+import type { LinkState } from "./link.ts";
+import type { Telemetry } from "./protocol.ts";
+
+// Whether a program may start on a target now; brief, where given, says why
+// not in a few words.
+export interface TargetReady {
+  ok: boolean;
+  why: string;
+  brief?: string;
+}
+
+// What a program drives (the header above): the rover, or the simulator.
+export interface Target {
+  readonly kind: string;
+  ready(): TargetReady;
+  hold(move: number, speed: number): void;
+  release(): void;
+  stop(): void;
+  explore(): void;
+  telemetry(): { data: Telemetry | null; fresh: boolean };
+  onTelemetry(fn: (data: Telemetry) => void): () => void;
+  onLost(fn: (reason: string) => void): () => void;
+  sleep(ms: number, signal?: AbortSignal | null): Promise<void>;
+}
+
+// A program's only way out. Values a program passes may be strings or
+// anything else a variable can hold, so they arrive unchecked.
+export interface ProgramApi {
+  drive(move: number, speedPercent: unknown, seconds: unknown): Promise<void>;
+  driveUntil(move: number, speedPercent: unknown, condition: () => unknown): Promise<void>;
+  stop(): Promise<void>;
+  explore(): Promise<void>;
+  wait(seconds: unknown): Promise<void>;
+  distance(key: string): Promise<number>;
+  clearBeyond(key: string, cm: unknown): Promise<boolean>;
+  isExploring(): Promise<boolean>;
+  log(text: unknown): Promise<void>;
+  step(blockId: string): Promise<void>;
+  tick(): Promise<void>;
+}
+
+export type Program = (api: ProgramApi) => Promise<unknown>;
+
+export type RunState = "idle" | "running" | "stopping";
+
+export type RunTone = "say" | "info" | "done" | "stopped" | "failed";
+
+// How a run ended.
+export interface RunEnd {
+  outcome: "done" | "stopped" | "failed" | "refused";
+  reason?: string | null;
+  own?: boolean;
+}
+
+export interface RunStateDetail extends Partial<RunEnd> {
+  kind: string;
+}
+
+export interface RunLogLine {
+  text: string;
+  tone: RunTone;
+}
+
+interface LastCommand {
+  kind: "hold" | "stop" | "explore";
+  next: Promise<void>;
+  again: Promise<void> | null;
+}
+
+interface Run {
+  target: Target;
+  controller: AbortController;
+  reason: string | null;
+  own?: boolean;
+  unsubscribe: (() => void) | null;
+  frames: number;
+  modeFrom: number;
+  lastCommand: LastCommand | null;
+}
 
 /**
  * Runs one program at a time on a Target.
@@ -73,7 +152,7 @@ export class ProgramRunner {
   // Bounds on what a program may ask for. The firmware caps each command at
   // 1.5 s whatever it asks; these keep a typo (a drive of 600 s, a speed of
   // 1000 %) from turning into something the operator did not mean. The
-  // blocks' tooltips quote them (blocks.js).
+  // blocks' tooltips quote them (blocks.ts).
   static DRIVE_SECONDS_MAX = 60;
   static WAIT_SECONDS_MAX = 600;
   // "drive ... until" gives up after this much of the target's time, so a
@@ -87,7 +166,7 @@ export class ProgramRunner {
   // A command -- a drive starting, a stop, a start exploring -- starts at
   // least COMMAND_GAP_MS of the target's time after the one before it, and
   // the same stop or start exploring again at least REPEAT_GAP_MS after it:
-  // no faster than the panel's own controls send (protocol.js). Without this
+  // no faster than the panel's own controls send (protocol.ts). Without this
   // a loop of stops put about 200 STOPs a second on the wire -- each one, on
   // the rover, a change of mode and a write of all four motors over I2C,
   // with nothing in the firmware to slow it -- and a loop of very short
@@ -104,33 +183,33 @@ export class ProgramRunner {
 
   // While one runs: {target, controller, reason, unsubscribe, frames (telemetry
   // frames seen), modeFrom (the frame a mode may be read from), lastCommand}.
-  #run = null;
-  #state = "idle";
-  #stateListeners = new Listeners();
-  #logListeners = new Listeners();
-  #highlightListeners = new Listeners();
+  #run: Run | null = null;
+  #state: RunState = "idle";
+  #stateListeners = new Listeners<[state: RunState, detail: RunStateDetail]>();
+  #logListeners = new Listeners<[line: RunLogLine]>();
+  #highlightListeners = new Listeners<[blockId: string | null]>();
 
-  get state() {
+  get state(): RunState {
     return this.#state;
   }
 
-  get target() {
+  get target(): Target | null {
     return this.#run ? this.#run.target : null;
   }
 
-  onState(fn) {
+  onState(fn: (state: RunState, detail: RunStateDetail) => void): () => void {
     return this.#stateListeners.add(fn);
   }
 
-  onLog(fn) {
+  onLog(fn: (line: RunLogLine) => void): () => void {
     return this.#logListeners.add(fn);
   }
 
-  onHighlight(fn) {
+  onHighlight(fn: (blockId: string | null) => void): () => void {
     return this.#highlightListeners.add(fn);
   }
 
-  run(program, target) {
+  run(program: Program, target: Target): Promise<RunEnd> {
     if (typeof program !== "function") throw new TypeError("run() takes the program as an async function");
     if (this.#run) return Promise.resolve({ outcome: "refused", reason: "A program is already running." });
     // A rover that is not connected would take a program's moves the moment a
@@ -138,7 +217,7 @@ export class ProgramRunner {
     const { ok, why } = target.ready();
     if (!ok) return Promise.resolve({ outcome: "refused", reason: why });
 
-    const run = { target, controller: new AbortController(), reason: null, unsubscribe: null, frames: 0, modeFrom: 0, lastCommand: null };
+    const run: Run = { target, controller: new AbortController(), reason: null, unsubscribe: null, frames: 0, modeFrom: 0, lastCommand: null };
     this.#run = run;
     const listening = [
       target.onLost((reason) => this.#stop(run, reason)),
@@ -153,15 +232,15 @@ export class ProgramRunner {
     return this.#execute(run, program);
   }
 
-  abort(reason = "Stopped.", { own = false } = {}) {
+  abort(reason = "Stopped.", { own = false }: { own?: boolean } = {}): boolean {
     return this.#run ? this.#stop(this.#run, reason, own) : false;
   }
 
   /* --- one run --------------------------------------------------------- */
 
-  async #execute(run, program) {
+  async #execute(run: Run, program: Program): Promise<RunEnd> {
     const { signal } = run.controller;
-    let end;
+    let end: RunEnd;
     try {
       await program(this.#api(run));
       // A program can finish in the same turn as an abort, its last statement
@@ -173,7 +252,7 @@ export class ProgramRunner {
         : { outcome: "failed", reason: ProgramRunner.#describe(err) };
     }
 
-    run.unsubscribe();
+    run.unsubscribe!();
     // Nothing should still be waiting, but if something is, it ends now.
     if (!signal.aborted) run.controller.abort(ProgramRunner.#stopped("The program has ended."));
     run.target.release();
@@ -188,11 +267,11 @@ export class ProgramRunner {
   }
 
   // How a stopped run ended: own only when the operator ended it.
-  static #stoppedEnd(run) {
+  static #stoppedEnd(run: Run): RunEnd {
     return run.own ? { outcome: "stopped", reason: run.reason, own: true } : { outcome: "stopped", reason: run.reason };
   }
 
-  #stop(run, reason, own = false) {
+  #stop(run: Run, reason: string, own = false): boolean {
     if (run !== this.#run || run.controller.signal.aborted) return false;
     run.reason = reason;
     run.own = own;
@@ -209,14 +288,14 @@ export class ProgramRunner {
 
   // The program's only way out. Each call checks first that the run has not
   // been stopped, so a stopped program cannot drive again on its way out.
-  #api(run) {
+  #api(run: Run): Readonly<ProgramApi> {
     const { target } = run;
     const { signal } = run.controller;
     const live = () => {
       if (signal.aborted) throw signal.reason;
     };
 
-    const api = {
+    const api: ProgramApi = {
       // Drive a motion for a time, then stop: "drive X for N s" means move,
       // then stop, so a stack of drives stops between them.
       drive: async (move, speedPercent, seconds) => {
@@ -281,7 +360,7 @@ export class ProgramRunner {
           throw new RangeError(`there is no distance called ${key}`);
         }
         return this.#reading(run, `a ${key} reading`, (data) => {
-          const cm = data[key];
+          const cm = (data as Record<string, unknown>)[key];
           return typeof cm === "number" && Number.isFinite(cm) ? cm : undefined;
         });
       },
@@ -309,13 +388,13 @@ export class ProgramRunner {
         this.#log(ProgramRunner.#text(text), "say");
       },
 
-      // Before each statement (STATEMENT_PREFIX in blocks.js).
+      // Before each statement (STATEMENT_PREFIX in blocks.ts).
       step: async (blockId) => {
         live();
         this.#highlight(blockId);
       },
 
-      // Every loop iteration (INFINITE_LOOP_TRAP in blocks.js) yields a
+      // Every loop iteration (INFINITE_LOOP_TRAP in blocks.ts) yields a
       // macrotask, so a loop with no wait in it can neither freeze the page
       // nor outlive Stop.
       tick: async () => {
@@ -330,7 +409,7 @@ export class ProgramRunner {
 
   // ms of the target's time. It rejects the moment the run is stopped, even
   // if the target's own sleep were slow to notice the signal.
-  #sleep(run, ms) {
+  #sleep(run: Run, ms: number): Promise<void> {
     const { signal } = run.controller;
     if (signal.aborted) return Promise.reject(signal.reason);
     return this.#unlessStopped(run, run.target.sleep(ms, signal));
@@ -338,11 +417,11 @@ export class ProgramRunner {
 
   // promise, unless the run is stopped first: then it rejects at once, with
   // the reason.
-  #unlessStopped(run, promise) {
+  #unlessStopped<T>(run: Run, promise: Promise<T>): Promise<T> {
     const { signal } = run.controller;
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const onAbort = () => reject(signal.reason);
-      const settle = (finish, value) => {
+      const settle = <V>(finish: (value: V) => void, value: V) => {
         signal.removeEventListener("abort", onAbort);
         finish(value);
       };
@@ -354,13 +433,13 @@ export class ProgramRunner {
 
   // Wait for a command's turn (COMMAND_GAP_MS), then take it. kind is "hold"
   // (a drive starting), "stop" or "explore".
-  async #takeTurn(run, kind) {
+  async #takeTurn(run: Run, kind: LastCommand["kind"]): Promise<void> {
     const last = run.lastCommand;
-    if (last) await this.#unlessStopped(run, kind !== "hold" && kind === last.kind ? last.again : last.next);
+    if (last) await this.#unlessStopped(run, kind !== "hold" && kind === last.kind ? last.again! : last.next);
     const { signal } = run.controller;
     if (signal.aborted) throw signal.reason;
     // Each resolves once its time has passed, or early when the run stops.
-    const after = (ms) => run.target.sleep(ms, signal).catch(() => {});
+    const after = (ms: number) => run.target.sleep(ms, signal).catch(() => {});
     run.lastCommand = {
       kind,
       next: after(ProgramRunner.COMMAND_GAP_MS),
@@ -375,16 +454,16 @@ export class ProgramRunner {
   // frame, or false after maxMs of the target's time; rejects if the run is
   // stopped or the condition throws. One check at a time: a frame that
   // arrives while one is still running is skipped.
-  #until(run, condition, maxMs) {
+  #until(run: Run, condition: () => unknown, maxMs: number): Promise<boolean> {
     const { target } = run;
     const { signal } = run.controller;
     if (signal.aborted) return Promise.reject(signal.reason);
-    return new Promise((resolve, reject) => {
+    return new Promise<boolean>((resolve, reject) => {
       const cap = new AbortController(); // ends the cap's sleep when done early
       let unsubscribe = () => {};
       let checking = false;
       let settled = false;
-      const settle = (finish, value) => {
+      const settle = <V>(finish: (value: V) => void, value: V) => {
         if (settled) return;
         settled = true;
         unsubscribe();
@@ -419,7 +498,7 @@ export class ProgramRunner {
   // trusted, the program is stopped, with the reason. A reading not reported
   // yet -- or not since frame fromFrame of this run -- is waited for, frame by
   // frame, for FIRST_READING_MS at most.
-  async #reading(run, what, read, fromFrame = 0) {
+  async #reading<T>(run: Run, what: string, read: (data: Telemetry) => T | undefined, fromFrame = 0): Promise<T> {
     const latest = () => {
       const { data, fresh } = run.target.telemetry();
       if (!fresh) {
@@ -432,21 +511,21 @@ export class ProgramRunner {
     if (value !== undefined) return value;
     const arrived = await this.#until(run, () => (value = latest()) !== undefined, ProgramRunner.FIRST_READING_MS);
     if (!arrived) throw new Error(`the ${run.target.kind} has not sent ${what} yet.`);
-    return value;
+    return value as T;
   }
 
   /* --- events ---------------------------------------------------------- */
 
-  #setState(state, detail) {
+  #setState(state: RunState, detail: RunStateDetail): void {
     this.#state = state;
     this.#stateListeners.emit(state, detail);
   }
 
-  #log(text, tone) {
+  #log(text: string, tone: RunTone): void {
     this.#logListeners.emit({ text, tone });
   }
 
-  #highlight(blockId) {
+  #highlight(blockId: string | null): void {
     this.#highlightListeners.emit(blockId);
   }
 
@@ -454,7 +533,7 @@ export class ProgramRunner {
 
   // A number, or a string that is one (a variable may hold either). Anything
   // else stops the program with a message, rather than driving at NaN.
-  static #number(value, what) {
+  static #number(value: unknown, what: string): number {
     const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
     if (typeof n !== "number" || !Number.isFinite(n)) {
       throw new TypeError(`${what} needs a number, not ${ProgramRunner.#text(value) || "nothing"}`);
@@ -463,29 +542,30 @@ export class ProgramRunner {
   }
 
   // 0..100 % of SPEED_MAX. The firmware clamps further, to its own limit.
-  static #speed(percent) {
+  static #speed(percent: unknown): number {
     const n = clamp(ProgramRunner.#number(percent, "speed"), 0, 100);
     return Math.round((n * SPEED_MAX) / 100);
   }
 
-  static #seconds(seconds, max, what) {
+  static #seconds(seconds: unknown, max: number, what: string): number {
     return clamp(ProgramRunner.#number(seconds, what), 0, max);
   }
 
-  static #checkMotion(move) {
+  static #checkMotion(move: number): void {
     if (!motionFor(move)) throw new RangeError(`${ProgramRunner.#text(move)} is not a motion`);
   }
 
-  static #text(value) {
+  static #text(value: unknown): string {
     const text = typeof value === "number" && !Number.isInteger(value) ? String(Math.round(value * 1000) / 1000) : String(value);
     return text.length > 500 ? `${text.slice(0, 500)}…` : text;
   }
 
-  static #describe(err) {
-    return err && typeof err.message === "string" ? err.message : String(err);
+  static #describe(err: unknown): string {
+    const message = err ? (err as { message?: unknown }).message : undefined;
+    return typeof message === "string" ? message : String(err);
   }
 
-  static #stopped(reason) {
+  static #stopped(reason: string): Error {
     const err = new Error(reason);
     err.name = "ProgramStopped";
     return err;
@@ -508,9 +588,25 @@ export class ProgramRunner {
  * Autonomous) and on any manual drive press: the operator's hands win, and
  * the program does not take the rover back after them.
  */
-export class RoverTarget {
+// What RoverTarget needs of the panel's Driver and Link, and no more.
+export interface RoverTargetDriver {
+  program(move: number, speed: number): void;
+  endProgram(): void;
+  stopRover(options: { byProgram?: boolean }): void;
+  resumeAutonomous(options: { byProgram?: boolean }): void;
+  onStandDown(fn: (reason: string) => void): unknown;
+  onManualInput(fn: () => void): unknown;
+}
+
+export interface RoverTargetLink {
+  readonly state: LinkState | null;
+  onTelemetry(fn: (data: Telemetry) => void): unknown;
+  onState(fn: (state: LinkState) => void): unknown;
+}
+
+export class RoverTarget implements Target {
   // The Driver's stand-down reasons, as the console says them.
-  static LOST = Object.freeze({
+  static LOST: Readonly<Record<string, string>> = Object.freeze({
     blur: "the panel's window lost focus.",
     hidden: "the page was hidden.",
     pagehide: "the page was closed.",
@@ -522,7 +618,7 @@ export class RoverTarget {
     checks: "the rover's checks were started.",
   });
 
-  static NOT_READY = Object.freeze({
+  static NOT_READY: Readonly<Record<string, string>> = Object.freeze({
     down: "Connect to the rover to run a program on it.",
     connecting: "Waiting for the rover to answer.",
     stale: "The rover has stopped sending telemetry.",
@@ -531,19 +627,19 @@ export class RoverTarget {
   // The same in a few words, for the console's one line: whole, a phone
   // cut "Connect to the rover..." to "Connect t..." beside its Connect
   // button (the review's phones 0). Run's title keeps the whole reason.
-  static NOT_READY_BRIEF = Object.freeze({
+  static NOT_READY_BRIEF: Readonly<Record<string, string>> = Object.freeze({
     down: "Not connected.",
     connecting: "Connecting…",
     stale: "No telemetry.",
   });
 
-  #driver;
-  #link;
-  #latest = null; // the last telemetry object, while its link lasts
-  #telemetryListeners = new Listeners();
-  #lostListeners = new Listeners();
+  #driver: RoverTargetDriver;
+  #link: RoverTargetLink;
+  #latest: Telemetry | null = null; // the last telemetry object, while its link lasts
+  #telemetryListeners = new Listeners<[data: Telemetry]>();
+  #lostListeners = new Listeners<[reason: string]>();
 
-  constructor(driver, link) {
+  constructor(driver: RoverTargetDriver, link: RoverTargetLink) {
     this.#driver = driver;
     this.#link = link;
 
@@ -568,49 +664,50 @@ export class RoverTarget {
     });
   }
 
-  get kind() {
+  get kind(): "rover" {
     return "rover";
   }
 
-  ready() {
+  ready(): TargetReady {
     const state = this.#link.state;
     if (state === "up") return { ok: true, why: "" };
-    return { ok: false, why: RoverTarget.NOT_READY[state] || "The rover is not connected.", brief: RoverTarget.NOT_READY_BRIEF[state] || "Not connected." };
+    const key = String(state);
+    return { ok: false, why: RoverTarget.NOT_READY[key] || "The rover is not connected.", brief: RoverTarget.NOT_READY_BRIEF[key] || "Not connected." };
   }
 
-  hold(move, speed) {
+  hold(move: number, speed: number): void {
     this.#driver.program(move, speed);
   }
 
-  release() {
+  release(): void {
     this.#driver.endProgram();
   }
 
   // The program's own stop and explore are not the operator taking over: the
   // Driver raises no event for them, so they neither stop the program that
   // asked for them nor answer anything waiting for a press.
-  stop() {
+  stop(): void {
     this.#driver.stopRover({ byProgram: true });
   }
 
-  explore() {
+  explore(): void {
     this.#driver.resumeAutonomous({ byProgram: true });
   }
 
-  telemetry() {
+  telemetry(): { data: Telemetry | null; fresh: boolean } {
     return { data: this.#latest, fresh: this.#link.state === "up" };
   }
 
-  onTelemetry(fn) {
+  onTelemetry(fn: (data: Telemetry) => void): () => void {
     return this.#telemetryListeners.add(fn);
   }
 
-  onLost(fn) {
+  onLost(fn: (reason: string) => void): () => void {
     return this.#lostListeners.add(fn);
   }
 
   // Real time.
-  sleep(ms, signal) {
+  sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
     return abortableWait(signal, (done) => setTimeout(done, ms), (timer) => clearTimeout(timer));
   }
 }

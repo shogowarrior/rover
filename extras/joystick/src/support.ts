@@ -207,8 +207,9 @@ export function fitSteps<Step extends string>(
 // A missing element is a page that no longer matches its modules. Say which,
 // at load, rather than fail on the first press. The type is the caller's
 // word for it (byId<HTMLInputElement>("host")), as index.html has it.
-export function byId<E extends HTMLElement = HTMLElement>(id: string): E {
-  const element = document.getElementById(id);
+export function byId<E extends Element = HTMLElement>(id: string): NoInfer<E> {
+  // Element, not getElementById's HTMLElement: an <svg> is not one.
+  const element: Element | null = document.getElementById(id);
   if (!element) throw new Error(`index.html has no #${id}`);
   return element as E;
 }

@@ -10,7 +10,7 @@
  * exploring on its own.
  *
  *   new Driver({ link, stick, pivotStick, cw, ccw, speed, speedOut })
- *     link      anything with send(obj): a Link, or app.js's way to the
+ *     link      anything with send(obj): a Link, or app.ts's way to the
  *               target the page's switch picks, which on the simulator
  *               sends it there in the Link's place;
  *     stick     the translate stick's container, the left one: it always
@@ -46,7 +46,7 @@
  *   setFamily(family)
  *   family
  *       The pivot stick's family: FAMILY_PIVOT (the default) or
- *       FAMILY_PIVOT_SIDEWAYS, from mecanum.js; anything else throws a
+ *       FAMILY_PIVOT_SIDEWAYS, from mecanum.ts; anything else throws a
  *       RangeError. The stick maps through moveForStick(x, yUp, family).
  *       Changing the family while the stick is held re-steers at once: the
  *       new direction goes out immediately, as on the gamepad. That needs the
@@ -75,7 +75,7 @@
  *       drawing the knob under it.
  *
  *   restyle()
- *       The page's look has changed (look.js). joy.js paints a stick into
+ *       The page's look has changed (look.ts). joy.js paints a stick into
  *       its canvas once, in the colours it was built with (the look's
  *       --live, --stick-rim and --stick-ring), so where the new look's
  *       differ the sticks are built again in them, as for a new size: a
@@ -94,7 +94,7 @@
  *   holdKey(key, move)
  *   releaseKey(key)
  *   releaseKeys()
- *       A drive key on the keyboard (js/keys.js), named by key (a string:
+ *       A drive key on the keyboard (keys.ts), named by key (a string:
  *       anything else throws a TypeError, or does nothing for a release),
  *       is an input like a rotate button: held from holdKey() to releaseKey(), driving
  *       at the slider's speed and re-sent meanwhile, and the rotate button
@@ -127,7 +127,7 @@
  *   runChecks()
  *   endChecks()
  *   checking
- *       What Run checks does (checks.js), once the operator has said the
+ *       What Run checks does (checks.ts), once the operator has said the
  *       rover is on its stand: forget every held input, stop repeating,
  *       and hold the rover's checks, which turn its wheels. They are held
  *       as a move is: RUN_CHECKS goes out at once and again every
@@ -140,7 +140,7 @@
  *       Stop, Autonomous, a press of any drive control (a stick pressed
  *       but not yet pushed among them), and linkStale(); so does any other
  *       command this Driver sends. endChecks() lets go of them too, sending
- *       nothing, for checks that ended or never started (checks.js reads
+ *       nothing, for checks that ended or never started (checks.ts reads
  *       telemetry). checking says whether RUN_CHECKS is being re-sent.
  *
  *   stopRover({ byProgram, reason })
@@ -180,7 +180,7 @@
  *   onStandDown(fn)
  *       fn(reason) after the driver stands down or halts, whether or not
  *       anything was held: "blur", "hidden", "pagehide", "target" and
- *       "tab" (from app.js), "disconnect" and "linkLost" (the link went down),
+ *       "tab" (from app.ts), "disconnect" and "linkLost" (the link went down),
  *       "stale" (linkStale), "stop" (stopRover), "autonomous"
  *       (resumeAutonomous, or stopRover from the toggle) and "checks"
  *       (runChecks). Not on an ordinary release of a control, nor on a
@@ -191,10 +191,65 @@
  */
 
 import { lookToken } from "./look.ts";
+import type { Family } from "./mecanum.ts";
 import { FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, FAMILY_TRANSLATE, heldMotion, motionFor, moveForStick } from "./mecanum.ts";
+import type { Command } from "./protocol.ts";
 import { MOVE_DURATION_MS, REPEAT_MS, RESUME_AUTONOMOUS, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE, RUN_CHECKS, STICK_SEND_MS, STOP } from "./protocol.ts";
 import { Listeners, isPrimaryPress } from "./support.ts";
+import type { JoyStickInstance, JoyStickParameters, StickStatus } from "./vendor/joy.js";
 import JoyStick from "./vendor/joy.js";
+
+// The two sticks' names, where a method reports which it let go of.
+export type StickName = "move" | "pivot";
+
+// Where the Driver's commands go.
+export interface DriverLink {
+  send(command: Command): unknown;
+}
+
+// What a Driver is built from: where it sends, and the controls it reads.
+export interface DriverOptions {
+  link: DriverLink;
+  stick: HTMLElement;
+  pivotStick: HTMLElement;
+  cw: HTMLElement;
+  ccw: HTMLElement;
+  speed: HTMLInputElement;
+  speedOut: HTMLElement;
+}
+
+// What a deflected stick holds, out of 100 for x and yUp, and strength 0..1.
+interface StickHeld {
+  x: number;
+  yUp: number;
+  move: number;
+  strength: number;
+}
+
+interface StickState {
+  name: StickName;
+  box: HTMLElement;
+  family: Family;
+  joy: JoyStickInstance | null;
+  painted: string;
+  pressedOn: string | null;
+  armed: boolean;
+  pressed: number;
+  held: StickHeld | null;
+}
+
+interface HeldButton {
+  button?: HTMLElement;
+  pointerId?: number;
+  key?: string;
+  move: number;
+}
+
+interface DriveState {
+  move: number;
+  speed: number;
+}
+
 export class Driver {
   // Stick deflection, out of 100, below which the stick counts as centred.
   static DEADZONE = 12;
@@ -202,34 +257,34 @@ export class Driver {
   // it: a window being dragged, or a phone turning, has settled by then.
   static REFIT_MS = 200;
 
-  #link;
-  #speed;
+  #link: DriverLink;
+  #speed: HTMLInputElement;
   // Per stick: its box, the JoyStick drawn in it now, the look's colours it
   // was drawn in, its family, and what it holds. Tracked apart, so that
   // lifting one thumb never cancels what the other is still holding.
-  #sticks = [];
-  #pivot; // the pivot stick, one of #sticks
+  #sticks: StickState[] = [];
+  #pivot: StickState; // the pivot stick, one of #sticks
   #pivots = false; // the pivot stick takes a press
   #presses = 0; // primary presses on the sticks so far, to tell which was last
 
   // What else is held. #steer() combines it with the sticks into the one
   // command to send.
-  #held = {
+  #held: { buttons: HeldButton[]; program: DriveState | null } = {
     // Rotate buttons and drive keys held, oldest first: {button, pointerId,
     // move} for a button, {key, move} for a key.
     buttons: [],
     program: null, // {move, speed} a program is holding
   };
 
-  #driving = null; // {move, speed} this panel is sending, or null
+  #driving: DriveState | null = null; // {move, speed} this panel is sending, or null
   #lastSentAt = 0; // performance.now() of the last drive command sent
-  #repeatTimer = null;
-  #checksTimer = null; // re-sends RUN_CHECKS while the checks are held
+  #repeatTimer: number | null = null;
+  #checksTimer: number | null = null; // re-sends RUN_CHECKS while the checks are held
 
-  #manualInputListeners = new Listeners();
-  #standDownListeners = new Listeners();
+  #manualInputListeners = new Listeners<[stick?: StickName]>();
+  #standDownListeners = new Listeners<[reason: string]>();
 
-  constructor({ link, stick, pivotStick, cw, ccw, speed, speedOut }) {
+  constructor({ link, stick, pivotStick, cw, ccw, speed, speedOut }: DriverOptions) {
     this.#link = link;
     this.#speed = speed;
 
@@ -245,31 +300,31 @@ export class Driver {
     });
   }
 
-  get family() {
+  get family(): Family {
     return this.#pivot.family;
   }
 
-  get pivots() {
+  get pivots(): boolean {
     return this.#pivots;
   }
 
-  get driving() {
+  get driving(): DriveState | null {
     return this.#driving && { ...this.#driving };
   }
 
-  get checking() {
+  get checking(): boolean {
     return this.#checksTimer !== null;
   }
 
-  onManualInput(fn) {
+  onManualInput(fn: (stick?: StickName) => void): () => void {
     return this.#manualInputListeners.add(fn);
   }
 
-  onStandDown(fn) {
+  onStandDown(fn: (reason: string) => void): () => void {
     return this.#standDownListeners.add(fn);
   }
 
-  setFamily(family) {
+  setFamily(family: Family): void {
     if (family !== FAMILY_PIVOT && family !== FAMILY_PIVOT_SIDEWAYS) throw new RangeError(`Not a pivot family: ${family}`);
     const stick = this.#pivot;
     stick.family = family;
@@ -277,7 +332,7 @@ export class Driver {
     this.#steer();
   }
 
-  enablePivots(on) {
+  enablePivots(on: boolean): boolean {
     this.#pivots = Boolean(on);
     if (this.#pivots) return false;
     const deflected = this.#letGo(this.#pivot);
@@ -286,21 +341,21 @@ export class Driver {
   }
 
   // Disarming is what makes the release last (see #wireStick).
-  releaseSticks() {
+  releaseSticks(): StickName[] {
     const deflected = this.#sticks.filter((stick) => this.#letGo(stick)).map((stick) => stick.name);
     this.#steer();
     return deflected;
   }
 
-  restyle() {
+  restyle(): StickName[] {
     return this.#refit();
   }
 
-  shown() {
+  shown(): void {
     this.#refit();
   }
 
-  holdKey(key, move) {
+  holdKey(key: string, move: number): void {
     if (typeof key !== "string") throw new TypeError(`holdKey() takes a key's name, not ${key}`);
     if (!motionFor(move)) throw new RangeError(`holdKey() takes a motion code, 1 to 18, not ${move}`);
     const held = this.#held;
@@ -311,7 +366,7 @@ export class Driver {
     this.#manualInputListeners.emit();
   }
 
-  releaseKey(key) {
+  releaseKey(key: string): void {
     if (typeof key !== "string") return; // a rotate button's entry has no key
     const held = this.#held;
     const i = held.buttons.findIndex((h) => h.key === key);
@@ -320,24 +375,24 @@ export class Driver {
     this.#steer();
   }
 
-  releaseKeys() {
+  releaseKeys(): void {
     const held = this.#held;
     held.buttons = held.buttons.filter((h) => h.key === undefined);
     this.#steer();
   }
 
-  program(move, speed) {
+  program(move: number, speed: number): void {
     this.#held.program = heldMotion("program()", move, speed);
     this.#steer();
   }
 
-  endProgram() {
+  endProgram(): void {
     if (!this.#held.program) return;
     this.#held.program = null;
     this.#steer();
   }
 
-  resumeAutonomous({ byProgram = false } = {}) {
+  resumeAutonomous({ byProgram = false }: { byProgram?: boolean } = {}): void {
     // Stop repeating first: the next repeated move would take control straight
     // back. RESUME_AUTONOMOUS releases the motors itself.
     this.#releaseInputs();
@@ -350,7 +405,7 @@ export class Driver {
 
   // As resumeAutonomous(): any other command ends the checks, so nothing
   // held may repeat beside them.
-  runChecks() {
+  runChecks(): void {
     this.#releaseInputs();
     this.#stopRepeating();
     this.#holdChecks();
@@ -358,11 +413,11 @@ export class Driver {
     this.#standDownListeners.emit("checks");
   }
 
-  endChecks() {
+  endChecks(): void {
     this.#letGoChecks();
   }
 
-  stopRover({ byProgram = false, reason = "stop" } = {}) {
+  stopRover({ byProgram = false, reason = "stop" }: { byProgram?: boolean; reason?: string } = {}): void {
     this.#releaseInputs();
     this.#halt();
     if (byProgram) return;
@@ -370,13 +425,13 @@ export class Driver {
     this.#standDownListeners.emit(reason);
   }
 
-  standDown(reason) {
+  standDown(reason: string): void {
     this.#releaseInputs();
     if (this.#driving) this.#halt();
     this.#standDownListeners.emit(reason);
   }
 
-  linkStale() {
+  linkStale(): void {
     this.#letGoChecks();
     this.endProgram();
     this.#standDownListeners.emit("stale");
@@ -386,22 +441,25 @@ export class Driver {
 
   // The command the held inputs call for, or null: see "Which input wins"
   // above.
-  #wanted() {
+  #wanted(): DriveState | null {
     const held = this.#held;
     const limit = Number(this.#speed.value);
     const button = held.buttons[held.buttons.length - 1];
     if (button) return { move: button.move, speed: limit };
-    let last = null;
+    let last: StickState | null = null;
     for (const stick of this.#sticks) {
       if (stick.held && (!last || stick.pressed > last.pressed)) last = stick;
     }
-    if (last) return { move: last.held.move, speed: Math.round(last.held.strength * limit) };
+    if (last) {
+      const { move, strength } = last.held!;
+      return { move, speed: Math.round(strength * limit) };
+    }
     if (held.program) return { move: held.program.move, speed: held.program.speed };
     return null;
   }
 
   // The one place that decides what to send, called whenever an input changes.
-  #steer() {
+  #steer(): void {
     const next = this.#wanted();
     const driving = this.#driving;
     if (!next) {
@@ -419,41 +477,41 @@ export class Driver {
   // this send, whatever caused it. A fixed-phase interval could tick a few
   // milliseconds after a stick send and put a second speed on the wire -- two
   // motor rewrites a frame apart, which is what STICK_SEND_MS exists to prevent.
-  #transmit() {
+  #transmit(): void {
     if (!this.#driving) return;
     this.#send(this.#driving.move, this.#driving.speed);
     this.#lastSentAt = performance.now();
-    clearTimeout(this.#repeatTimer);
+    clearTimeout(this.#repeatTimer ?? undefined);
     this.#repeatTimer = setTimeout(() => this.#transmit(), REPEAT_MS);
   }
 
   // Any other command ends the rover's checks, so the re-sends stop with it.
-  #send(move, speed) {
+  #send(move: number, speed: number): void {
     if (move !== RUN_CHECKS) this.#letGoChecks();
     this.#link.send({ move, speed, duration: MOVE_DURATION_MS });
   }
 
   // RUN_CHECKS now and every REPEAT_MS, the repeat counting from this send.
-  #holdChecks() {
+  #holdChecks(): void {
     this.#send(RUN_CHECKS, 0);
     this.#checksTimer = setTimeout(() => this.#holdChecks(), REPEAT_MS);
   }
 
   // Nothing is sent: the rover ends the checks itself once the re-sends stop.
-  #letGoChecks() {
-    clearTimeout(this.#checksTimer);
+  #letGoChecks(): void {
+    clearTimeout(this.#checksTimer ?? undefined);
     this.#checksTimer = null;
   }
 
-  #stopRepeating() {
+  #stopRepeating(): void {
     this.#driving = null;
-    clearTimeout(this.#repeatTimer);
+    clearTimeout(this.#repeatTimer ?? undefined);
     this.#repeatTimer = null;
   }
 
   // Always sends STOP, which ends autonomous mode too: only Stop and the end of
   // a motion this panel drove may call it.
-  #halt() {
+  #halt(): void {
     this.#stopRepeating();
     this.#send(STOP, 0);
   }
@@ -461,7 +519,7 @@ export class Driver {
   // Forget a stick's press, and what it held: true when it was deflected.
   // Disarmed, it drives again only from a fresh press (see #wireStick). The
   // caller steers.
-  #letGo(stick) {
+  #letGo(stick: StickState): boolean {
     const deflected = stick.held !== null;
     stick.held = null;
     stick.armed = false;
@@ -471,7 +529,7 @@ export class Driver {
   // Forget every held input. The sticks are disarmed too (see #wireStick),
   // and a program's input goes, or the next #steer() would hand the rover to
   // it.
-  #releaseInputs() {
+  #releaseInputs(): void {
     this.#letGoChecks();
     const held = this.#held;
     for (const stick of this.#sticks) this.#letGo(stick);
@@ -485,14 +543,14 @@ export class Driver {
   // Holding a control is not asking for its menu, and a menu that did open
   // would swallow the release. On touch screens a long press, which is how
   // these controls are held, raises contextmenu too.
-  static #suppressMenu(control) {
+  static #suppressMenu(control: EventTarget): void {
     control.addEventListener("contextmenu", (event) => event.preventDefault());
   }
 
   // Every listener here is on the stick's box, not on joy.js's canvas, so
   // each goes on working for a canvas built again (#refit).
-  #wireStick(name, box, family) {
-    const stick = {
+  #wireStick(name: StickName, box: HTMLElement, family: Family): StickState {
+    const stick: StickState = {
       name, box, family,
       joy: null, // the JoyStick drawn in the box now
       painted: "", // the look's colours it was last drawn in
@@ -557,14 +615,14 @@ export class Driver {
   // it is built, and never looks again. Only the newest JoyStick in a box
   // drives: one a refit replaced still listens on the document, and would go
   // on reporting the thumb or mouse that pressed it.
-  #buildJoy(stick) {
+  #buildJoy(stick: StickState): void {
     const colours = Driver.#lookColours();
     const joy = new JoyStick(stick.box.id, {
       ...colours,
       internalLineWidth: 2,
       externalLineWidth: 2,
       autoReturnToCenter: true,
-    }, (status) => {
+    }, (status: StickStatus) => {
       if (joy === stick.joy) this.#onStick(stick, status);
     });
     stick.joy = joy;
@@ -575,10 +633,10 @@ export class Driver {
   // look's ring (--stick-rim and --stick-ring in css/looks.css), as joy.js
   // names them. A colour the page cannot read (css/looks.css missing, or
   // styles turned off) is left to joy.js's own: handed an empty one, its
-  // canvas throws, and app.js stops before Stop is wired.
-  static #lookColours() {
-    const colours = {};
-    for (const [parameter, name] of [["internalFillColor", "--live"], ["internalStrokeColor", "--stick-rim"], ["externalStrokeColor", "--stick-ring"]]) {
+  // canvas throws, and app.ts stops before Stop is wired.
+  static #lookColours(): JoyStickParameters {
+    const colours: JoyStickParameters = {};
+    for (const [parameter, name] of [["internalFillColor", "--live"], ["internalStrokeColor", "--stick-rim"], ["externalStrokeColor", "--stick-ring"]] as const) {
       const colour = lookToken(name);
       if (colour) colours[parameter] = colour;
     }
@@ -601,7 +659,7 @@ export class Driver {
   // Resized, a box also needs a new canvas: one left at the old size spread
   // over the rotate buttons and the speed slider. Once the sizes have held
   // for REFIT_MS, the sticks are built again.
-  #followLayout() {
+  #followLayout(): void {
     window.addEventListener("resize", () => {
       const moved = this.#sticks.filter((stick) => (stick.held || stick.armed) && Driver.#boxOf(stick) !== stick.pressedOn);
       if (moved.length === 0) return;
@@ -609,9 +667,9 @@ export class Driver {
       this.#steer();
     });
     if (typeof ResizeObserver !== "function") return;
-    let settle = null;
+    let settle: number | null = null;
     const observer = new ResizeObserver(() => {
-      clearTimeout(settle);
+      clearTimeout(settle ?? undefined);
       settle = setTimeout(() => this.#refit(), Driver.REFIT_MS);
     });
     for (const stick of this.#sticks) observer.observe(stick.box);
@@ -619,7 +677,7 @@ export class Driver {
 
   // Where a stick's box is on the screen, and its size: what a thumb or a
   // mouse resting on it is measured against.
-  static #boxOf(stick) {
+  static #boxOf(stick: StickState): string {
     const { left, top, width, height } = stick.box.getBoundingClientRect();
     return `${left},${top},${width},${height}`;
   }
@@ -635,12 +693,12 @@ export class Driver {
   // to the old one (below) reaches every JoyStick on the page, so a press
   // held on the other stick would be dropped by joy.js behind the panel's
   // back.
-  #refit() {
+  #refit(): StickName[] {
     const stale = this.#sticks.filter((stick) => {
       const { clientWidth: width, clientHeight: height } = stick.box;
       if (width === 0 || height === 0) return false;
       const sameLook = JSON.stringify(Driver.#lookColours()) === stick.painted;
-      return !(sameLook && width === stick.joy.GetWidth() && height === stick.joy.GetHeight());
+      return !(sameLook && width === stick.joy!.GetWidth() && height === stick.joy!.GetHeight());
     });
     if (stale.length === 0) return [];
     const deflected = this.#sticks.filter((stick) => this.#letGo(stick)).map((stick) => stick.name);
@@ -655,8 +713,9 @@ export class Driver {
       // canvas alive: emptied, it holds no pixels.
       for (const old of [...stick.box.children]) {
         if (old.tagName !== "CANVAS") continue;
-        old.width = old.height = 0;
-        old.remove();
+        const canvas = old as HTMLCanvasElement;
+        canvas.width = canvas.height = 0;
+        canvas.remove();
       }
       this.#buildJoy(stick);
     }
@@ -672,7 +731,7 @@ export class Driver {
   // does not report (a row above it coming or going, the page scrolling),
   // turns the resting thumb's next report into another motion: so that
   // report lets go of the stick instead (one STOP, only if it was driving).
-  #onStick(stick, status) {
+  #onStick(stick: StickState, status: StickStatus): void {
     if (stick.armed && Driver.#boxOf(stick) !== stick.pressedOn) {
       this.#letGo(stick);
       this.#steer();
@@ -694,7 +753,7 @@ export class Driver {
   // A button holds only for the pointer that pressed it. Pointer Events fire
   // pointerleave for a mouse merely passing over, so without the pointerId
   // check a hover sent STOP -- and knocked an exploring rover into manual.
-  #wireRotateButton(button, move) {
+  #wireRotateButton(button: HTMLElement, move: number): void {
     Driver.#suppressMenu(button);
 
     button.addEventListener("pointerdown", (event) => {
@@ -710,7 +769,7 @@ export class Driver {
       this.#manualInputListeners.emit();
     });
 
-    const release = (event) => {
+    const release = (event: PointerEvent) => {
       const held = this.#held;
       const i = held.buttons.findIndex((h) => h.button === button && h.pointerId === event.pointerId);
       if (i < 0) return;

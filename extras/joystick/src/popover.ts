@@ -27,15 +27,19 @@
  * Its only interface is the elements' own: everything else is the
  * operator's to open and close.
  */
+export interface PopoverOptions {
+  menu?: boolean;
+}
+
 export class Popover {
   static ITEM = '[role="menuitem"]';
-  static #current = null; // the popup open now, if any
+  static #current: Popover | null = null; // the popup open now, if any
 
-  #button;
-  #panel;
-  #menu;
+  #button: HTMLElement;
+  #panel: HTMLElement;
+  #menu: boolean;
 
-  constructor(button, panel, { menu = false } = {}) {
+  constructor(button: HTMLElement, panel: HTMLElement, { menu = false }: PopoverOptions = {}) {
     this.#button = button;
     this.#panel = panel;
     this.#menu = menu;
@@ -57,19 +61,19 @@ export class Popover {
       // inert and later gives the focus back to whatever had it when it
       // opened. That must be the button, not an item hidden meanwhile.
       panel.addEventListener("click", (event) => {
-        const item = event.target.closest(Popover.ITEM);
+        const item = (event.target as Element).closest<HTMLButtonElement>(Popover.ITEM);
         if (item && !item.disabled) this.#close();
       }, true);
     }
     // The capture phase, because Blockly stops every press on its workspace
     // from going any further, and the editor is most of the Program tab.
     document.addEventListener("pointerdown", (event) => {
-      if (panel.hidden || panel.contains(event.target) || button.contains(event.target)) return;
+      if (panel.hidden || panel.contains(event.target as Node) || button.contains(event.target as Node)) return;
       this.#show(false);
     }, true);
   }
 
-  #show(open) {
+  #show(open: boolean): void {
     this.#panel.hidden = !open;
     this.#button.setAttribute("aria-expanded", String(open));
     if (!open) this.#panel.removeAttribute("data-more");
@@ -79,7 +83,7 @@ export class Popover {
   // view, clear of anything its stylesheet's scroll margins keep it from (the
   // top stuck over a phone's page). A menu takes the focus to the item `at`
   // ("first" or "last"); any other popup leaves it on the button.
-  #open(at) {
+  #open(at: "first" | "last"): void {
     if (Popover.#current && Popover.#current !== this) Popover.#current.#show(false);
     Popover.#current = this;
     this.#show(true);
@@ -93,9 +97,9 @@ export class Popover {
   // that scrolls (the critic's round 2: Options ran past a phone on its
   // side, its Firmware section out of sight with nothing to say so). A
   // pixel's slack, for a fractional scroll position.
-  #markMore() {
+  #markMore(): void {
     const panel = this.#panel;
-    const more = [];
+    const more: string[] = [];
     if (!panel.hidden) {
       if (panel.scrollTop > 1) more.push("above");
       if (panel.scrollTop + panel.clientHeight < panel.scrollHeight - 1) more.push("below");
@@ -104,12 +108,12 @@ export class Popover {
     else panel.removeAttribute("data-more");
   }
 
-  #close() {
+  #close(): void {
     this.#show(false);
     this.#button.focus();
   }
 
-  #onButtonKey(event) {
+  #onButtonKey(event: KeyboardEvent): void {
     if (event.key === "Escape" && !this.#panel.hidden) {
       this.#close();
     } else if (this.#menu && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -119,13 +123,14 @@ export class Popover {
     }
   }
 
-  #onPanelKey(event) {
+  #onPanelKey(event: KeyboardEvent): void {
     if (event.key === "Escape") {
       this.#close();
       return;
     }
     if (!this.#menu) return;
-    const step = { ArrowDown: 1, ArrowUp: -1, Home: "first", End: "last" }[event.key];
+    const steps: Partial<Record<string, 1 | -1 | "first" | "last">> = { ArrowDown: 1, ArrowUp: -1, Home: "first", End: "last" };
+    const step = steps[event.key];
     if (step !== undefined) {
       event.preventDefault();
       this.#focusItem(step);
@@ -138,11 +143,11 @@ export class Popover {
   // Focus the first or last item that can act, or the one `step` (1 or -1)
   // from the focused one, wrapping round; from none, Down is the first and
   // Up the last.
-  #focusItem(step) {
-    const items = [...this.#panel.querySelectorAll(Popover.ITEM)].filter((item) => !item.disabled);
+  #focusItem(step: 1 | -1 | "first" | "last"): void {
+    const items = [...this.#panel.querySelectorAll<HTMLButtonElement>(Popover.ITEM)].filter((item) => !item.disabled);
     if (items.length === 0) return;
-    const from = items.indexOf(document.activeElement);
-    let i;
+    const from = items.findIndex((item) => item === document.activeElement);
+    let i: number;
     if (step === "first" || (step === 1 && from < 0)) i = 0;
     else if (step === "last" || from < 0) i = items.length - 1;
     else i = (from + step + items.length) % items.length;

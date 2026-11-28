@@ -1,5 +1,5 @@
 /**
- * The rover's graphs, beside its log (roverlog.js): the loop's rate, the
+ * The rover's graphs, beside its log (roverlog.ts): the loop's rate, the
  * free heap and the WiFi signal from its metrics, and the chip's
  * temperature and the front distance from telemetry, each over the last
  * RoverHistory.WINDOW_MS (10 minutes), from what RoverHistory keeps. One
@@ -29,8 +29,49 @@
  */
 
 import { RoverHistory } from "./history.ts";
+import type { Stamped } from "./history.ts";
 import { FAR_CM } from "./protocol.ts";
+import type { Metrics, Telemetry } from "./protocol.ts";
 import { dom } from "./support.ts";
+
+export interface GraphsOptions {
+  history: RoverHistory;
+  box: HTMLElement;
+  clock?: () => number;
+}
+
+// What a chart shows, and where it reads it: from the metrics frames or from
+// telemetry. A reading that is not a finite number is a gap.
+interface SeriesBase {
+  key: string;
+  every: number;
+  name: string;
+  about: string;
+  unit: string;
+  say: (v: number) => string;
+}
+
+interface MetricsSeries extends SeriesBase {
+  from: "metrics";
+  read: (m: Metrics) => number | null | undefined;
+}
+
+interface TelemetrySeries extends SeriesBase {
+  from: "telemetry";
+  read: (t: Telemetry) => number | null | undefined;
+}
+
+type Series = MetricsSeries | TelemetrySeries;
+
+interface Chart {
+  series: Series;
+  figure: HTMLElement;
+  now: HTMLElement;
+  range: HTMLElement;
+  svg: SVGSVGElement;
+  line: SVGPathElement;
+}
+
 export class RoverGraphs {
   static W = 600;
   static H = 48;
@@ -40,35 +81,35 @@ export class RoverGraphs {
   // The least span the charts show, while the window fills.
   static MIN_SPAN_MS = 60 * 1000;
 
-  static SERIES = Object.freeze([
-    Object.freeze({
+  static SERIES: readonly Series[] = Object.freeze<Series[]>([
+    Object.freeze<Series>({
       key: "loopHz", from: "metrics", every: 2000, name: "Loop", about: "The rover's loop rate", unit: "Hz",
       read: (m) => m.loopHz, say: (v) => `${Math.round(v)} Hz`,
     }),
-    Object.freeze({
+    Object.freeze<Series>({
       key: "heap", from: "metrics", every: 2000, name: "Free heap", about: "The rover's free heap", unit: "KB",
-      read: (m) => m.heap / 1024, say: (v) => `${Math.round(v)} KB`,
+      read: (m) => (m.heap === undefined ? undefined : m.heap / 1024), say: (v) => `${Math.round(v)} KB`,
     }),
-    Object.freeze({
+    Object.freeze<Series>({
       key: "rssi", from: "metrics", every: 2000, name: "WiFi", about: "The rover's WiFi signal", unit: "dBm",
       read: (m) => m.rssi, say: (v) => `${Math.round(v)} dBm`,
     }),
-    Object.freeze({
+    Object.freeze<Series>({
       key: "temperature", from: "telemetry", every: 1000, name: "Chip", about: "The ESP32 chip's temperature", unit: "°C",
       read: (t) => t.temperature, say: (v) => `${v.toFixed(1)}°C`,
     }),
-    Object.freeze({
+    Object.freeze<Series>({
       key: "distanceFront", from: "telemetry", every: 1000, name: "Front", about: "The front distance", unit: "cm",
-      read: (t) => (t.distanceFront >= FAR_CM ? null : t.distanceFront), say: (v) => `${Math.round(v)} cm`,
+      read: (t) => (t.distanceFront === undefined || t.distanceFront >= FAR_CM ? null : t.distanceFront), say: (v) => `${Math.round(v)} cm`,
     }),
   ]);
 
-  #history;
-  #clock;
-  #charts = []; // per series: { series, figure, now, range, svg, line }
+  #history: RoverHistory;
+  #clock: () => number;
+  #charts: Chart[] = [];
   #visible = false;
 
-  constructor({ history, box, clock = () => Date.now() }) {
+  constructor({ history, box, clock = () => Date.now() }: GraphsOptions) {
     this.#history = history;
     this.#clock = clock;
     const { W, H } = RoverGraphs;
@@ -89,12 +130,12 @@ export class RoverGraphs {
     this.draw();
   }
 
-  shown(on) {
+  shown(on: boolean): void {
     this.#visible = Boolean(on);
     if (this.#visible) this.draw();
   }
 
-  draw() {
+  draw(): void {
     const end = this.#clock();
     const firsts = [this.#history.metrics, this.#history.telemetry].map((list) => (list.length ? list[0].at : Infinity));
     const first = Math.min(...firsts, end - RoverGraphs.MIN_SPAN_MS);
@@ -104,21 +145,30 @@ export class RoverGraphs {
   }
 
   // "the last 10 minutes", "the last 3 minutes", "the last minute".
-  static spanWords(ms) {
+  static spanWords(ms: number): string {
     const minutes = Math.max(1, Math.round(ms / 60000));
     return minutes === 1 ? "the last minute" : `the last ${minutes} minutes`;
   }
 
-  #drawChart({ series, figure, now, range, svg, line }, start, end, span) {
-    const { W, H, GAP } = RoverGraphs;
-    const samples = (series.from === "metrics" ? this.#history.metrics : this.#history.telemetry)
+  // What the series reads from each sample kept since `start`.
+  #readings(series: Series, start: number): Array<Stamped<number | null | undefined>> {
+    if (series.from === "metrics") {
+      return this.#history.metrics
+        .filter((sample) => sample.at >= start)
+        .map(({ at, frame }) => ({ at, frame: frame.metrics ? series.read(frame.metrics) : null }));
+    }
+    return this.#history.telemetry
       .filter((sample) => sample.at >= start)
-      .map(({ at, frame }) => {
-        const inner = series.from === "metrics" ? frame.metrics : frame;
-        const value = inner ? series.read(inner) : null;
-        return { at, value: typeof value === "number" && Number.isFinite(value) ? value : null };
-      });
-    const values = samples.filter((s) => s.value !== null).map((s) => s.value);
+      .map(({ at, frame }) => ({ at, frame: frame ? series.read(frame) : null }));
+  }
+
+  #drawChart({ series, figure, now, range, svg, line }: Chart, start: number, end: number, span: string): void {
+    const { W, H, GAP } = RoverGraphs;
+    const samples = this.#readings(series, start).map(({ at, frame: value }) => ({
+      at,
+      value: typeof value === "number" && Number.isFinite(value) ? value : null,
+    }));
+    const values = samples.flatMap((s) => (s.value === null ? [] : [s.value]));
     const latest = samples.length ? samples[samples.length - 1].value : null;
     now.textContent = latest === null ? "—" : series.say(latest);
     if (!values.length) {
@@ -135,10 +185,10 @@ export class RoverGraphs {
     const pad = hi > lo ? (hi - lo) * 0.12 : 1;
     const bottom = lo - pad;
     const top = hi + pad;
-    const x = (at) => ((at - start) / (end - start)) * W;
-    const y = (v) => H - ((v - bottom) / (top - bottom)) * H;
+    const x = (at: number) => ((at - start) / (end - start)) * W;
+    const y = (v: number) => H - ((v - bottom) / (top - bottom)) * H;
     let d = "";
-    let previous = null;
+    let previous: { at: number } | null = null;
     for (const sample of samples) {
       if (sample.value === null) {
         previous = null;

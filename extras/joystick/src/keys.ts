@@ -62,10 +62,28 @@
 
 import { MOVE_BACKWARD, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE } from "./protocol.ts";
 import { clamp, dom } from "./support.ts";
+
+// The part of the Driver the keys use.
+export interface KeyboardDriver {
+  releaseKeys(): void;
+  releaseKey(code: string): void;
+  holdKey(code: string, move: number): void;
+}
+
+export interface KeyboardOptions {
+  driver: KeyboardDriver;
+  speed: HTMLInputElement;
+  stop: HTMLElement;
+  auto: HTMLElement;
+  driveTab: HTMLElement;
+  dialog: HTMLDialogElement;
+  legend: HTMLElement;
+}
+
 export class Keyboard {
-  // The drive keys, as drive.py's KEYS has them (test/keys.test.js reads
+  // The drive keys, as drive.py's KEYS has them (test/keys.test.ts reads
   // that file to check).
-  static DRIVE = Object.freeze({
+  static DRIVE: Readonly<Record<string, number>> = Object.freeze({
     w: MOVE_FORWARD,
     s: MOVE_BACKWARD,
     a: MOVE_LEFT,
@@ -87,9 +105,9 @@ export class Keyboard {
     Object.freeze({ keys: ["Space"], does: "Stop" }),
     Object.freeze({ keys: ["T"], does: "Autonomous on or off" }),
   ]);
-  #ui;
+  #ui: Omit<KeyboardOptions, "legend">;
 
-  constructor({ driver, speed, stop, auto, driveTab, dialog, legend }) {
+  constructor({ driver, speed, stop, auto, driveTab, dialog, legend }: KeyboardOptions) {
     this.#ui = { driver, speed, stop, auto, driveTab, dialog };
     Keyboard.#list(legend);
     // On the document, after the focused element's own listeners, so that
@@ -101,7 +119,7 @@ export class Keyboard {
     });
   }
 
-  #down(event) {
+  #down(event: KeyboardEvent): void {
     const { driver, speed, stop, auto, driveTab } = this.#ui;
     if (event.ctrlKey || event.altKey || event.metaKey) {
       driver.releaseKeys();
@@ -128,21 +146,21 @@ export class Keyboard {
     }
   }
 
-  #up(event) {
+  #up(event: KeyboardEvent): void {
     this.#ui.driver.releaseKey(Keyboard.#where(event));
     if (event.key === " " && this.#ours(event)) event.preventDefault();
   }
 
   // Which key it is on the keyboard; what it types where the browser does not
   // say (some on-screen keyboards).
-  static #where(event) {
+  static #where(event: KeyboardEvent): string {
     return event.code || String(event.key).toLowerCase();
   }
 
   // Whether the key belongs to the panel, rather than to where the focus is.
-  #ours(event) {
+  #ours(event: KeyboardEvent): boolean {
     if (this.#ui.dialog.open) return false;
-    for (let n = event.target; n && n.getAttribute; n = n.parentNode) {
+    for (let n = event.target as HTMLElement | null; n && n.getAttribute; n = n.parentNode as HTMLElement | null) {
       const tag = n.tagName;
       if (tag === "SELECT" || tag === "TEXTAREA" || tag === "DIALOG") return false;
       if (tag === "INPUT" && n.getAttribute("type") !== "range") return false;
@@ -152,7 +170,7 @@ export class Keyboard {
     return true;
   }
 
-  static #list(legend) {
+  static #list(legend: HTMLElement): void {
     for (const { keys, does } of Keyboard.LEGEND) {
       const row = dom.html("div", { class: "keysRow" }, legend);
       const dt = dom.html("dt", {}, row);

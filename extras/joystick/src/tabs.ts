@@ -15,7 +15,7 @@
  * and selecting follows focus. Only the selected tab is in the Tab order.
  *
  * Switching tabs is not driving: Tabs sends nothing and changes nothing
- * held. What a switch does to a held control is its listener's call: app.js
+ * held. What a switch does to a held control is its listener's call: app.ts
  * lets go of a held stick as the Drive tab hides, since a hidden stick
  * cannot be steered or centred. A held rotate button stays held until it is
  * let go, and its release still arrives: a touch keeps delivering to the
@@ -23,13 +23,18 @@
  */
 
 import { Listeners, memory } from "./support.ts";
-export class Tabs {
-  #tabs;
-  #storageKey;
-  #selected = null;
-  #listeners = new Listeners();
 
-  constructor(tabs, { storageKey }) {
+export interface TabsOptions {
+  storageKey: string;
+}
+
+export class Tabs {
+  #tabs: readonly HTMLElement[];
+  #storageKey: string;
+  #selected: HTMLElement | null = null;
+  #listeners = new Listeners<[HTMLElement, HTMLElement]>();
+
+  constructor(tabs: readonly HTMLElement[], { storageKey }: TabsOptions) {
     this.#tabs = tabs;
     this.#storageKey = storageKey;
 
@@ -37,12 +42,13 @@ export class Tabs {
       tab.addEventListener("click", () => this.select(tab));
       tab.addEventListener("keydown", (event) => {
         const last = tabs.length - 1;
-        const to = {
+        const targets: Partial<Record<string, number>> = {
           ArrowRight: i === last ? 0 : i + 1,
           ArrowLeft: i === 0 ? last : i - 1,
           Home: 0,
           End: last,
-        }[event.key];
+        };
+        const to = targets[event.key];
         if (to === undefined) return;
         event.preventDefault(); // Home and End would scroll the page
         this.select(tabs[to], { focus: true });
@@ -54,11 +60,11 @@ export class Tabs {
     this.#show(remembered || marked || tabs[0]);
   }
 
-  onChange(fn) {
+  onChange(fn: (tab: HTMLElement, panel: HTMLElement) => void): () => void {
     return this.#listeners.add(fn);
   }
 
-  select(tab, { focus = false } = {}) {
+  select(tab: HTMLElement, { focus = false }: { focus?: boolean } = {}): void {
     if (!this.#tabs.includes(tab)) throw new RangeError("not one of these tabs");
     if (focus) tab.focus();
     if (tab === this.#selected) return;
@@ -67,7 +73,7 @@ export class Tabs {
     this.#listeners.emit(tab, Tabs.#panelOf(tab));
   }
 
-  #show(selected) {
+  #show(selected: HTMLElement): void {
     this.#selected = selected;
     for (const tab of this.#tabs) {
       const on = tab === selected;
@@ -77,7 +83,7 @@ export class Tabs {
     }
   }
 
-  static #panelOf(tab) {
-    return document.getElementById(tab.getAttribute("aria-controls"));
+  static #panelOf(tab: HTMLElement): HTMLElement {
+    return document.getElementById(tab.getAttribute("aria-controls") as string) as HTMLElement;
   }
 }

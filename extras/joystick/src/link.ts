@@ -12,7 +12,7 @@
  *     body        gets data-link = the state, which the page's CSS keys on;
  *     host        the address field (host or host:port), in the link
  *                 popover; Enter connects, and leaves the field, so the
- *                 keyboard's Space and T (keys.js) stop and explore rather
+ *                 keyboard's Space and T (keys.ts) stop and explore rather
  *                 than type into it;
  *     connect     the Connect / Cancel / Disconnect button beside it, titled
  *                 with what a press does;
@@ -40,7 +40,7 @@
  *                 data-full holds those words, and its data-verb the verb
  *                 alone ("Connect", "Reconnect", "Try again", "Cancel"),
  *                 for a card too narrow for both, which then names the
- *                 address on a line of its own (app.js, fitConnect());
+ *                 address on a line of its own (app.ts, fitConnect());
  *     cardTitle   the connect card's title: the link's state, as the chip
  *                 says it, and the address while connecting;
  *     cardHost    that line on the card: the address, as the button
@@ -62,7 +62,7 @@
  *                      below; only it (and an update's reply) keeps the
  *                      link from going stale.
  *   onOta(fn)          fn(message) for each message about a firmware update
- *                      (firmware.js): an object whose "ota" is a string. It
+ *                      (firmware.ts): an object whose "ota" is a string. It
  *                      never reaches onTelemetry, where one blanked the scan,
  *                      hid the motor warning and forgot the scheme.
  *   onLog(fn)          fn(frame) for each line of the rover's event log:
@@ -83,7 +83,7 @@
  *                      can change while the state does not (a Connect to an
  *                      address that cannot be opened at all stays down,
  *                      "Not reachable"). The chip's title is Link's again
- *                      then: what app.js puts before it goes back on here
+ *                      then: what app.ts puts before it goes back on here
  *                      (the reviewers' round 2: the alerts' words were lost
  *                      from it until the next frame).
  *   onState(fn)        fn(state, cause) on every change of state:
@@ -99,16 +99,41 @@
  *                      so a STOP sent from one still goes out on it.
  *   state              the current state, as above.
  *   title              the chip's own title, as the link has it: its state
- *                      and the address, in full (app.js puts what needs the
+ *                      and the address, in full (app.ts puts what needs the
  *                      operator before it).
  *   note(text, tone)   show text in the status line, and as its title; tone
  *                      "bad" marks trouble.
  */
 
 import { PORT, TELEMETRY_MS } from "./protocol.ts";
+import type { LogFrame, MetricsFrame, OtaReply, SettingsFrame, Telemetry } from "./protocol.ts";
 import { Listeners, dom, memory } from "./support.ts";
+
+// The link's states, and what the chip says: "down" split three ways.
+export type LinkState = "down" | "connecting" | "up" | "stale";
+export type Said = "down" | "lost" | "unreachable" | "connecting" | "up" | "stale";
+// Why the link went down: the panel closed its own socket, or it was lost.
+export type LinkCause = "disconnect" | "linkLost";
+
+// A frame before its key says which it is: every key any frame may carry.
+type Frame = Partial<OtaReply & LogFrame & MetricsFrame & SettingsFrame>;
+
+// The page's elements the link keeps (the header's list above says each).
+export interface LinkElements {
+  body: HTMLElement;
+  host: HTMLInputElement;
+  connect: HTMLButtonElement;
+  chip: HTMLElement;
+  linkState: HTMLElement;
+  note: HTMLElement;
+  proxy: HTMLButtonElement;
+  cardTitle: HTMLElement;
+  cardHost: HTMLElement | null;
+  storageKey: string;
+}
+
 export class Link {
-  // Telemetry arrives every TELEMETRY_MS (protocol.js). Three intervals with
+  // Telemetry arrives every TELEMETRY_MS (protocol.ts). Three intervals with
   // no frame, plus slack for one arriving late, and the link is not
   // trustworthy even though the socket still claims to be open. Derived, so
   // a change to the firmware's interval cannot leave it under two frames.
@@ -116,7 +141,7 @@ export class Link {
 
   // The chip's word for each state, at every width: "down" splits into the
   // link never made or put down by the panel, the link lost under it, and
-  // a rover that never answered at all (link.js's close, before 'open').
+  // a rover that never answered at all (link.ts's close, before 'open').
   static LABEL = Object.freeze({
     down: "Not connected",
     lost: "Link lost",
@@ -126,23 +151,23 @@ export class Link {
     stale: "No data",
   });
   static TITLE = Object.freeze({
-    down: (address) => `Not connected to the rover (${address}). Press for the address and Connect.`,
-    lost: (address) => `Link lost: the rover at ${address} stopped answering. Press for the address and Connect.`,
-    unreachable: (address) => `Not reachable: no rover answered at ${address}. Check it is powered and on this network. Press for the address and Connect.`,
-    connecting: (address) => `Connecting to the rover at ${address}.`,
-    up: (address) => `Connected to the rover at ${address}: its telemetry is arriving.`,
-    stale: (address) => `No data: the rover at ${address} has stopped sending telemetry.`,
+    down: (address: string): string => `Not connected to the rover (${address}). Press for the address and Connect.`,
+    lost: (address: string): string => `Link lost: the rover at ${address} stopped answering. Press for the address and Connect.`,
+    unreachable: (address: string): string => `Not reachable: no rover answered at ${address}. Check it is powered and on this network. Press for the address and Connect.`,
+    connecting: (address: string): string => `Connecting to the rover at ${address}.`,
+    up: (address: string): string => `Connected to the rover at ${address}: its telemetry is arriving.`,
+    stale: (address: string): string => `No data: the rover at ${address} has stopped sending telemetry.`,
   });
   // The connect card's title: the chip's word, and while connecting the
   // address being tried (the critics' round 3: "No rover connected" over
   // Cancel said nothing of what was going on).
   static CARD = Object.freeze({
-    down: () => Link.LABEL.down,
-    lost: () => Link.LABEL.lost,
-    unreachable: () => Link.LABEL.unreachable,
-    connecting: (address) => (address ? `Connecting to ${address}…` : Link.LABEL.connecting),
-    up: () => Link.LABEL.up,
-    stale: () => Link.LABEL.stale,
+    down: (): string => Link.LABEL.down,
+    lost: (): string => Link.LABEL.lost,
+    unreachable: (): string => Link.LABEL.unreachable,
+    connecting: (address: string): string => (address ? `Connecting to ${address}…` : Link.LABEL.connecting),
+    up: (): string => Link.LABEL.up,
+    stale: (): string => Link.LABEL.stale,
   });
   // The connect card's button, in each state but up and stale, where the
   // card is not shown: what a press does, and where. "lost" and
@@ -151,28 +176,28 @@ export class Link {
   // since, which is a Connect like any other. PROXY_VERB is the verb
   // alone, for a card too narrow for the address beside it.
   static PROXY = Object.freeze({
-    down: (address) => address ? `Connect to ${address}` : "Connect",
-    lost: (address, again) => (again ? `Reconnect to ${address}` : Link.PROXY.down(address)),
-    unreachable: (address, again) => (again ? `Try ${address} again` : Link.PROXY.down(address)),
-    connecting: () => "Cancel",
-    up: () => "Disconnect",
-    stale: () => "Disconnect",
+    down: (address: string): string => (address ? `Connect to ${address}` : "Connect"),
+    lost: (address: string, again: boolean): string => (again ? `Reconnect to ${address}` : Link.PROXY.down(address)),
+    unreachable: (address: string, again: boolean): string => (again ? `Try ${address} again` : Link.PROXY.down(address)),
+    connecting: (): string => "Cancel",
+    up: (): string => "Disconnect",
+    stale: (): string => "Disconnect",
   });
   static PROXY_VERB = Object.freeze({
-    down: () => "Connect",
-    lost: (again) => (again ? "Reconnect" : "Connect"),
-    unreachable: (again) => (again ? "Try again" : "Connect"),
-    connecting: () => "Cancel",
-    up: () => "Disconnect",
-    stale: () => "Disconnect",
+    down: (): string => "Connect",
+    lost: (again: boolean): string => (again ? "Reconnect" : "Connect"),
+    unreachable: (again: boolean): string => (again ? "Try again" : "Connect"),
+    connecting: (): string => "Cancel",
+    up: (): string => "Disconnect",
+    stale: (): string => "Disconnect",
   });
   static PROXY_TITLE = Object.freeze({
-    down: (address) => `Connect to the rover at ${address || "the address in the link's popover"}.`,
-    lost: (address, again) => (again ? `Reconnect: try the rover at ${address} again.` : Link.PROXY_TITLE.down(address)),
-    unreachable: (address, again) => (again ? `Try again: connect to the rover at ${address}.` : Link.PROXY_TITLE.down(address)),
-    connecting: () => Link.CONNECT_TITLE.connecting,
-    up: () => Link.CONNECT_TITLE.up,
-    stale: () => Link.CONNECT_TITLE.stale,
+    down: (address: string): string => `Connect to the rover at ${address || "the address in the link's popover"}.`,
+    lost: (address: string, again: boolean): string => (again ? `Reconnect: try the rover at ${address} again.` : Link.PROXY_TITLE.down(address)),
+    unreachable: (address: string, again: boolean): string => (again ? `Try again: connect to the rover at ${address}.` : Link.PROXY_TITLE.down(address)),
+    connecting: (): string => Link.CONNECT_TITLE.connecting,
+    up: (): string => Link.CONNECT_TITLE.up,
+    stale: (): string => Link.CONNECT_TITLE.stale,
   });
   // What a press of the Connect button does, in each state.
   static CONNECT_TITLE = Object.freeze({
@@ -182,26 +207,26 @@ export class Link {
     stale: "Disconnect: close the link to the rover, stopping what this panel drives on it. A rover exploring keeps exploring: press Stop for that.",
   });
 
-  #ui;
-  #storageKey;
-  #state = null;
-  #said = "down"; // the chip's word: the state, "down" split three ways
+  #ui: Omit<LinkElements, "storageKey">;
+  #storageKey: string;
+  #state: LinkState | null = null;
+  #said: Said = "down"; // the chip's word: the state, "down" split three ways
   #address = ""; // the address the chip names: the one a socket went to, or the field's
-  #wentTo = null; // the address the last socket went to, or null
+  #wentTo: string | null = null; // the address the last socket went to, or null
   // The one current socket. Every listener checks it first: a socket that has
   // been replaced or closed on purpose must not touch the page, or its late
   // 'close' would halt the new session and show the link as down.
-  #socket = null;
-  #staleTimer = null;
-  #stateListeners = new Listeners();
-  #sayListeners = new Listeners();
-  #telemetryListeners = new Listeners();
-  #otaListeners = new Listeners();
-  #logListeners = new Listeners();
-  #metricsListeners = new Listeners();
-  #settingsListeners = new Listeners();
+  #socket: WebSocket | null = null;
+  #staleTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #stateListeners = new Listeners<[LinkState, LinkCause?]>();
+  #sayListeners = new Listeners<[Said]>();
+  #telemetryListeners = new Listeners<[Telemetry]>();
+  #otaListeners = new Listeners<[OtaReply]>();
+  #logListeners = new Listeners<[LogFrame]>();
+  #metricsListeners = new Listeners<[MetricsFrame]>();
+  #settingsListeners = new Listeners<[SettingsFrame]>();
 
-  constructor({ body, host, connect, chip, linkState, note, proxy, cardTitle, cardHost, storageKey }) {
+  constructor({ body, host, connect, chip, linkState, note, proxy, cardTitle, cardHost, storageKey }: LinkElements) {
     this.#ui = { body, host, connect, chip, linkState, note, proxy, cardTitle, cardHost };
     this.#storageKey = storageKey;
 
@@ -235,50 +260,50 @@ export class Link {
     this.note("Enter the rover's address and connect.");
   }
 
-  get state() {
+  get state(): LinkState | null {
     return this.#state;
   }
 
-  get title() {
+  get title(): string {
     return Link.TITLE[this.#said](this.#address || "no address yet");
   }
 
-  onState(fn) {
+  onState(fn: (state: LinkState, cause?: LinkCause) => void): () => void {
     return this.#stateListeners.add(fn);
   }
 
-  onSay(fn) {
+  onSay(fn: (said: Said) => void): () => void {
     return this.#sayListeners.add(fn);
   }
 
-  onTelemetry(fn) {
+  onTelemetry(fn: (data: Telemetry) => void): () => void {
     return this.#telemetryListeners.add(fn);
   }
 
-  onOta(fn) {
+  onOta(fn: (message: OtaReply) => void): () => void {
     return this.#otaListeners.add(fn);
   }
 
-  onLog(fn) {
+  onLog(fn: (frame: LogFrame) => void): () => void {
     return this.#logListeners.add(fn);
   }
 
-  onMetrics(fn) {
+  onMetrics(fn: (frame: MetricsFrame) => void): () => void {
     return this.#metricsListeners.add(fn);
   }
 
-  onSettings(fn) {
+  onSettings(fn: (frame: SettingsFrame) => void): () => void {
     return this.#settingsListeners.add(fn);
   }
 
-  send(obj) {
+  send(obj: unknown): boolean {
     const ws = this.#socket;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     ws.send(JSON.stringify(obj));
     return true;
   }
 
-  sendBinary(bytes) {
+  sendBinary(bytes: ArrayBufferView): boolean {
     const ws = this.#socket;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     ws.send(bytes);
@@ -286,13 +311,13 @@ export class Link {
   }
 
   // The whole note is its title too: a wide screen's header cuts it short.
-  note(text, tone) {
+  note(text: string, tone?: string): void {
     this.#ui.note.textContent = text;
     this.#ui.note.title = text;
     this.#ui.note.dataset.tone = tone || "";
   }
 
-  connect() {
+  connect(): void {
     const host = this.#ui.host.value.trim();
     if (!host) {
       this.note("Enter the rover's address first.", "bad");
@@ -308,12 +333,12 @@ export class Link {
     this.#dropSocket();
 
     const url = host.includes(":") ? `ws://${host}` : `ws://${host}:${PORT}`;
-    let ws;
+    let ws: WebSocket;
     try {
       ws = new WebSocket(url);
     } catch (err) {
       this.#setState("down", "linkLost", "unreachable");
-      this.note(`Cannot open ${url}: ${err.message}`, "bad");
+      this.note(`Cannot open ${url}: ${(err as Error).message}`, "bad");
       return;
     }
     this.#socket = ws;
@@ -359,7 +384,7 @@ export class Link {
 
   // #dropSocket() takes the link down, cause "disconnect", while there is a
   // socket to drop; with none, the link is down already.
-  disconnect() {
+  disconnect(): void {
     this.#dropSocket();
     this.note("Disconnected.");
   }
@@ -371,7 +396,7 @@ export class Link {
   // opened, and "Not connected" otherwise. Said again even where the state
   // stays down (a Connect whose address cannot be opened at all), but the
   // listeners hear only a change of state.
-  #setState(state, cause, said = state) {
+  #setState(state: LinkState, cause?: LinkCause, said: Said = state): void {
     const changed = state !== this.#state;
     this.#state = state;
     this.#say(said);
@@ -386,7 +411,7 @@ export class Link {
 
   // The chip: its word, data-say for its colour, and the whole of it, with
   // the address, as its title. The connect card's title and button with it.
-  #say(said) {
+  #say(said: Said): void {
     const { chip, linkState, proxy, cardTitle, cardHost } = this.#ui;
     const again = this.#address === this.#wentTo;
     this.#said = said;
@@ -409,7 +434,7 @@ export class Link {
   // address 8 px after the word rather than after the longest word's room
   // (the critic's round 1). JSON's escapes of a quote and a backslash are
   // CSS's too.
-  #name(address) {
+  #name(address: string): void {
     this.#address = address;
     this.#ui.chip.dataset.host = address;
     this.#ui.chip.style.setProperty("--host", JSON.stringify(address));
@@ -419,7 +444,7 @@ export class Link {
   // Close the current socket, open or still connecting. The state goes down
   // first, while the socket can still carry a STOP for whatever this panel is
   // driving; only then is the socket forgotten and closed.
-  #dropSocket() {
+  #dropSocket(): void {
     const ws = this.#socket;
     if (!ws) return;
     this.#name(this.#ui.host.value.trim());
@@ -429,7 +454,7 @@ export class Link {
     ws.close();
   }
 
-  #markFresh(ws) {
+  #markFresh(ws: WebSocket): void {
     clearTimeout(this.#staleTimer);
     if (this.#state !== "up") {
       this.#setState("up");
@@ -447,8 +472,8 @@ export class Link {
   // Hands a frame to its listeners, by its key. Returns whether it says the
   // link is live: telemetry, or the rover's answer to an update, which may
   // be all it sends while it writes flash.
-  #receive(raw) {
-    let message;
+  #receive(raw: string): boolean {
+    let message: unknown;
     try {
       message = JSON.parse(raw);
     } catch {
@@ -457,23 +482,24 @@ export class Link {
     // Telemetry is always a JSON object. An array is an object to typeof, and
     // read as one it blanked every wedge and cleared the motor warning.
     if (!Link.#isObject(message)) return false;
+    const frame = message as Frame;
     // The rover's answers to this panel's firmware update, its log, its
     // metrics and its settings, which carry none of telemetry's keys.
-    if (typeof message.ota === "string") {
-      this.#otaListeners.emit(message);
+    if (typeof frame.ota === "string") {
+      this.#otaListeners.emit(frame as OtaReply);
       return true;
     }
-    if (typeof message.log === "string") this.#logListeners.emit(message);
-    else if (Link.#isObject(message.metrics)) this.#metricsListeners.emit(message);
-    else if (Link.#isObject(message.settings)) this.#settingsListeners.emit(message);
+    if (typeof frame.log === "string") this.#logListeners.emit(frame as LogFrame);
+    else if (Link.#isObject(frame.metrics)) this.#metricsListeners.emit(frame as MetricsFrame);
+    else if (Link.#isObject(frame.settings)) this.#settingsListeners.emit(frame as SettingsFrame);
     else {
-      this.#telemetryListeners.emit(message);
+      this.#telemetryListeners.emit(frame as Telemetry);
       return true;
     }
     return false;
   }
 
-  static #isObject(value) {
+  static #isObject(value: unknown): value is Record<string, unknown> {
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);
   }
 }

@@ -3,10 +3,10 @@
  * section: where manual mode points the sonar (Sweep, Front or Aim, and
  * the aim's angle), whether the pad drives, the controllers' priority,
  * and whether every boot runs the checks that turn no wheel; and Run
- * checks (checks.js), whose wheels do turn.
+ * checks (checks.ts), whose wheels do turn.
  *
  * It shows what the rover reports in its settings frame and nothing else,
- * as the scheme toggle shows telemetry's scheme (scheme.js): a press sends
+ * as the scheme toggle shows telemetry's scheme (scheme.ts): a press sends
  * the change and marks it pending (data-pending) until a frame reports it,
  * or CONFIRM_MS passes (the rover ignores a value it does not know, and
  * then sends no frame). A press on what the rover reports already sends
@@ -27,7 +27,7 @@
  * where nothing but Stop goes to the rover. The settings belong to the
  * link they came over: a link that goes takes them with it.
  *
- * The aim goes out as the slider or the scan fan (scan.js) moves, at most
+ * The aim goes out as the slider or the scan fan (scan.ts) moves, at most
  * every AIM_SEND_MS, the latest always last, each time with the sonar set
  * to Aim: aiming is asking it to aim. The slider runs from the rover's
  * left at its left end to its right at its right end: its value is the
@@ -57,34 +57,89 @@
  *   onChange(fn)      fn() whenever whyOff() may have changed.
  */
 
+import type { Checks } from "./checks.ts";
+import type { Link, LinkState } from "./link.ts";
 import { AIM_MAX_DEG, SONAR_MODES, TELEMETRY_MS } from "./protocol.ts";
+import type { SettingsFrame, Source, Telemetry } from "./protocol.ts";
 import { Listeners, clamp, dom, labelSegment, pressSegment, reportFault, segment } from "./support.ts";
+
+// The controllers the priority ranks (the sources that can drive).
+export type Controller = Exclude<Source, "ROVER">;
+
+// Every setting the section shows, as the rover reports them.
+export interface ShownSettings {
+  sonar: string;
+  aim: number;
+  pad: string;
+  priority: Controller[];
+  checksAtBoot: boolean;
+}
+
+// The page's elements the section keeps (the header says each).
+export interface RoverSettingsElements {
+  section: HTMLElement;
+  sonar: HTMLElement;
+  aimRow: HTMLElement;
+  aim: HTMLInputElement;
+  aimOut: HTMLElement;
+  pad: HTMLElement;
+  padState: HTMLElement;
+  priority: HTMLElement;
+  bootChecks: HTMLElement;
+  runChecks: HTMLButtonElement;
+  status: HTMLElement;
+}
+
+export interface RoverSettingsOptions {
+  link: Link;
+  checks: Checks;
+  ui: RoverSettingsElements;
+}
+
+// One choice of a segmented control.
+interface SegmentOption<V> {
+  readonly value: V;
+  readonly word: string;
+  readonly hint: string;
+}
+
+type Field = keyof ShownSettings;
+type SegmentField = "sonar" | "pad" | "checksAtBoot";
+
+// A change asked of the rover and not yet reported.
+interface Pending<V> {
+  value: V;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+type SegmentButtons = Map<string | boolean, HTMLButtonElement>;
+
 export class RoverSettings {
   static CONFIRM_MS = 3 * TELEMETRY_MS;
   static AIM_SEND_MS = 100;
 
-  static SONAR = Object.freeze([
+  static SONAR: readonly SegmentOption<string>[] = Object.freeze([
     Object.freeze({ value: SONAR_MODES[0], word: "Sweep", hint: "Sweep: in manual mode the sonar sweeps all five bearings, as it does exploring." }),
     Object.freeze({ value: SONAR_MODES[1], word: "Front", hint: "Front: in manual mode the sonar looks straight ahead, and reads it more often." }),
     Object.freeze({ value: SONAR_MODES[2], word: "Aim", hint: "Aim: in manual mode the sonar holds the angle you set, here or by dragging on the scan." }),
   ]);
-  static PAD = Object.freeze([
+  static PAD: readonly SegmentOption<string>[] = Object.freeze([
     Object.freeze({ value: "ON", word: "On", hint: "Pad on: the PS3 pad drives the rover, by the priority below." }),
     Object.freeze({ value: "OFF", word: "Off", hint: "Pad off: the pad does not drive; its Cross still stops the rover." }),
   ]);
-  static BOOT_CHECKS = Object.freeze([
+  static BOOT_CHECKS: readonly SegmentOption<boolean>[] = Object.freeze([
     Object.freeze({ value: true, word: "On", hint: "Checks at boot on: every boot checks the motor shield and the sonar. No wheel turns." }),
     Object.freeze({ value: false, word: "Off", hint: "Checks at boot off: the rover boots without them." }),
   ]);
   // The controllers as the section names them.
-  static NAMES = Object.freeze({ USB: "USB", PAD: "Pad", WIFI: "WiFi" });
-  static ABOUT = Object.freeze({
+  static NAMES: Readonly<Record<Controller, string>> = Object.freeze({ USB: "USB", PAD: "Pad", WIFI: "WiFi" });
+  static ABOUT: Readonly<Record<Controller, string>> = Object.freeze({
     USB: "the serial console, over USB",
     PAD: "the PS3 pad",
     WIFI: "this panel, and any other WiFi client",
   });
   // The pad, as telemetry reports it; ABSENT for a build without one.
-  static PAD_SAYS = Object.freeze({
+  static PAD_SAYS: Readonly<Record<string, string>> = Object.freeze({
     CONNECTED: "Connected.",
     WAITING: "Waiting for the pad to connect.",
     OFF: "Off: it does not drive; Cross still stops.",
@@ -102,31 +157,33 @@ export class RoverSettings {
 
   static CHECKS_TITLE = "Run checks: the sonar at five bearings, each wheel alone, then four short moves. On the stand: it asks first.";
 
-  #link;
-  #checks;
-  #ui;
-  #segments = {}; // field -> Map of value -> its segment
-  #rows = []; // the priority's three rows: { li, name, up, down }
-  #reported = null; // the settings frame's settings, or null
+  #link: Link;
+  #checks: Checks;
+  #ui: RoverSettingsElements;
+  #segments: Record<SegmentField, SegmentButtons>; // field -> Map of value -> its segment
+  #rows: Array<{ li: HTMLLIElement; name: HTMLSpanElement; up: HTMLButtonElement; down: HTMLButtonElement }> = []; // the priority's three rows
+  #reported: ShownSettings | null = null; // the settings frame's settings, or null
   #heard = false; // telemetry has come over this link
-  #pad = null; // telemetry's "pad", or undefined when a frame had none
+  #pad: string | null | undefined = null; // telemetry's "pad", or undefined when a frame had none
   #target = "rover";
-  #state = null; // the link's
-  #pending = {}; // field -> { value, timer }
-  #aimWanted = null; // the aim to send next, or null
-  #aimTimer = null;
+  #state: LinkState | null = null; // the link's
+  #pending: { [F in Field]?: Pending<ShownSettings[F]> } = {}; // field -> { value, timer }
+  #aimWanted: number | null = null; // the aim to send next, or null
+  #aimTimer: ReturnType<typeof setTimeout> | null = null;
   #aimSentAt = -Infinity;
   #listeners = new Listeners();
 
-  constructor({ link, checks, ui }) {
+  constructor({ link, checks, ui }: RoverSettingsOptions) {
     this.#link = link;
     this.#checks = checks;
     this.#ui = ui;
     this.#state = link.state;
 
-    this.#segments.sonar = this.#build(ui.sonar, RoverSettings.SONAR, (mode) => this.#setSonar(mode));
-    this.#segments.pad = this.#build(ui.pad, RoverSettings.PAD, (on) => this.#setPad(on));
-    this.#segments.checksAtBoot = this.#build(ui.bootChecks, RoverSettings.BOOT_CHECKS, (on) => this.#setChecksAtBoot(on));
+    this.#segments = {
+      sonar: this.#build(ui.sonar, RoverSettings.SONAR, (mode) => this.#setSonar(mode)),
+      pad: this.#build(ui.pad, RoverSettings.PAD, (on) => this.#setPad(on)),
+      checksAtBoot: this.#build(ui.bootChecks, RoverSettings.BOOT_CHECKS, (on) => this.#setChecksAtBoot(on)),
+    };
 
     for (let rank = 0; rank < 3; rank++) {
       const li = dom.html("li", {}, ui.priority);
@@ -147,39 +204,40 @@ export class RoverSettings {
     this.#render();
   }
 
-  get settings() {
+  get settings(): ShownSettings | null {
     return this.#reported && { ...this.#reported, priority: [...this.#reported.priority] };
   }
 
-  onChange(fn) {
+  onChange(fn: () => void): () => void {
     return this.#listeners.add(fn);
   }
 
-  whyOff() {
+  whyOff(): string {
     const why = RoverSettings.WHY_OFF;
     if (this.#target === "simulator") return why.simulator;
-    if (this.#state !== "up") return why[this.#state] || why.down;
+    if (this.#state !== "up") return why[this.#state ?? "down"] || why.down;
     if (this.#reported === null) return this.#heard ? why.tooOld : why.unreported;
     return "";
   }
 
   // Only a frame that holds every setting the section shows is taken: a
   // part of one would leave the rest showing nothing.
-  show(frame) {
+  show(frame: SettingsFrame): void {
     const values = frame.settings;
-    const order = Array.isArray(values.priority) ? values.priority.filter((name) => name in RoverSettings.NAMES) : [];
+    const order = Array.isArray(values.priority) ? values.priority.filter((name): name is Controller => name in RoverSettings.NAMES) : [];
     if (typeof values.sonar !== "string" || typeof values.aim !== "number" || typeof values.pad !== "string" ||
         typeof values.checksAtBoot !== "boolean" || new Set(order).size !== 3) return;
     const before = this.whyOff();
     this.#reported = { sonar: values.sonar, aim: values.aim, pad: values.pad, priority: order, checksAtBoot: values.checksAtBoot };
-    for (const field of Object.keys(this.#pending)) {
-      if (RoverSettings.#same(this.#pending[field].value, this.#reported[field])) this.#settle(field);
+    for (const field of Object.keys(this.#pending) as Field[]) {
+      const pending = this.#pending[field];
+      if (pending && RoverSettings.#same(pending.value, this.#reported[field])) this.#settle(field);
     }
     this.#render();
     if (this.whyOff() !== before) this.#listeners.emit();
   }
 
-  telemetry(data) {
+  telemetry(data: Telemetry): void {
     const before = this.whyOff();
     this.#heard = true;
     const pad = typeof data.pad === "string" ? data.pad : undefined;
@@ -192,7 +250,7 @@ export class RoverSettings {
   // A link that goes, or a new one, takes the settings with it; a stale
   // one keeps them shown, but nothing is offered: no frame would come to
   // settle a press.
-  linkState(state) {
+  linkState(state: LinkState): void {
     this.#state = state;
     if (state !== "up") this.#settleAll();
     if (state === "down" || state === "connecting") {
@@ -204,14 +262,14 @@ export class RoverSettings {
     this.#listeners.emit();
   }
 
-  target(kind) {
+  target(kind: string): void {
     this.#target = kind;
     if (kind !== "rover") this.#settleAll();
     this.#render();
     this.#listeners.emit();
   }
 
-  aimAt(deg) {
+  aimAt(deg: number): boolean {
     if (this.whyOff() || !Number.isFinite(deg)) return false;
     this.#aimWanted = Math.round(clamp(deg, -AIM_MAX_DEG, AIM_MAX_DEG));
     if (this.#aimTimer === null) {
@@ -231,17 +289,17 @@ export class RoverSettings {
 
   // Each sends what it changes and nothing else, in a settings message of
   // its own (tools/check_protocol.py checks each one's fields).
-  #setSonar(mode) {
+  #setSonar(mode: string): void {
     if (!this.#offers("sonar", mode)) return;
     if (this.#link.send({ settings: { sonar: mode } })) this.#asked("sonar", mode);
   }
 
-  #setPad(on) {
+  #setPad(on: string): void {
     if (!this.#offers("pad", on)) return;
     if (this.#link.send({ settings: { pad: on } })) this.#asked("pad", on);
   }
 
-  #setChecksAtBoot(on) {
+  #setChecksAtBoot(on: boolean): void {
     if (!this.#offers("checksAtBoot", on)) return;
     if (this.#link.send({ settings: { checksAtBoot: on } })) this.#asked("checksAtBoot", on);
   }
@@ -249,7 +307,7 @@ export class RoverSettings {
   // The whole list, the row at `rank` moved by `step`: from the order last
   // asked for while one is pending, as a second press of the scheme goes
   // on from the first, and as the rows show it then (#render).
-  #move(rank, step) {
+  #move(rank: number, step: number): void {
     const from = this.#pending.priority ? this.#pending.priority.value : this.#reported && this.#reported.priority;
     if (this.whyOff() || !from || rank + step < 0 || rank + step >= from.length) return;
     const priority = [...from];
@@ -259,12 +317,12 @@ export class RoverSettings {
 
   // It renders whether it sends or not: the slider, left alone while the
   // aim waited, then shows the aim now pending, or the rover's.
-  #sendAim() {
+  #sendAim(): void {
     this.#aimTimer = null;
     const aim = this.#aimWanted;
     this.#aimWanted = null;
     if (aim === null || this.whyOff()) return;
-    const reported = this.#reported;
+    const reported = this.#reported!;
     const asks = this.#pending.aim || this.#pending.sonar || reported.sonar !== "AIM" || reported.aim !== aim;
     if (!asks || !this.#link.send({ settings: { sonar: "AIM", aim } })) {
       this.#render();
@@ -280,47 +338,51 @@ export class RoverSettings {
   // Whether a press of `value` asks for anything: not while the section is
   // off, nor for what is pending already or, with nothing pending, what
   // the rover reports.
-  #offers(field, value) {
+  #offers<F extends Field>(field: F, value: ShownSettings[F]): boolean {
     if (this.whyOff()) return false;
     const pending = this.#pending[field];
-    return !RoverSettings.#same(value, pending ? pending.value : this.#reported[field]);
+    return !RoverSettings.#same(value, pending ? pending.value : this.#reported![field]);
   }
 
-  #asked(field, value) {
+  #asked<F extends Field>(field: F, value: ShownSettings[F]): void {
     const pending = this.#pending[field];
     if (pending) clearTimeout(pending.timer);
-    this.#pending[field] = {
-      value,
-      timer: setTimeout(() => {
-        this.#settle(field);
-        this.#render();
-      }, RoverSettings.CONFIRM_MS),
-    };
+    // Assigned through Object.assign: TypeScript cannot match a generic
+    // field to its own value type in a plain indexed write.
+    Object.assign(this.#pending, {
+      [field]: {
+        value,
+        timer: setTimeout(() => {
+          this.#settle(field);
+          this.#render();
+        }, RoverSettings.CONFIRM_MS),
+      },
+    });
     this.#render();
   }
 
-  #settle(field) {
+  #settle(field: Field): void {
     const pending = this.#pending[field];
     if (!pending) return;
     clearTimeout(pending.timer);
     delete this.#pending[field];
   }
 
-  #settleAll() {
-    for (const field of Object.keys(this.#pending)) this.#settle(field);
-    clearTimeout(this.#aimTimer);
+  #settleAll(): void {
+    for (const field of Object.keys(this.#pending) as Field[]) this.#settle(field);
+    clearTimeout(this.#aimTimer ?? undefined);
     this.#aimTimer = null;
     this.#aimWanted = null;
   }
 
-  static #same(a, b) {
+  static #same(a: unknown, b: unknown): boolean {
     return Array.isArray(a) ? Array.isArray(b) && a.join() === b.join() : a === b;
   }
 
   /* --- what the section shows ------------------------------------------- */
 
-  #build(container, options, pick) {
-    const buttons = new Map();
+  #build<V extends string | boolean>(container: HTMLElement, options: readonly SegmentOption<V>[], pick: (value: V) => void): Map<V, HTMLButtonElement> {
+    const buttons = new Map<V, HTMLButtonElement>();
     for (const option of options) {
       const button = labelSegment(segment(container, () => pick(option.value)), { word: option.word, hint: option.hint });
       button.dataset.value = String(option.value);
@@ -329,14 +391,14 @@ export class RoverSettings {
     return buttons;
   }
 
-  static #arrow(li, which, path) {
+  static #arrow(li: HTMLElement, which: "up" | "down", path: string): HTMLButtonElement {
     const button = dom.html("button", { type: "button", class: which }, li);
     const icon = dom.svg("svg", { class: "icon", viewBox: "0 0 16 16", "aria-hidden": "true" }, button);
     dom.svg("path", { d: path }, icon);
     return button;
   }
 
-  #render() {
+  #render(): void {
     const ui = this.#ui;
     const why = this.whyOff();
     const off = why !== "";
@@ -344,13 +406,14 @@ export class RoverSettings {
     const shown = this.#state === "stale" && this.#target === "rover" ? reported : off ? null : reported;
     ui.section.dataset.state = off ? (shown ? "stale" : "off") : "on";
 
-    for (const [field, buttons] of Object.entries(this.#segments)) {
+    for (const [field, buttons] of Object.entries(this.#segments) as [SegmentField, SegmentButtons][]) {
       const pending = this.#pending[field];
-      pressSegment(buttons, shown ? shown[field] : undefined);
+      pressSegment(buttons, shown ? shown[field] : null);
       for (const [value, button] of buttons) {
         button.disabled = off;
-        const hint = (field === "sonar" ? RoverSettings.SONAR : field === "pad" ? RoverSettings.PAD : RoverSettings.BOOT_CHECKS)
-          .find((option) => option.value === value).hint;
+        const options: readonly SegmentOption<string | boolean>[] =
+          field === "sonar" ? RoverSettings.SONAR : field === "pad" ? RoverSettings.PAD : RoverSettings.BOOT_CHECKS;
+        const hint = options.find((option) => option.value === value)!.hint;
         const asked = pending && RoverSettings.#same(pending.value, value) ? " Asked of the rover: shown once it reports it." : "";
         button.title = off ? `${hint} ${why}` : `${hint}${asked}`;
         if (asked) button.dataset.pending = "yes";
@@ -364,7 +427,7 @@ export class RoverSettings {
     // thumb has it, and its words say that aim.
     const aimPending = this.#pending.aim;
     const waiting = this.#aimWanted !== null || this.#aimTimer !== null;
-    const aiming = Boolean(shown) && (shown.sonar === "AIM" || (this.#pending.sonar && this.#pending.sonar.value === "AIM"));
+    const aiming = shown !== null && (shown.sonar === "AIM" || (this.#pending.sonar && this.#pending.sonar.value === "AIM"));
     ui.aimRow.hidden = !aiming;
     const aim = this.#aimWanted !== null ? this.#aimWanted : aimPending ? aimPending.value : shown ? shown.aim : 0;
     if (!aimPending && !waiting) ui.aim.value = String(-aim);
@@ -415,7 +478,7 @@ export class RoverSettings {
   }
 
   // The aim in words: "30° left", "Ahead" or "30° right".
-  static aimWords(deg) {
+  static aimWords(deg: number): string {
     if (deg === 0) return "Ahead";
     return `${Math.abs(deg)}° ${deg > 0 ? "left" : "right"}`;
   }

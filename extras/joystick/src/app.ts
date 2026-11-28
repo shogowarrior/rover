@@ -84,9 +84,9 @@ import { Keyboard } from "./keys.ts";
 import { Link } from "./link.ts";
 import { LookPicker } from "./look.ts";
 import { Popover } from "./popover.ts";
-import { ProgramRunner, RoverTarget } from "./program.ts";
+import { ProgramRunner, RoverTarget, type Target } from "./program.ts";
 import { ProgramTab } from "./programtab.ts";
-import { MODE_AUTONOMOUS, MOVE_DURATION_MS, SCHEME_ADVANCED, STOP } from "./protocol.ts";
+import { MODE_AUTONOMOUS, MOVE_DURATION_MS, SCHEME_ADVANCED, STOP, type Command } from "./protocol.ts";
 import { Readouts } from "./readouts.ts";
 import { RoverLog } from "./roverlog.ts";
 import { RoverSettings } from "./roversettings.ts";
@@ -102,12 +102,12 @@ import { TargetSwitch } from "./targetswitch.ts";
 
 export const link = new Link({
   body: document.body,
-  host: byId("host"),
-  connect: byId("connect"),
+  host: byId<HTMLInputElement>("host"),
+  connect: byId<HTMLButtonElement>("connect"),
   chip: byId("linkChip"),
   linkState: byId("linkState"),
   note: byId("note"),
-  proxy: byId("connectGo"),
+  proxy: byId<HTMLButtonElement>("connectGo"),
   cardTitle: byId("connectTitle"),
   cardHost: byId("connectHost"),
   storageKey: "rover.host",
@@ -133,21 +133,22 @@ byId("changeAddress").addEventListener("click", () => {
 // alone went to an address typed since, unseen). Again whenever Link says
 // it again, the link's state changes (which shows or hides the card), or
 // the scan's card changes size.
-export const connectCard = document.querySelector(".connectCard");
-export function fitConnect() {
+export const connectCard = document.querySelector<HTMLElement>(".connectCard")!;
+export function fitConnect(): void {
   const go = byId("connectGo");
-  go.textContent = go.dataset.full;
+  go.textContent = go.dataset.full ?? null;
   connectCard.dataset.fit = "full";
   if (!(go.scrollWidth > go.clientWidth)) return;
-  go.textContent = go.dataset.verb;
+  go.textContent = go.dataset.verb ?? null;
   connectCard.dataset.fit = "verb";
 }
 link.onSay(fitConnect);
 link.onState(fitConnect);
-if (typeof ResizeObserver === "function") new ResizeObserver(fitConnect).observe(connectCard.parentNode);
+if (typeof ResizeObserver === "function") new ResizeObserver(fitConnect).observe(connectCard.parentNode as HTMLElement);
 fitConnect();
 
-export const scanView = new ScanView(byId("scan"));
+// The fan is an <svg>, which byId's type does not cover.
+export const scanView = new ScanView(byId<SVGSVGElement>("scan"));
 
 export const readouts = new Readouts({
   mode: byId("mode"),
@@ -163,9 +164,9 @@ export const readouts = new Readouts({
 // target switch says Simulator, to the simulator in its place, so that
 // nothing the Drive tab does reaches the rover (the target's block, below,
 // sets which). The simulator takes each as the rover would (SimTarget).
-export const driven = {
+export const driven: { simulator: SimTarget | null; send(frame: Command): void } = {
   simulator: null, // the simulator's Target while it is the one driven
-  send(frame) {
+  send(frame: Command): void {
     if (this.simulator) this.simulator.command(frame.move, frame.speed, frame.duration);
     else link.send(frame);
   },
@@ -180,7 +181,7 @@ export const driver = new Driver({
   pivotStick: byId("pivotStick"),
   cw: byId("cw"),
   ccw: byId("ccw"),
-  speed: byId("speed"),
+  speed: byId<HTMLInputElement>("speed"),
   speedOut: byId("speedOut"),
 });
 
@@ -216,7 +217,8 @@ link.onState((state) => {
 // simulator's own (the target's block, below).
 link.onState((state, cause) => {
   if (state === "down") {
-    if (!driven.simulator) driver.standDown(cause);
+    // A link that goes down once it is built always says why (Link).
+    if (!driven.simulator) driver.standDown(cause!);
     readouts.linkDown();
   } else if (state === "stale") {
     driver.linkStale();
@@ -276,11 +278,11 @@ link.onState((state) => {
 // press Stop and Autonomous, and do all that those do. Options lists them.
 new Keyboard({
   driver,
-  speed: byId("speed"),
+  speed: byId<HTMLInputElement>("speed"),
   stop: byId("stop"),
   auto: byId("auto"),
   driveTab: byId("driveTab"),
-  dialog: byId("ask"),
+  dialog: byId<HTMLDialogElement>("ask"),
   legend: byId("keyList"),
 });
 
@@ -363,10 +365,10 @@ export const tabs = new Tabs([byId("tabDrive"), byId("tabProgram")], { storageKe
 /* --- program targets ----------------------------------------------------- */
 
 // What a program can run on, by kind; the Target interface is described in
-// js/program.js. The rover is always here. The simulator's block, next, adds
-// it when its scripts loaded; the target switch, after that, offers whatever
-// is here. Programs run one at a time, through the runner.
-export const targets = { rover: new RoverTarget(driver, link) };
+// program.ts. The rover first, then the simulator, drawn in the simulator's
+// block, next; the target switch, after that, offers both. Programs run one
+// at a time, through the runner.
+export const targets = { rover: new RoverTarget(driver, link), simulator: new SimTarget({ bearings: BEARINGS }) };
 export const runner = new ProgramRunner();
 
 /* --- the simulator ------------------------------------------------------- */
@@ -380,17 +382,11 @@ export const runner = new ProgramRunner();
 // crosses over, the other way: while the rover is the target the simulator
 // takes it, so a switch to the simulator starts from the rover's scheme.
 // From there the toggle shows and sets the simulator's own, so what it
-// passes on here is that (the target's block, next). If its scripts did not
-// load, the page offers the rover alone.
-export let simView = null;
-if (typeof SimTarget === "function" && typeof SimView === "function") {
-  const simulator = new SimTarget({ bearings: BEARINGS });
-  targets.simulator = simulator;
-  simView = new SimView(byId("simSlot"), simulator, { layout: document.querySelector(".shell") });
-  schemeToggle.onChange((scheme) => {
-    if (scheme !== null) simulator.setScheme(scheme);
-  });
-}
+// passes on here is that (the target's block, next).
+export const simView = new SimView(byId("simSlot"), targets.simulator, { layout: document.querySelector<HTMLElement>(".shell") });
+schemeToggle.onChange((scheme) => {
+  if (scheme !== null) targets.simulator.setScheme(scheme);
+});
 
 /* --- the target: the rover or the simulator ------------------------------ */
 
@@ -401,14 +397,15 @@ if (typeof SimTarget === "function" && typeof SimView === "function") {
 // left behind: a running program stops, and the held controls are let go,
 // with one STOP if this panel was driving. The switch was the Program
 // tab's once, and its choice is read from the key it had then.
-export const targetSwitch = new TargetSwitch({
+export const targetSwitch = new TargetSwitch<Target>({
   group: byId("target"),
   targets,
   storageKey: "rover.target",
   formerKey: "rover.programTarget",
 });
 export const autoButton = byId("auto");
-export const autoTitle = autoButton.getAttribute("title");
+// index.html titles every button (the page's tests check it).
+export const autoTitle = autoButton.getAttribute("title")!;
 // On the simulator target the toggles are the simulator's, and the link
 // chip in the top's first cell still speaks for the rover: "Rover:" before
 // its word, or the rover's glyph where the cell is narrow, on that target
@@ -440,7 +437,13 @@ export const ROVER_AWAY = Object.freeze({
 });
 export const programTabPanel = byId("programTab");
 export const programConnect = byId("programConnect");
-export const ALERTS = Object.freeze({
+// Each alert by its word in the chip's data-alert.
+export type AlertKey = "motors" | "exploring";
+export interface ChipAlert {
+  element: HTMLElement;
+  why: (live: boolean) => string;
+}
+export const ALERTS: Readonly<Record<AlertKey, ChipAlert>> = Object.freeze({
   motors: {
     element: byId("alertMotors"),
     why: () => "No motors: the rover's motor shield did not answer when it booted, so the wheels cannot move. Check its wiring and power, then reset the rover with its wheels off the ground.",
@@ -462,18 +465,18 @@ link.onTelemetry((data) => {
 link.onState((state) => {
   if (state !== "up") modeHeard = false;
 });
-export function viewShowsScan() {
+export function viewShowsScan(): boolean {
   if (driven.simulator) return false;
   return programTabPanel.hidden || programTabPanel.dataset.view !== "hidden";
 }
-export function markAlert() {
+export function markAlert(): void {
   const reporting = link.state === "up" || link.state === "stale";
   const live = link.state === "up" && modeHeard;
-  const on = Object.keys(ALERTS).filter((key) => (key === "motors"
+  const on = (Object.keys(ALERTS) as AlertKey[]).filter((key) => (key === "motors"
     ? reporting && readouts.motorsReady === false && !viewShowsScan()
     : Boolean(driven.simulator) && roverExploring));
   const whys = on.map((key) => ALERTS[key].why(live));
-  for (const [key, alert] of Object.entries(ALERTS)) {
+  for (const [key, alert] of Object.entries(ALERTS) as [AlertKey, ChipAlert][]) {
     alert.element.hidden = !on.includes(key);
     alert.element.title = on.includes(key) ? ALERTS[key].why(live) : "";
   }
@@ -499,7 +502,7 @@ export function markAlert() {
 // style follows the target or the link (the view test). Again whenever the
 // alert is marked, which is as the link, the target, the tab or the view
 // changes.
-export function offerConnect() {
+export function offerConnect(): void {
   programConnect.hidden = Boolean(driven.simulator) || link.state !== "down" || viewShowsScan();
 }
 link.onTelemetry(markAlert);
@@ -518,7 +521,7 @@ if (typeof MutationObserver === "function") {
 // its own, so Normal | Advanced work with no rover, and the Drive tab's
 // family follows it as it follows the rover's. The Autonomous toggle shows
 // the target's mode.
-export function driveTarget(kind) {
+export function driveTarget(kind: string): void {
   driven.simulator = kind === "simulator" ? targets.simulator : null;
   schemeToggle.bind(driven.simulator);
   autoToggle.bind(driven.simulator);
@@ -534,7 +537,7 @@ export function driveTarget(kind) {
 // Autonomous says what it does on the target, and on the rover target
 // with no link that it needs one: a press then only opens the link's
 // popover (AutoToggle).
-export function titleAuto() {
+export function titleAuto(): void {
   const unlinked = link.state === "down" || link.state === "connecting";
   autoButton.setAttribute("title", driven.simulator
     ? "Autonomous (T), on the simulator: on, the simulated rover takes the mode, but exploring is not simulated, so it stands still; off, it stops. The rover is left alone."
@@ -565,8 +568,7 @@ driver.onManualInput(() => {
 // operator's speed. Out of sight (the rover target, or the view hidden on
 // the Program tab) an idle view draws nothing (SimView).
 export const driveTab = byId("driveTab");
-export function holdSimPlayback() {
-  if (!simView) return;
+export function holdSimPlayback(): void {
   const driving = !driveTab.hidden && targetSwitch.kind === "simulator";
   simView.holdPlayback(driving
     ? "Held at 1× on the Drive tab: driven from there, the simulator runs in real time, and 2× and 4× are for previews on the Program tab."
@@ -579,10 +581,10 @@ export function holdSimPlayback() {
 // only through its Target, which drives it through the Driver like any held
 // control. Every question the tab asks is the page's one AskDialog.
 export const ask = new AskDialog({
-  dialog: byId("ask"),
+  dialog: byId<HTMLDialogElement>("ask"),
   text: byId("askText"),
-  yes: byId("askYes"),
-  no: byId("askNo"),
+  yes: byId<HTMLButtonElement>("askYes"),
+  no: byId<HTMLButtonElement>("askNo"),
 });
 // The view pane shows with the editor at first where the screen has room
 // for both: wide enough to put them side by side (panel.css), or a tablet
@@ -597,25 +599,25 @@ export const programTab = new ProgramTab({
   ask,
   showView: roomForView,
   ui: {
-    run: byId("programRun"),
+    run: byId<HTMLButtonElement>("programRun"),
     runLabel: byId("programRunLabel"),
     runShort: byId("programRunShort"),
-    stop: byId("programStop"),
-    menu: byId("programMenu"),
+    stop: byId<HTMLButtonElement>("programStop"),
+    menu: byId<HTMLButtonElement>("programMenu"),
     menuList: byId("programMenuList"),
     examples: byId("programExamples"),
-    exportButton: byId("programExport"),
-    importButton: byId("programImport"),
-    importFile: byId("programFile"),
-    clear: byId("programClear"),
+    exportButton: byId<HTMLButtonElement>("programExport"),
+    importButton: byId<HTMLButtonElement>("programImport"),
+    importFile: byId<HTMLInputElement>("programFile"),
+    clear: byId<HTMLButtonElement>("programClear"),
     tab: byId("programTab"),
     workspace: byId("programWorkspace"),
     hint: byId("programHint"),
     offline: byId("programOffline"),
-    viewToggle: byId("viewToggle"),
+    viewToggle: byId<HTMLButtonElement>("viewToggle"),
     state: byId("programState"),
     log: byId("programLog"),
-    logToggle: byId("programLogToggle"),
+    logToggle: byId<HTMLButtonElement>("programLogToggle"),
     logCount: byId("programLogCount"),
   },
 });
@@ -626,7 +628,7 @@ programConnect.addEventListener("click", () => byId("connect").click());
 offerConnect();
 
 // Every other way a program stops: the Target reports its own losses
-// (program.js). Stop and Autonomous stop a program on any target, a preview
+// (program.ts). Stop and Autonomous stop a program on any target, a preview
 // included: an operator reaching for Stop means everything. The tab's own
 // Stop program is the operator ending their program, which the console
 // says plainly; every other stop says why, in amber.
@@ -649,7 +651,7 @@ schemeToggle.onChange((scheme) => programTab.setScheme(scheme));
 // any drive control takes over, as ever. Its own title, what the tab is,
 // comes back after.
 export const programTabButton = byId("tabProgram");
-export const programTabTitle = programTabButton.getAttribute("title");
+export const programTabTitle = programTabButton.getAttribute("title")!; // as autoTitle's
 runner.onState((state, { kind }) => {
   if (state !== "idle" && kind === "rover") {
     programTabButton.dataset.running = "yes";
@@ -693,7 +695,7 @@ holdSimPlayback();
 // Blockly loads apart from the rest (src/blockly.ts), so driving never waits
 // for it: the block editor is built once it is in. Without it the tab says
 // so in the editor's place, and driving goes on as ever.
-export async function startBlockEditor() {
+export async function startBlockEditor(): Promise<void> {
   let blockly: BlocklyApi;
   try {
     blockly = await loadBlockly();
@@ -706,7 +708,7 @@ export async function startBlockEditor() {
     programTab.attachEditor(new BlockEditor(byId("programWorkspace"), { ...blockly, storageKey: "rover.program" }));
   } catch (err) {
     reportFault(err);
-    programTab.editorUnavailable(`The block editor failed to start: ${err.message}`);
+    programTab.editorUnavailable(`The block editor failed to start: ${(err as Error).message}`);
   }
 }
 
@@ -714,7 +716,7 @@ export async function startBlockEditor() {
 // use) are asked as the panel's are: in the page's one dialog, Cancel
 // focused, rather than in Blockly's, where OK has the focus and a reflexive
 // Enter deletes.
-export function askBlocklyQuestionsHere(Blockly: BlocklyApi["Blockly"]) {
+export function askBlocklyQuestionsHere(Blockly: BlocklyApi["Blockly"]): void {
   Blockly.dialog.setConfirm((message, callback) => {
     ask.ask({ title: "Delete blocks?", text: message, yes: "Delete" }).then(callback);
   });
@@ -729,9 +731,9 @@ startBlockEditor();
 // bumped into the wall. A preview carries on from where the last one left the
 // simulated rover, as SimView shows; the console says so as one starts away
 // from the start, since Reset is in the simulator's bar, not here.
-if (targets.simulator) {
+{
   const simulator = targets.simulator;
-  let stopListening = null;
+  let stopListening: (() => void) | null = null;
   runner.onState((state, { kind }) => {
     if (state === "running" && kind === "simulator" && !stopListening) {
       if (!simulator.state.atStart) {
@@ -747,15 +749,15 @@ if (targets.simulator) {
 
 /* --- the look ------------------------------------------------------------ */
 
-// The page's colours, picked under the gear (look.js has already put the
+// The page's colours, picked under the gear (index.html has already put the
 // remembered look on <html>), in a popover that is not modal (see
-// joystick.html).
+// index.html).
 export const lookPicker = new LookPicker({ flavours: byId("flavourChoice"), themes: byId("lookChoice") });
 new Popover(byId("options"), byId("optionsPanel"));
 
 // Whatever took the look's colours as plain values when it was built takes
 // the new look's: the stick's knob, which joy.js paints into its canvas,
-// and the block editor's Blockly theme (look.js paints the browser's own
+// and the block editor's Blockly theme (look.ts paints the browser's own
 // bar). Anything styled with var() follows by itself. Rebuilt, the sticks
 // let go of what they hold (one STOP, only if a stick was driving), and the
 // caption of each that was deflected asks for a fresh press; nothing else is
@@ -775,13 +777,13 @@ export const firmwareUpdate = new FirmwareUpdate({
   link,
   ui: {
     build: byId("firmwareBuild"),
-    choose: byId("firmwareChoose"),
-    file: byId("firmwareFile"),
+    choose: byId<HTMLButtonElement>("firmwareChoose"),
+    file: byId<HTMLInputElement>("firmwareFile"),
     chosen: byId("firmwareChosen"),
-    password: byId("firmwarePassword"),
-    start: byId("firmwareStart"),
-    cancel: byId("firmwareCancel"),
-    progress: byId("firmwareProgress"),
+    password: byId<HTMLInputElement>("firmwarePassword"),
+    start: byId<HTMLButtonElement>("firmwareStart"),
+    cancel: byId<HTMLButtonElement>("firmwareCancel"),
+    progress: byId<HTMLProgressElement>("firmwareProgress"),
     status: byId("firmwareStatus"),
   },
 });
@@ -809,25 +811,27 @@ firmwareUpdate.onStart(() => driver.endChecks());
 // (Driver.runChecks()), so that every way a held move is let go of lets go
 // of them; the rover ends them within a second of the last RUN_CHECKS.
 // They need what the settings need (firmware with the one has the other).
-export let roverSettings = null;
-export const checks = new Checks({ driver, ask, whyOff: () => (roverSettings ? roverSettings.whyOff() : RoverSettings.WHY_OFF.down) });
-roverSettings = new RoverSettings({
+// The checks are built first: until the settings are, they are off as with
+// no link.
+let settingsBuilt: RoverSettings | null = null;
+export const checks = new Checks({ driver, ask, whyOff: () => (settingsBuilt ? settingsBuilt.whyOff() : RoverSettings.WHY_OFF.down) });
+export const roverSettings = (settingsBuilt = new RoverSettings({
   link,
   checks,
   ui: {
     section: byId("roverSettings"),
     sonar: byId("sonarChoice"),
     aimRow: byId("aimRow"),
-    aim: byId("aim"),
+    aim: byId<HTMLInputElement>("aim"),
     aimOut: byId("aimOut"),
     pad: byId("padChoice"),
     padState: byId("padState"),
     priority: byId("priorityList"),
     bootChecks: byId("bootChecksChoice"),
-    runChecks: byId("runChecks"),
+    runChecks: byId<HTMLButtonElement>("runChecks"),
     status: byId("roverStatus"),
   },
-});
+}));
 link.onSettings((frame) => roverSettings.show(frame));
 link.onTelemetry((data) => {
   roverSettings.telemetry(data);
@@ -887,9 +891,9 @@ new RoverLog({
     pane: byId("logPane"),
     filter: byId("logFilter"),
     warnings: byId("logWarnings"),
-    clear: byId("logClear"),
-    save: byId("logSave"),
-    lines: byId("logLines"),
+    clear: byId<HTMLButtonElement>("logClear"),
+    save: byId<HTMLButtonElement>("logSave"),
+    lines: byId<HTMLOListElement>("logLines"),
     empty: byId("logEmpty"),
     graphs: byId("graphs"),
   },
@@ -923,14 +927,14 @@ new RoverLog({
 // 320 px phone ("short"), where Advanced whole is 15 px short. At 12 px
 // on a 375 px phone and on a phone on its side, its words were a size
 // under the first cell's (the critic's round 1).
-export const cellsRow = document.querySelector(".cells");
-export const firstCell = document.querySelector(".hcell.drives");
-export const secondCell = document.querySelector(".hcell.hands");
+export const cellsRow = document.querySelector<HTMLElement>(".cells")!;
+export const firstCell = document.querySelector<HTMLElement>(".hcell.drives")!;
+export const secondCell = document.querySelector<HTMLElement>(".hcell.hands")!;
 // Whether a box holds what it holds: nothing past its content box, the
 // last control laid out included. scrollWidth alone missed a chip that ran
 // into the cell's padding and touched its outline (the reviewers' round
 // 2), and the popovers it hangs are out of the flow, so not counted.
-export function runsPast(box) {
+export function runsPast(box: HTMLElement): boolean {
   if (box.scrollWidth > box.clientWidth) return true;
   const style = getComputedStyle(box);
   const end = box.getBoundingClientRect().left + box.clientWidth + (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.paddingRight) || 0);
@@ -943,7 +947,7 @@ export function runsPast(box) {
 export const runsOver = () => runsPast(firstCell) || runsPast(secondCell) || cellsRow.scrollWidth > cellsRow.clientWidth;
 // The second cell first: where the two share a row, the first takes what
 // the second leaves.
-export function fitTheTop() {
+export function fitTheTop(): void {
   cellsRow.dataset.fitting = "yes";
   firstCell.dataset.fit = "lamp";
   fitSteps(secondCell, ["words", "tight", "snug", "small", "short"], runsOver);
@@ -960,9 +964,9 @@ export function fitTheTop() {
 // and as an alert comes or goes. Before the last step every word fits its
 // slot, which is as wide as the longest.
 // Its own lookups, not the consts above: markAlert() calls it, earlier.
-export function sayChipWord() {
+export function sayChipWord(): void {
   const word = byId("linkState");
-  const cut = chip.parentNode.dataset.fit === "lamp" && word.getBoundingClientRect().width > word.parentNode.getBoundingClientRect().width + 0.5;
+  const cut = (chip.parentNode as HTMLElement).dataset.fit === "lamp" && word.getBoundingClientRect().width > (word.parentNode as HTMLElement).getBoundingClientRect().width + 0.5;
   if (cut) chip.dataset.word = "cut";
   else delete chip.dataset.word;
 }
@@ -971,7 +975,7 @@ link.onSay(sayChipWord);
 // 3: from the cells' left, it read as the first control's), below the
 // cells: the chip's place in them, which only the fit above moves, since
 // nothing before it changes width.
-export function placeLinkPanel() {
+export function placeLinkPanel(): void {
   const x = chip.getBoundingClientRect().left - cellsRow.getBoundingClientRect().left;
   byId("linkPanel").style.setProperty("--chip-x", `${Math.max(0, Math.round(x))}px`);
 }
@@ -988,12 +992,12 @@ fitTheTop();
 // own), before a value is cut short, as each frame changes what it says: without its caption, a bare
 // "STOP" read like a button (the critic's round 3). One line, one height,
 // whatever it holds.
-export const readoutsLine = document.querySelector(".readouts");
+export const readoutsLine = document.querySelector<HTMLElement>(".readouts")!;
 // Its values shrink to fit, cut short: the line overflows where one is. A
 // cell put out of sight (the chip's, past the first step) is 1 px wide, its
 // value not cut short but not shown: counted as cut, every line that let
 // the chip go let the captions go too.
-export const cutShort = (line) => [...line.querySelectorAll("output")].some((value) => value.parentNode.getBoundingClientRect().width > 1 && value.scrollWidth > value.clientWidth);
+export const cutShort = (line: HTMLElement): boolean => [...line.querySelectorAll("output")].some((value) => (value.parentNode as HTMLElement).getBoundingClientRect().width > 1 && value.scrollWidth > value.clientWidth);
 export const fitReadouts = () => fitSteps(readoutsLine, ["words", "nochip", "small", "nophase", "bare"], cutShort);
 if (typeof ResizeObserver === "function") new ResizeObserver(fitReadouts).observe(readoutsLine);
 if (typeof MutationObserver === "function") {

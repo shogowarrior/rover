@@ -14,7 +14,7 @@
  * the reason "autonomous", so a program it stops says Autonomous was
  * pressed, not Stop), and each does all that the Driver's own does. Both
  * are presses: they take over from what the panel holds, and a program
- * stops (app.js).
+ * stops (app.ts).
  *
  * Like the scheme toggle, it shows what the target reports, never what it
  * asked for: the rover's mode as telemetry last reported it, or on the
@@ -32,7 +32,7 @@
  *
  * A press on the rover is a request, which only a frame confirms, and the
  * switch shows nothing new until one does: up to half a second, more over
- * a slow link. So, as the scheme toggle does (scheme.js), it keeps what it
+ * a slow link. So, as the scheme toggle does (scheme.ts), it keeps what it
  * asked for, pending, and marks the switch so (data-pending, "on" or
  * "off", which panel.css draws as a dashed track), aria-pressed still the
  * rover's word, until a frame reports that mode or CONFIRM_FRAMES frames
@@ -54,7 +54,7 @@
  *
  * With no link on the rover target (none yet, or still connecting) a press
  * sends nothing, and is not silent either: it calls unlinked(), which
- * opens the link's popover and says there why (app.js). A switch that did
+ * opens the link's popover and says there why (app.ts). A switch that did
  * nothing at all read as broken (the reviewers' round 2).
  *
  *   new AutoToggle({ button, driver, link, unlinked })
@@ -78,23 +78,51 @@
  *                 null.
  */
 
+import type { Mode, Telemetry } from "./protocol.ts";
 import { MODE_AUTONOMOUS, MODE_MANUAL } from "./protocol.ts";
+
+// The part of the Driver the switch presses.
+export interface AutoToggleDriver {
+  onManualInput(fn: () => void): unknown;
+  stopRover(options: { reason: string }): void;
+  resumeAutonomous(): void;
+}
+
+// The part of the Link the switch reads.
+export interface AutoToggleLink {
+  readonly state: string | null;
+}
+
+// What bind() shows instead of the rover: the SimTarget, or anything with a
+// mode and a way to hear it change.
+export interface LocalMode {
+  readonly mode: string;
+  onMode(fn: () => void): () => void;
+}
+
+export interface AutoToggleOptions {
+  button: HTMLElement;
+  driver: AutoToggleDriver;
+  link: AutoToggleLink;
+  unlinked: () => void;
+}
+
 export class AutoToggle {
   // Frames that may report the mode from before a request reached the
-  // rover: three, as the scheme toggle waits three intervals (scheme.js).
+  // rover: three, as the scheme toggle waits three intervals (scheme.ts).
   static CONFIRM_FRAMES = 3;
 
-  #button;
-  #driver;
-  #link;
-  #unlinked;
-  #reported = null; // the rover's mode, as telemetry last reported it, or null
-  #pending = null; // the mode asked of the rover and not yet reported, or null
+  #button: HTMLElement;
+  #driver: AutoToggleDriver;
+  #link: AutoToggleLink;
+  #unlinked: () => void;
+  #reported: string | null = null; // the rover's mode, as telemetry last reported it, or null
+  #pending: Mode | null = null; // the mode asked of the rover and not yet reported, or null
   #unconfirmed = 0; // frames since that request that did not report it
-  #local = null; // what bind() gave, or null
-  #unlisten = null;
+  #local: LocalMode | null = null; // what bind() gave, or null
+  #unlisten: (() => void) | null = null;
 
-  constructor({ button, driver, link, unlinked }) {
+  constructor({ button, driver, link, unlinked }: AutoToggleOptions) {
     this.#button = button;
     this.#driver = driver;
     this.#link = link;
@@ -109,15 +137,15 @@ export class AutoToggle {
     this.#render();
   }
 
-  get on() {
+  get on(): boolean {
     return (this.#local ? this.#local.mode : this.#reported) === MODE_AUTONOMOUS;
   }
 
-  get pending() {
+  get pending(): Mode | null {
     return this.#pending;
   }
 
-  show(data) {
+  show(data: Telemetry): void {
     if (typeof data.mode !== "string") return;
     this.#reported = data.mode;
     if (this.#pending !== null && (data.mode === this.#pending || ++this.#unconfirmed >= AutoToggle.CONFIRM_FRAMES)) {
@@ -126,18 +154,18 @@ export class AutoToggle {
     this.#render();
   }
 
-  clear() {
+  clear(): void {
     this.#reported = null;
     this.#pending = null;
     this.#render();
   }
 
-  linkDown() {
+  linkDown(): void {
     this.#pending = null;
     this.#render();
   }
 
-  bind(local) {
+  bind(local: LocalMode | null): void {
     if (this.#unlisten) this.#unlisten();
     this.#unlisten = null;
     this.#local = local;
@@ -149,7 +177,7 @@ export class AutoToggle {
   // takes the command; the rover's comes with its next frame, and until
   // then the request is pending. With one pending, STOP, whichever way it
   // went: never RESUME_AUTONOMOUS from a switch not confirmed off.
-  #press() {
+  #press(): void {
     if (this.#local) {
       if (this.on) this.#driver.stopRover({ reason: "autonomous" });
       else this.#driver.resumeAutonomous();
@@ -161,7 +189,7 @@ export class AutoToggle {
       this.#unlinked();
       return;
     }
-    const asked = this.#pending !== null || this.#reported === MODE_AUTONOMOUS ? MODE_MANUAL : MODE_AUTONOMOUS;
+    const asked: Mode = this.#pending !== null || this.#reported === MODE_AUTONOMOUS ? MODE_MANUAL : MODE_AUTONOMOUS;
     if (asked === MODE_MANUAL) this.#driver.stopRover({ reason: "autonomous" });
     else this.#driver.resumeAutonomous();
     this.#pending = asked;
@@ -171,7 +199,7 @@ export class AutoToggle {
 
   // Pressed is what the target reports; pending only ever a mark, so a
   // request the rover did not take cannot look applied.
-  #render() {
+  #render(): void {
     this.#button.setAttribute("aria-pressed", String(this.on));
     const pending = this.#local ? null : this.#pending;
     if (pending === null) delete this.#button.dataset.pending;

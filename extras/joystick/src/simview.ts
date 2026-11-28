@@ -2,7 +2,7 @@
  * The simulator on screen: the room from above, to scale, with the rover in
  * it, its five sonar rays, the path it took and where it bumped into things;
  * and the simulator's own controls. Everything it shows comes from a
- * SimTarget (sim.js), and nothing here can reach the rover: it holds no Link
+ * SimTarget (sim.ts), and nothing here can reach the rover: it holds no Link
  * and no Driver, and the simulator's telemetry never goes to the scan fan or
  * the readouts.
  *
@@ -51,7 +51,88 @@ import { Popover } from "./popover.ts";
 import { FAR_CM, GO_CM, MODE_AUTONOMOUS, SPEED_MAX, STOP_CM } from "./protocol.ts";
 import { BEARINGS, ScanView } from "./scan.ts";
 import { Room, RoverSim, SIM_CHASSIS, SIM_SONAR, SIM_WHEEL, SIM_WHEEL_MAX_MPS, SimSonar, SimTarget } from "./sim.ts";
+import type { BumpMark, Point, SimLogEntry, SimState, TrailPoint } from "./sim.ts";
 import { degrees, dom, isPrimaryPress, radians } from "./support.ts";
+import type { Attributes } from "./support.ts";
+
+// What the constructor takes besides the slot and the target.
+export interface SimViewOptions {
+  layout?: HTMLElement | null;
+}
+
+// The view's elements, by name: all built by #build, which the constructor
+// runs before anything reads one.
+interface SimUi {
+  root: HTMLDivElement;
+  speedPick: HTMLSelectElement;
+  speedOptions: Map<number, HTMLOptionElement>;
+  pause: HTMLButtonElement;
+  reset: HTMLButtonElement;
+  move: HTMLOutputElement;
+  twist: HTMLSpanElement;
+  twistWord: HTMLSpanElement;
+  turn: HTMLSpanElement;
+  pace: HTMLSpanElement;
+  pct: HTMLSpanElement;
+  log: HTMLSpanElement;
+  logAt: HTMLSpanElement;
+  logText: HTMLSpanElement;
+  clockBox: HTMLSpanElement;
+  clock: HTMLSpanElement;
+  more: HTMLButtonElement;
+  stage: HTMLDivElement;
+  map: SVGSVGElement;
+  world: SVGGElement;
+  floor: SVGGElement;
+  scale: SVGGElement;
+  scaleBar: SVGPathElement;
+  scaleText: SVGTextElement;
+  trail: SVGGElement;
+  rayGroup: SVGGElement;
+  bumps: SVGGElement;
+  labels: SVGGElement;
+  panel: HTMLDivElement;
+  rooms: HTMLSelectElement[];
+  heldWhy: HTMLParagraphElement;
+  rays: HTMLButtonElement;
+  clearTrail: HTMLButtonElement;
+}
+
+// The rover's drawing, in its own frame.
+interface RoverParts {
+  group: SVGGElement;
+  halo: SVGCircleElement;
+  grip: SVGCircleElement;
+  handleLine: SVGLineElement;
+  wheels: SVGRectElement[];
+  aim: SVGLineElement;
+  handle: SVGCircleElement;
+  handleGrip: SVGCircleElement;
+}
+
+// What was last drawn, to redraw only what changed.
+interface Drawn {
+  room?: Room;
+  twist?: string;
+  said?: SimLogEntry | null;
+  trailLength?: number;
+  trailStart?: TrailPoint | undefined;
+  trailAt?: number;
+  bumps?: number;
+  firstBump?: BumpMark | undefined;
+  lastBump?: BumpMark | undefined;
+}
+
+type DragMode = "move" | "turn";
+
+interface Drag {
+  mode: DragMode;
+  pointerId: number;
+  offset: Point;
+  from: Point;
+  moved: boolean;
+}
+
 export class SimView {
   // The room is drawn in centimetres, with y up as in the world.
   static CM = 100;
@@ -76,35 +157,35 @@ export class SimView {
   // accident inside its wide grip) stopped the preview and wiped its trail.
   static DRAG_SLOP_PX = 5;
 
-  #slot;
-  #target;
+  #slot: HTMLElement;
+  #target: SimTarget;
   #chosen = 1; // the playback speed chosen last, held or not
-  #held = null; // why the playback is held at 1x, or null
-  #ui = {}; // elements, by name
-  #rover = {}; // the rover's drawing
-  #inset = []; // the wheel diagram's four wheels
-  #rays = []; // per bearing: {line, dot}
-  #trail = []; // polylines, newest band first
-  #bumpMarks = [];
+  #held: string | null = null; // why the playback is held at 1x, or null
+  #ui: SimUi; // elements, by name; #build builds them
+  #rover!: RoverParts; // the rover's drawing; #buildRover, which #build runs, builds it
+  #inset: Array<{ tyre: SVGRectElement; arrow: SVGPathElement }> = []; // the wheel diagram's four wheels
+  #rays: Array<{ line: SVGLineElement; dot: SVGCircleElement }> = []; // per bearing
+  #trail: SVGPolylineElement[] = []; // polylines, newest band first
+  #bumpMarks: SVGGElement[] = [];
   #pxPerCm = 1;
-  #drawn = {}; // what was last drawn, to redraw only what changed
-  #raf = null;
-  #tickTimer = null;
-  #lastTick = null;
-  #drag = null; // {mode: "move" | "turn", pointerId, offset, from, moved}
+  #drawn: Drawn = {};
+  #raf: number | null = null;
+  #tickTimer: number | null = null;
+  #lastTick: number | null = null;
+  #drag: Drag | null = null;
   #showRays = true;
   // Without a ResizeObserver nothing would start the frames again when the
   // view is shown, so they never stop.
   #canRest = typeof ResizeObserver === "function";
 
-  #layout;
+  #layout: HTMLElement | null;
 
-  constructor(slot, target, { layout = null } = {}) {
+  constructor(slot: HTMLElement, target: SimTarget, { layout = null }: SimViewOptions = {}) {
     this.#slot = slot;
     this.#target = target;
     this.#layout = layout;
     this.#chosen = target.playback;
-    this.#build();
+    this.#ui = this.#build();
     this.#drawRoom();
     this.#render();
 
@@ -124,7 +205,7 @@ export class SimView {
     this.#wake();
   }
 
-  holdPlayback(why) {
+  holdPlayback(why: string | null): void {
     this.#held = why || null;
     for (const [rate, option] of this.#ui.speedOptions) SimView.#offer(option, rate, this.#held);
     this.#ui.speedPick.setAttribute("title", this.#held || "Playback speed");
@@ -145,9 +226,9 @@ export class SimView {
 
   // A speed above 1x, while the playback is held, is disabled and says why;
   // otherwise it says what it does.
-  static #offer(control, rate, held) {
+  static #offer(control: HTMLOptionElement, rate: number, held: string | null): void {
     control.disabled = Boolean(held) && rate !== 1;
-    control.setAttribute("title", control.disabled ? held : `Play at ${rate} times real speed`);
+    control.setAttribute("title", control.disabled && held ? held : `Play at ${rate} times real speed`);
   }
 
   /* --- the loops --------------------------------------------------------- */
@@ -169,7 +250,7 @@ export class SimView {
   #wake() {
     if (typeof requestAnimationFrame !== "function") return;
     if (document.hidden) {
-      clearTimeout(this.#tickTimer);
+      if (this.#tickTimer !== null) clearTimeout(this.#tickTimer);
       this.#tickTimer = null;
       this.#lastTick = null;
       if (this.#raf !== null) cancelAnimationFrame(this.#raf);
@@ -182,7 +263,7 @@ export class SimView {
 
   // The root, not the stage: a view too short for the room shows only the
   // bar, whose wheels still turn.
-  #shown() {
+  #shown(): boolean {
     return this.#ui.root.getClientRects().length > 0;
   }
 
@@ -190,7 +271,7 @@ export class SimView {
   // program on the simulator -- both loops rest, rather than keep a phone
   // busy through a whole drive. Being shown (the ResizeObserver) or a program
   // starting (the target's onWake) wakes them, timing afresh.
-  #canIdle() {
+  #canIdle(): boolean {
     return this.#canRest && !this.#shown() && this.#target.idle;
   }
 
@@ -223,10 +304,8 @@ export class SimView {
 
   /* --- building ---------------------------------------------------------- */
 
-  #build() {
-    const ui = this.#ui;
+  #build(): SimUi {
     const root = dom.html("div", { class: "sim" }, this.#slot);
-    ui.root = root;
 
     // One row of the panel's 32 px controls, the same on both tabs and at
     // every width: the playback speed, pause and reset, then what the rover
@@ -239,21 +318,21 @@ export class SimView {
     const bar = dom.html("div", { class: "sim-bar" }, root);
     // One list for the playback speed at every width. While paused it shows
     // none, so any choice resumes, the speed it was at included.
-    ui.speedPick = SimView.#pick(bar, { class: "sim-speed-pick", "aria-label": "Playback speed", title: "Playback speed" });
-    ui.speedOptions = new Map(SimTarget.PLAYBACKS.map((rate) => {
-      const option = dom.html("option", { value: rate }, ui.speedPick, `${rate}×`);
+    const speedPick = SimView.#pick(bar, { class: "sim-speed-pick", "aria-label": "Playback speed", title: "Playback speed" });
+    const speedOptions = new Map(SimTarget.PLAYBACKS.map((rate): [number, HTMLOptionElement] => {
+      const option = dom.html("option", { value: rate }, speedPick, `${rate}×`);
       SimView.#offer(option, rate, null);
       return [rate, option];
     }));
-    ui.speedPick.addEventListener("change", () => this.#play(Number(ui.speedPick.value)));
-    ui.pause = this.#tool(bar, "Pause the preview", "M5 3.5v9M11 3.5v9", "sim-pause");
-    ui.pause.addEventListener("click", () => {
+    speedPick.addEventListener("change", () => this.#play(Number(speedPick.value)));
+    const pause = this.#tool(bar, "Pause the preview", "M5 3.5v9M11 3.5v9", "sim-pause");
+    pause.addEventListener("click", () => {
       this.#target.paused = !this.#target.paused;
       this.#render();
     });
-    ui.reset = this.#tool(bar, "Reset: put the rover back where it starts and clear the trail (stops a preview). " +
+    const reset = this.#tool(bar, "Reset: put the rover back where it starts and clear the trail (stops a preview). " +
       "Without it, the next preview goes on from where the last one stopped.", "M3.2 8a4.8 4.8 0 1 0 1.4-3.4M3.5 2.5v2.6h2.6", "sim-reset");
-    ui.reset.addEventListener("click", () => this.#target.reset());
+    reset.addEventListener("click", () => this.#target.reset());
 
     // The bar's middle: the wheels now, the move by name and how fast; the
     // latest word from the preview; and on the Program tab the clock. One
@@ -266,105 +345,108 @@ export class SimView {
     // the settings say (the critic's round 3).
     const status = dom.html("div", { class: "sim-status" }, bar);
     this.#buildInset(status);
-    ui.move = dom.html("output", { class: "sim-move" }, status, SimView.STILL);
-    ui.twist = dom.html("span", { class: "sim-twist" }, status);
-    ui.twistWord = dom.html("span", { class: "sim-word" }, ui.twist);
-    ui.turn = dom.html("span", { class: "sim-turn", title: "How fast it turns" }, ui.twist);
-    ui.pace = dom.html("span", { class: "sim-pace", title: "How fast it travels" }, ui.twist);
-    ui.pct = dom.html("span", { class: "sim-pct", title: "Its speed, a share of full speed" }, ui.twist);
+    const move = dom.html("output", { class: "sim-move" }, status, SimView.STILL);
+    const twist = dom.html("span", { class: "sim-twist" }, status);
+    const twistWord = dom.html("span", { class: "sim-word" }, twist);
+    const turn = dom.html("span", { class: "sim-turn", title: "How fast it turns" }, twist);
+    const pace = dom.html("span", { class: "sim-pace", title: "How fast it travels" }, twist);
+    const pct = dom.html("span", { class: "sim-pct", title: "Its speed, a share of full speed" }, twist);
     // When it was said, then what: a narrow view drops the time (sim.css).
-    ui.log = dom.html("span", { class: "sim-log", "aria-live": "polite", "data-empty": "yes" }, status);
-    ui.logAt = dom.html("span", { class: "sim-log-at" }, ui.log);
-    ui.logText = dom.html("span", { class: "sim-log-text" }, ui.log);
+    const log = dom.html("span", { class: "sim-log", "aria-live": "polite", "data-empty": "yes" }, status);
+    const logAt = dom.html("span", { class: "sim-log-at" }, log);
+    const logText = dom.html("span", { class: "sim-log-text" }, log);
     // Captioned, not only titled: a tablet shows no title.
-    ui.clockBox = dom.html("span", { class: "sim-clock", title: "Sim time: how long the simulator has run, at its playback speed" }, status);
-    dom.html("span", { class: "label" }, ui.clockBox, "Sim time");
-    ui.clock = dom.html("span", { class: "sim-time" }, ui.clockBox, "0.0 s");
+    const clockBox = dom.html("span", { class: "sim-clock", title: "Sim time: how long the simulator has run, at its playback speed" }, status);
+    dom.html("span", { class: "label" }, clockBox, "Sim time");
+    const clock = dom.html("span", { class: "sim-time" }, clockBox, "0.0 s");
 
-    ui.more = this.#tool(bar, "Settings: the room, rays, trail and the key", "M2.5 4.5h11M2.5 8h11M2.5 11.5h11M5.5 3v3M10.5 6.5v3M7 10v3", "sim-settings");
+    const more = this.#tool(bar, "Settings: the room, rays, trail and the key", "M2.5 4.5h11M2.5 8h11M2.5 11.5h11M5.5 3v3M10.5 6.5v3M7 10v3", "sim-settings");
 
     // The room, taking every pixel the bar leaves, nothing over it.
-    ui.stage = dom.html("div", { class: "sim-stage" }, root);
+    const stage = dom.html("div", { class: "sim-stage" }, root);
     // A group, not an image: an image's contents are presentational, and the
     // rover inside it, a focusable button, would be announced as nothing.
-    ui.map = dom.svg("svg", { class: "sim-map", role: "group", "aria-label": "The simulated room from above, with the rover in it" }, ui.stage);
-    ui.world = dom.svg("g", { transform: "scale(1,-1)" }, ui.map);
-    ui.floor = dom.svg("g", {}, ui.world);
+    const map = dom.svg("svg", { class: "sim-map", role: "group", "aria-label": "The simulated room from above, with the rover in it" }, stage);
+    const world = dom.svg("g", { transform: "scale(1,-1)" }, map);
+    const floor = dom.svg("g", {}, world);
     // A metre, in the floor's bottom-left corner, over the room's things
     // and under the rover's: in the bar it was a hairline that read as a
     // divider (the critic's round 3). #fit keeps it the same on screen.
-    ui.scale = dom.svg("g", { class: "sim-scale", "aria-hidden": "true" }, ui.world);
-    ui.scaleBar = dom.svg("path", { ...SimView.#THIN }, ui.scale);
-    ui.scaleText = dom.svg("text", { transform: "scale(1,-1)" }, ui.scale, "1 m");
-    ui.trail = dom.svg("g", { class: "sim-trail" }, ui.world);
+    const scale = dom.svg("g", { class: "sim-scale", "aria-hidden": "true" }, world);
+    const scaleBar = dom.svg("path", { ...SimView.#THIN }, scale);
+    const scaleText = dom.svg("text", { transform: "scale(1,-1)" }, scale, "1 m");
+    const trail = dom.svg("g", { class: "sim-trail" }, world);
     for (let band = 0; band < SimView.TRAIL_BANDS; band++) {
       const opacity = 0.08 + (0.72 * (SimView.TRAIL_BANDS - band)) / SimView.TRAIL_BANDS;
-      this.#trail.push(dom.svg("polyline", { opacity: opacity.toFixed(2), ...SimView.#THIN }, ui.trail));
+      this.#trail.push(dom.svg("polyline", { opacity: opacity.toFixed(2), ...SimView.#THIN }, trail));
     }
-    ui.rayGroup = dom.svg("g", { class: "sim-rays" }, ui.world);
+    const rayGroup = dom.svg("g", { class: "sim-rays" }, world);
     this.#rays = BEARINGS.map(() => ({
-      line: dom.svg("line", { ...SimView.#THIN }, ui.rayGroup),
-      dot: dom.svg("circle", { r: 0 }, ui.rayGroup),
+      line: dom.svg("line", { ...SimView.#THIN }, rayGroup),
+      dot: dom.svg("circle", { r: 0 }, rayGroup),
     }));
-    ui.bumps = dom.svg("g", { class: "sim-bumps" }, ui.world);
-    this.#buildRover(ui.world);
-    ui.labels = dom.svg("g", { class: "sim-labels" }, ui.map);
+    const bumps = dom.svg("g", { class: "sim-bumps" }, world);
+    this.#buildRover(world);
+    const labels = dom.svg("g", { class: "sim-labels" }, map);
 
     // Folded away until asked for: the room, the less used controls, the
     // key and that this is an idealised preview. One line a setting, the
     // detail in its title: three paragraphs of prose round two buttons and
     // a slider were a wall (the critic's round 3). Its keys are its own
-    // while it has the focus, not the panel's drive keys (keys.js).
-    ui.panel = dom.html("div", { class: "sim-more", id: "simMore", role: "group", "aria-label": "Simulator settings", "data-keys": "own" }, root);
-    const roomRow = dom.html("label", { class: "sim-row sim-room-row" }, ui.panel);
+    // while it has the focus, not the panel's drive keys (keys.ts).
+    const panel = dom.html("div", { class: "sim-more", id: "simMore", role: "group", "aria-label": "Simulator settings", "data-keys": "own" }, root);
+    const roomRow = dom.html("label", { class: "sim-row sim-room-row" }, panel);
     dom.html("span", { class: "label" }, roomRow, "Room");
-    ui.rooms = [this.#roomPick(roomRow)];
+    const rooms = [this.#roomPick(roomRow)];
     // Why the playback is held, while it is (holdPlayback).
-    ui.heldWhy = dom.html("p", { class: "sim-about sim-held" }, ui.panel);
-    ui.heldWhy.hidden = true;
-    const toggles = dom.html("div", { class: "sim-toggles" }, ui.panel);
-    ui.rays = dom.html("button", { type: "button", class: "sim-switch", "aria-pressed": "true", title: "Draw each ping's ray from where the rover was" }, toggles, "Sonar rays");
-    ui.rays.addEventListener("click", () => {
+    const heldWhy = dom.html("p", { class: "sim-about sim-held" }, panel);
+    heldWhy.hidden = true;
+    const toggles = dom.html("div", { class: "sim-toggles" }, panel);
+    const rays = dom.html("button", { type: "button", class: "sim-switch", "aria-pressed": "true", title: "Draw each ping's ray from where the rover was" }, toggles, "Sonar rays");
+    rays.addEventListener("click", () => {
       this.#showRays = !this.#showRays;
-      ui.rays.setAttribute("aria-pressed", String(this.#showRays));
+      rays.setAttribute("aria-pressed", String(this.#showRays));
       this.#render();
     });
-    ui.clearTrail = dom.html("button", { type: "button", class: "sim-switch", title: "Forget the path the rover has drawn" }, toggles, "Clear trail");
-    ui.clearTrail.addEventListener("click", () => {
+    const clearTrail = dom.html("button", { type: "button", class: "sim-switch", title: "Forget the path the rover has drawn" }, toggles, "Clear trail");
+    clearTrail.addEventListener("click", () => {
       this.#target.clearTrail();
       this.#render();
     });
 
     // No wheel drag here: no row of the firmware's wheel table needs a
     // released wheel to turn, so a slider for it changed nothing (the
-    // reviews' laptops 4, tablets 5). The calibration stays in sim.js
+    // reviews' laptops 4, tablets 5). The calibration stays in sim.ts
     // (SimTarget.releasedDrag), for a row that would.
-    this.#buildKey(ui.panel, "sim-key");
+    this.#buildKey(panel, "sim-key");
     dom.html("p", {
       class: "sim-about",
       title: "Idealised: wheels that never slip, no inertia or motor lag, one ray per ping, and a chassis that stops " +
         `dead on contact. Full speed is taken as ${SIM_WHEEL_MAX_MPS} m/s, an estimate until the bench measures it. ` +
         "The pivots follow the wheel table, which is not bench-verified yet.",
-    }, ui.panel, "Idealised preview: nothing is sent to the rover");
+    }, panel, "Idealised preview: nothing is sent to the rover");
 
     // Escape, or a press anywhere else, folds it away again.
-    new Popover(ui.more, ui.panel);
+    new Popover(more, panel);
+    return {
+      root, speedPick, speedOptions, pause, reset, move, twist, twistWord, turn, pace, pct, log, logAt, logText, clockBox, clock, more, stage, map, world, floor, scale, scaleBar, scaleText, trail, rayGroup, bumps, labels, panel, rooms, heldWhy, rays, clearTrail,
+    };
   }
 
   // The key to the colours: the wheels as the rover and the inset show them,
   // the rays as the scan fan colours them.
-  #buildKey(parent, className) {
+  #buildKey(parent: HTMLElement, className: string): HTMLDivElement {
     const key = dom.html("div", { class: className }, parent);
     const wheels = dom.html("div", { class: "sim-key-row" }, key);
     dom.html("span", { class: "label" }, wheels, "Wheels");
-    for (const [kind, text] of [["fwd", "forward"], ["back", "backward"], ["free", "released"]]) {
+    for (const [kind, text] of [["fwd", "forward"], ["back", "backward"], ["free", "released"]] as const) {
       const item = dom.html("span", { class: "sim-key-item" }, wheels);
       dom.html("i", { class: `sim-swatch wheel ${kind}`, "aria-hidden": "true" }, item);
       dom.html("span", {}, item, text);
     }
     const rays = dom.html("div", { class: "sim-key-row" }, key);
     dom.html("span", { class: "label", title: "Each ray is drawn from where the rover was when it pinged" }, rays, "Sonar");
-    for (const [kind, text] of [["stop", `≤ ${STOP_CM}`], ["warn", `≤ ${GO_CM}`], ["clear", "farther"], ["none", "no echo"]]) {
+    for (const [kind, text] of [["stop", `≤ ${STOP_CM}`], ["warn", `≤ ${GO_CM}`], ["clear", "farther"], ["none", "no echo"]] as const) {
       const item = dom.html("span", { class: "sim-key-item" }, rays);
       dom.html("i", { class: `sim-swatch ray ${kind}`, "aria-hidden": "true" }, item);
       dom.html("span", {}, item, text);
@@ -374,52 +456,52 @@ export class SimView {
 
   // The rover, drawn in its own frame (x forward, in cm) and placed by one
   // transform. Wheels go over the plate, so their colours always show.
-  #buildRover(parent) {
-    const r = this.#rover;
+  #buildRover(parent: SVGGElement): void {
     const hl = (SIM_CHASSIS.lengthM * SimView.CM) / 2;
     const hw = (SIM_CHASSIS.widthM * SimView.CM) / 2;
-    r.group = dom.svg("g", {
+    const group = dom.svg("g", {
       class: "sim-rover", tabindex: "0", role: "button",
       "aria-label": "The rover. Drag it, or use the arrow keys, to set where it starts; Q and E turn it.",
     }, parent);
     // A faint halo, so the rover is easy to find on a phone, where the
     // chassis is a dozen pixels long; and a larger, invisible grip.
-    r.halo = dom.svg("circle", { class: "sim-halo", r: 20 }, r.group);
-    r.grip = dom.svg("circle", { class: "sim-grip", r: 30 }, r.group);
-    r.handleLine = dom.svg("line", { class: "sim-handle-line", x1: hl, y1: 0, x2: hl + 14, y2: 0, ...SimView.#THIN }, r.group);
-    dom.svg("rect", { class: "sim-plate", x: -hl, y: -hw, width: 2 * hl, height: 2 * hw, rx: 1.6, ...SimView.#THIN }, r.group);
-    dom.svg("rect", { class: "sim-deck", x: -hl + 3.2, y: -hw + 3.4, width: 2 * hl - 9, height: 2 * hw - 6.8, rx: 1, ...SimView.#THIN }, r.group);
+    const halo = dom.svg("circle", { class: "sim-halo", r: 20 }, group);
+    const grip = dom.svg("circle", { class: "sim-grip", r: 30 }, group);
+    const handleLine = dom.svg("line", { class: "sim-handle-line", x1: hl, y1: 0, x2: hl + 14, y2: 0, ...SimView.#THIN }, group);
+    dom.svg("rect", { class: "sim-plate", x: -hl, y: -hw, width: 2 * hl, height: 2 * hw, rx: 1.6, ...SimView.#THIN }, group);
+    dom.svg("rect", { class: "sim-deck", x: -hl + 3.2, y: -hw + 3.4, width: 2 * hl - 9, height: 2 * hw - 6.8, rx: 1, ...SimView.#THIN }, group);
     const d = SIM_WHEEL.diameterM * SimView.CM;
     const w = SIM_WHEEL.widthM * SimView.CM;
-    r.wheels = RoverSim.WHEEL_AT.map(({ x, y }) => dom.svg("rect", {
+    const wheels = RoverSim.WHEEL_AT.map(({ x, y }) => dom.svg("rect", {
       class: "sim-wheel", x: x * SimView.CM - d / 2, y: y * SimView.CM - w / 2, width: d, height: w, rx: 0.9, ...SimView.#THIN,
-    }, r.group));
+    }, group));
     // The heading: an arrow on the deck, and the sonar on the nose with the
     // way its servo points now.
-    dom.svg("path", { class: "sim-nose", d: `M${hl - 4.2} 0 L${hl - 9.5} 3.6 L${hl - 8.2} 0 L${hl - 9.5} -3.6 Z` }, r.group);
-    dom.svg("rect", { class: "sim-sensor", x: hl - 1.6, y: -2.3, width: 2.6, height: 4.6, rx: 0.6, ...SimView.#THIN }, r.group);
-    r.aim = dom.svg("line", { class: "sim-aim", x1: hl, y1: 0, x2: hl + 10, y2: 0, ...SimView.#THIN }, r.group);
-    r.handle = dom.svg("circle", { class: "sim-handle", cx: hl + 14, cy: 0, r: 2, ...SimView.#THIN }, r.group);
-    r.handleGrip = dom.svg("circle", { class: "sim-grip", cx: hl + 14, cy: 0, r: 8 }, r.group);
+    dom.svg("path", { class: "sim-nose", d: `M${hl - 4.2} 0 L${hl - 9.5} 3.6 L${hl - 8.2} 0 L${hl - 9.5} -3.6 Z` }, group);
+    dom.svg("rect", { class: "sim-sensor", x: hl - 1.6, y: -2.3, width: 2.6, height: 4.6, rx: 0.6, ...SimView.#THIN }, group);
+    const aim = dom.svg("line", { class: "sim-aim", x1: hl, y1: 0, x2: hl + 10, y2: 0, ...SimView.#THIN }, group);
+    const handle = dom.svg("circle", { class: "sim-handle", cx: hl + 14, cy: 0, r: 2, ...SimView.#THIN }, group);
+    const handleGrip = dom.svg("circle", { class: "sim-grip", cx: hl + 14, cy: 0, r: 8 }, group);
 
     // A touch that starts on the rover moves the rover, not the page; a swipe
     // anywhere else on the room still scrolls it.
-    r.group.addEventListener("touchstart", (event) => event.preventDefault(), { passive: false });
-    r.group.addEventListener("pointerdown", (event) => this.#startDrag(event, event.target === r.handleGrip ? "turn" : "move"));
-    r.group.addEventListener("pointermove", (event) => this.#dragTo(event));
-    r.group.addEventListener("pointerup", (event) => this.#endDrag(event));
-    r.group.addEventListener("pointercancel", (event) => this.#endDrag(event));
-    r.group.addEventListener("keydown", (event) => this.#nudge(event));
+    group.addEventListener("touchstart", (event) => event.preventDefault(), { passive: false });
+    group.addEventListener("pointerdown", (event) => this.#startDrag(event, event.target === handleGrip ? "turn" : "move"));
+    group.addEventListener("pointermove", (event) => this.#dragTo(event));
+    group.addEventListener("pointerup", (event) => this.#endDrag(event));
+    group.addEventListener("pointercancel", (event) => this.#endDrag(event));
+    group.addEventListener("keydown", (event) => this.#nudge(event));
+    this.#rover = { group, halo, grip, handleLine, wheels, aim, handle, handleGrip };
   }
 
   // The four wheels again, large and nose up, with the way each turns: on a
   // phone the rover in the room is too small to read them from.
-  #buildInset(parent) {
+  #buildInset(parent: HTMLElement): void {
     const inset = dom.svg("svg", { class: "sim-inset", viewBox: "-11.5 -14 23 28", role: "img", "aria-label": "The wheels now" }, parent);
     dom.svg("rect", { class: "sim-plate", x: -7, y: -12, width: 14, height: 24, rx: 1.6 }, inset);
     dom.svg("path", { class: "sim-nose", d: "M0 -10 L2.8 -6.2 L0 -7.2 L-2.8 -6.2 Z" }, inset);
     // The table's order: front-left, front-right, rear-right, rear-left.
-    this.#inset = [[-8.7, -7.2], [8.7, -7.2], [8.7, 7.2], [-8.7, 7.2]].map(([x, y]) => {
+    this.#inset = ([[-8.7, -7.2], [8.7, -7.2], [8.7, 7.2], [-8.7, 7.2]] as const).map(([x, y]) => {
       const wheel = dom.svg("g", { transform: `translate(${x} ${y})` }, inset);
       const tyre = dom.svg("rect", { class: "sim-wheel", x: -2.3, y: -4.2, width: 4.6, height: 8.4, rx: 1.2 }, wheel);
       const arrow = dom.svg("path", { class: "sim-arrow", d: "M0 -2.4 L1.9 0.6 L-1.9 0.6 Z" }, wheel);
@@ -429,7 +511,7 @@ export class SimView {
 
   // A list of the rooms, in the settings; #render keeps it showing the
   // room.
-  #roomPick(parent) {
+  #roomPick(parent: HTMLElement): HTMLSelectElement {
     const pick = SimView.#pick(parent, { class: "sim-room", "aria-label": "Room", title: "Room" });
     for (const [key, { label }] of Object.entries(Room.PRESETS)) dom.html("option", { value: key }, pick, label);
     pick.value = this.#target.roomKey;
@@ -442,21 +524,21 @@ export class SimView {
 
   // A list, with the panel's caret over its right end (sim.css), as the
   // File menu's: the browser's own arrow looked like another page's.
-  static #pick(parent, attributes) {
+  static #pick(parent: HTMLElement, attributes: Attributes): HTMLSelectElement {
     const wrap = dom.html("span", { class: "sim-pick" }, parent);
     const select = dom.html("select", attributes, wrap);
     dom.svg("path", { d: "M4.5 6.5 8 10l3.5-3.5" }, dom.svg("svg", { class: "sim-caret", viewBox: "0 0 16 16", "aria-hidden": "true" }, wrap));
     return select;
   }
 
-  #tool(parent, title, path, extraClass = "") {
+  #tool(parent: HTMLElement, title: string, path: string, extraClass = ""): HTMLButtonElement {
     const button = dom.html("button", { type: "button", class: `sim-tool ${extraClass}`.trim(), title, "aria-label": title }, parent);
     dom.svg("path", { d: path }, dom.svg("svg", { class: "sim-icon", viewBox: "0 0 16 16", "aria-hidden": "true" }, button));
     return button;
   }
 
   // A held playback offers 1x alone, so a choice never goes past the hold.
-  #play(rate) {
+  #play(rate: number): void {
     if (this.#held && rate !== 1) return;
     this.#chosen = rate;
     this.#target.playback = rate;
@@ -497,7 +579,7 @@ export class SimView {
       if (!obstacle.label) continue;
       const xs = obstacle.points.map((p) => p.x);
       const ys = obstacle.points.map((p) => p.y);
-      const mid = (values) => (Math.min(...values) + Math.max(...values)) / 2;
+      const mid = (values: number[]) => (Math.min(...values) + Math.max(...values)) / 2;
       this.#label(obstacle.label, mid(xs), mid(ys), Math.max(...xs) - Math.min(...xs));
     }
     this.#drawn = { room };
@@ -507,7 +589,7 @@ export class SimView {
   }
 
   // A name on an obstacle, shown only while it fits inside it.
-  #label(text, x, y, widthM) {
+  #label(text: string, x: number, y: number, widthM: number): void {
     dom.svg("text", {
       class: "sim-label", x: (x * SimView.CM).toFixed(1), y: (-y * SimView.CM).toFixed(1),
       "text-anchor": "middle", "dominant-baseline": "central", "data-width": widthM * SimView.CM,
@@ -515,7 +597,7 @@ export class SimView {
   }
 
   // Points in the world (m) as a polyline's or polygon's points, drawn in cm.
-  static #points(list) {
+  static #points(list: readonly Point[]): string {
     return list.map((p) => `${(p.x * SimView.CM).toFixed(1)},${(p.y * SimView.CM).toFixed(1)}`).join(" ");
   }
 
@@ -549,7 +631,7 @@ export class SimView {
       const size = 10 / s;
       label.setAttribute("font-size", size.toFixed(2));
       // About 0.85 em a letter, with the label's spacing.
-      const fits = label.textContent.length * size * 0.85 + 8 / s < Number(label.getAttribute("data-width"));
+      const fits = (label.textContent ?? "").length * size * 0.85 + 8 / s < Number(label.getAttribute("data-width"));
       label.setAttribute("visibility", fits ? "visible" : "hidden");
     }
     // The metre, 10 px in from the floor's corner, its ends ticked 4 px up.
@@ -622,7 +704,7 @@ export class SimView {
     const { pose, wheels } = state;
     const headingDeg = degrees(pose.heading);
     this.#rover.group.setAttribute("transform", `translate(${(pose.x * CM).toFixed(2)} ${(pose.y * CM).toFixed(2)}) rotate(${headingDeg.toFixed(2)})`);
-    const turn = (direction) => (direction > 0 ? "fwd" : direction < 0 ? "back" : "free");
+    const turn = (direction: number) => (direction > 0 ? "fwd" : direction < 0 ? "back" : "free");
     wheels.forEach((direction, i) => {
       this.#rover.wheels[i].setAttribute("data-turn", turn(direction));
       this.#inset[i].tyre.setAttribute("data-turn", turn(direction));
@@ -654,7 +736,7 @@ export class SimView {
   // in parts, each only where it says something: a share of full speed,
   // the turn (a rotation's, a pivot's) and the travel (a translation's,
   // a pivot's), never "0.00 m/s" beside a rotation.
-  #describe(state) {
+  #describe(state: SimState): void {
     const ui = this.#ui;
     const motion = state.moving ? motionFor(state.move) : null;
     ui.move.textContent = motion ? motion.label : state.mode === MODE_AUTONOMOUS ? SimView.EXPLORING : SimView.STILL;
@@ -663,7 +745,7 @@ export class SimView {
     const turn = Math.abs(degrees(w));
     // Stopped away from its start with nothing running, the rover is where
     // the next preview begins: the move's title says so, as the Program
-    // tab's console does (app.js), since a second run is otherwise drawn
+    // tab's console does (app.ts), since a second run is otherwise drawn
     // over the first. On the bar, an 11 px note cut to "a preview …" beside
     // a cut "Stopp…" (the review's phones 2). (Mid-run, a wait between
     // moves is only a stop.)
@@ -702,7 +784,7 @@ export class SimView {
   // Its zone goes on the line too, so css/sim.css draws one closing in or
   // at STOP heavy: green and amber share a lightness, and hue alone would
   // not tell them apart for everyone.
-  #drawRays({ readings, now }) {
+  #drawRays({ readings, now }: SimState): void {
     const room = this.#target.room;
     const { CM } = SimView;
     readings.forEach(({ bearing, reading }, i) => {
@@ -744,13 +826,13 @@ export class SimView {
 
   // The path, in bands by age, newest brightest. Redrawn when it has grown,
   // and four times a second for the fading.
-  #drawTrail({ trail, now }) {
-    if (trail.length === this.#drawn.trailLength && trail[0] === this.#drawn.trailStart && now - this.#drawn.trailAt < 250) return;
+  #drawTrail({ trail, now }: SimState): void {
+    if (trail.length === this.#drawn.trailLength && trail[0] === this.#drawn.trailStart && this.#drawn.trailAt !== undefined && now - this.#drawn.trailAt < 250) return;
     this.#drawn.trailLength = trail.length;
     this.#drawn.trailStart = trail[0];
     this.#drawn.trailAt = now;
     const band = SimView.TRAIL_FADE_MS / SimView.TRAIL_BANDS;
-    const bands = this.#trail.map(() => []);
+    const bands = this.#trail.map((): TrailPoint[] => []);
     for (let i = 0; i < trail.length; i++) {
       const p = trail[i];
       const b = Math.min(SimView.TRAIL_BANDS - 1, Math.floor((now - p.at) / band));
@@ -765,7 +847,7 @@ export class SimView {
 
   // Redrawn when a mark comes or goes (the target keeps a capped number, so
   // the count alone can stay the same) or the scale changes (#fit).
-  #drawBumps({ bumps }) {
+  #drawBumps({ bumps }: SimState): void {
     const first = bumps[0];
     const last = bumps[bumps.length - 1];
     const drawn = this.#drawn;
@@ -784,13 +866,13 @@ export class SimView {
       }
       mark.setAttribute("transform", `translate(${(bump.x * SimView.CM).toFixed(1)} ${(bump.y * SimView.CM).toFixed(1)}) scale(${size.toFixed(2)})`);
     });
-    while (this.#bumpMarks.length > bumps.length) this.#bumpMarks.pop().remove();
+    while (this.#bumpMarks.length > bumps.length) this.#bumpMarks.pop()!.remove();
   }
 
   /* --- placing the rover by hand ----------------------------------------- */
 
   // A primary press only (isPrimaryPress), as on the drive controls.
-  #startDrag(event, mode) {
+  #startDrag(event: PointerEvent, mode: DragMode): void {
     if (!isPrimaryPress(event)) return;
     const at = this.#worldAt(event);
     if (!at) return;
@@ -811,7 +893,7 @@ export class SimView {
   // Nothing moves until the press has travelled DRAG_SLOP_PX, and a move
   // that would leave the pose as it is places nothing: each placement is a
   // reset, which stops a preview.
-  #dragTo(event) {
+  #dragTo(event: PointerEvent): void {
     const drag = this.#drag;
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (!drag.moved) {
@@ -829,19 +911,20 @@ export class SimView {
     if (this.#target.place(next)) this.#render();
   }
 
-  #endDrag(event) {
+  #endDrag(event: PointerEvent): void {
     if (!this.#drag || event.pointerId !== this.#drag.pointerId) return;
     this.#drag = null;
     this.#rover.group.removeAttribute("data-dragging");
   }
 
-  #nudge(event) {
+  #nudge(event: KeyboardEvent): void {
     const step = SimView.NUDGE_CM / SimView.CM;
     const turn = radians(SimView.TURN_DEG);
-    const by = {
+    const nudges: Record<string, [number, number, number]> = {
       ArrowLeft: [-step, 0, 0], ArrowRight: [step, 0, 0], ArrowUp: [0, step, 0], ArrowDown: [0, -step, 0],
       q: [0, 0, turn], Q: [0, 0, turn], e: [0, 0, -turn], E: [0, 0, -turn],
-    }[event.key];
+    };
+    const by = nudges[event.key];
     if (!by) return;
     event.preventDefault();
     const pose = this.#target.state.pose;
@@ -849,7 +932,7 @@ export class SimView {
   }
 
   // The world point (m) under a pointer.
-  #worldAt(event) {
+  #worldAt(event: MouseEvent): Point | null {
     const map = this.#ui.map;
     const ctm = map.getScreenCTM && map.getScreenCTM();
     if (!ctm) return null;
