@@ -52,13 +52,15 @@ fi
 # to follow it: the check takes a fifth of a second. A case * matches "/" too.
 protocol=no
 case "$file" in
-  src/* | client/* | extras/joystick/*.js | tools/check_protocol.py) protocol=yes ;;
+  src/* | client/* | extras/joystick/src/* | tools/check_protocol.py) protocol=yes ;;
 esac
 
 # The browser panel's tests: the panel itself, the vectors they share with the
-# host tests, and the firmware they read (about two seconds).
+# host tests, and the firmware they read (about five seconds). Not what npm
+# installed or Vite built.
 panel=no
 case "$file" in
+  extras/joystick/node_modules/* | extras/joystick/dist/*) ;;
   extras/joystick/* | test/vectors/* | src/*) panel=yes ;;
 esac
 
@@ -127,17 +129,22 @@ if [ "$protocol" = yes ]; then
   printf '%s\n' "$out"
 fi
 
-# The panel's harness runs the real page against a fake DOM; a failed check
-# prints its message indented under the test's name. Stack frames and the
-# assertion's own fields are dropped: the messages already say what differed.
+# The panel's harness (Vitest) runs the real page, built by Vite, against a
+# fake DOM; a failed check prints its message under the test's name. Stack
+# frames are dropped: the messages already say what differed. The tests need
+# the panel's packages, which npm ci installs from its lockfile.
 if [ "$panel" = yes ]; then
-  require node "Panel tests (node --test extras/joystick/test/)"
-  out=$(node --test extras/joystick/test/ 2>&1) ||
-    fail "Panel tests (node --test extras/joystick/test/) FAILED" \
-      "$(printf '%s\n' "$out" |
-        grep -vE '^[[:space:]]*(at |generatedMessage:|code:|actual:|expected:|operator:|[-+] |[{}]$)')" \
-      '^✖|check\(s\) failed|^    [^ ]|Error|^ℹ (tests|fail) '
-  printf '%s\n' "$out" | grep -E 'checks passed|^ℹ (tests|fail) '
+  require npx "Panel tests (npm test in extras/joystick)"
+  if [ ! -d extras/joystick/node_modules ]; then
+    echo "Panel tests skipped after editing $file: extras/joystick has no" >&2
+    echo "node_modules. Run npm ci there." >&2
+    exit 2
+  fi
+  out=$(cd extras/joystick && npx --no-install vitest run 2>&1) ||
+    fail "Panel tests (npm test in extras/joystick) FAILED" \
+      "$(printf '%s\n' "$out" | grep -vE '^[[:space:]]*(at |❯ .*:[0-9]+:[0-9]+$)')" \
+      'FAIL|Error|[Ee]xpected|Received|Tests +[0-9]'
+  printf '%s\n' "$out" | grep -E '^ +Tests +[0-9]'
 fi
 
 if [ "$clients" = yes ]; then

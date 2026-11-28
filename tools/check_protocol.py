@@ -14,9 +14,9 @@ reports, the controllers' names, the settings message and the names in it
 size.
 Each Checker method says what it compares and why; main() runs them all.
 The panel's copies this script compares are in
-extras/joystick/js/protocol.js, except the bearings (BEARINGS, in
-extras/joystick/js/scan.js); its telemetry reads, commands and bearings are
-looked for in every extras/joystick/js/*.js.
+extras/joystick/src/protocol.ts, except the bearings (BEARINGS, in
+extras/joystick/src/scan.ts); its telemetry reads, commands and bearings are
+looked for in every extras/joystick/src/*.ts.
 
 Nothing at build time notices when a copy drifts, and a drifted copy fails
 quietly -- a key that sends the wrong motion, a panel that shows a clear path
@@ -40,12 +40,12 @@ only where the key comes from a table read here (BEARINGS, METRIC_KEYS); the
 default host address, which is per-network
 configuration every client lets the operator override; the panel's stick
 mapping and the move names telemetry reports, in
-extras/joystick/js/mecanum.js, which extras/joystick/test/mecanum.test.js
+extras/joystick/src/mecanum.ts, which extras/joystick/test/mecanum.test.ts
 checks instead; and the panel's simulator's copies in
-extras/joystick/js/sim.js (the wheel table from src/MovePatterns.cpp, the
+extras/joystick/src/sim.ts (the wheel table from src/MovePatterns.cpp, the
 sweep timing from ExploreParams, the telemetry keys it writes and the
 command duration cap from src/Tuning.h), which
-extras/joystick/test/sim.test.js checks instead. CI runs both.
+extras/joystick/test/sim.test.ts checks instead. CI runs both.
 
 Standard library only; the files are parsed with regular expressions.
 """
@@ -72,24 +72,25 @@ EXPLORER_CPP = "src/Explorer.cpp"
 DRIVE_PY = "client/drive.py"
 RECORDER_PY = "client/recorder.py"
 WS_PY = "client/ws.py"
-PANEL_PROTOCOL_JS = "extras/joystick/js/protocol.js"
-PANEL_SCRIPTS = "extras/joystick/js/*.js"  # a glob: every panel script but joy.js
+PANEL_PROTOCOL_JS = "extras/joystick/src/protocol.ts"
+PANEL_SCRIPTS = "extras/joystick/src/*.ts"  # a glob: every panel module (joy.js is in src/vendor/)
 
 NUMBER = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
 
 # How each language spells a named numeric constant; NAME is filled in per
-# lookup. Python and JavaScript are anchored at the start of a line, so a
+# lookup. Python and TypeScript are anchored at the start of a line, so a
 # commented-out definition never matches; C++ comments are stripped first.
+# The panel's are exported (`export const NAME = 25;`).
 CONSTANT = {
     ".h": r"\bconstexpr\s+[\w:]+(?:\s+[\w:]+)*\s+NAME\s*=\s*" + NUMBER + r"[fFuUlL]*\s*;",
-    ".js": r"^\s*const\s+NAME\s*=\s*" + NUMBER + r"\s*;",
+    ".ts": r"^\s*(?:export\s+)?const\s+NAME\s*=\s*" + NUMBER + r"\s*;",
     ".py": r"^NAME\s*=\s*" + NUMBER + r"\s*(?:#.*)?$",
 }
 
 # The same, for any upper-case name bound to an integer: how the clients
 # spell their copies of the move codes.
 MOVE_CODE_COPY = {
-    ".js": re.compile(r"^\s*const\s+([A-Z][A-Z0-9_]*)\s*=\s*(\d+)\s*;", re.M),
+    ".ts": re.compile(r"^\s*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*(\d+)\s*;", re.M),
     ".py": re.compile(r"^([A-Z][A-Z0-9_]*)\s*=\s*(\d+)\s*(?:#.*)?$", re.M),
 }
 MOVE_CODE_CLIENTS = (DRIVE_PY, PANEL_PROTOCOL_JS)
@@ -189,10 +190,10 @@ NAME_LISTS = [
          "holding control"),
     ]),
 ]
-# How each client language writes such a list: a JavaScript array, a Python
-# tuple.
+# How each client language writes such a list: a TypeScript array, read
+# only (`as const`), a Python tuple.
 NAME_LIST = {
-    ".js": (r'^\s*const\s+NAME\s*=\s*\[([^\]]*)\]\s*;', 'const {name} = ["...", ...];'),
+    ".ts": (r'^\s*(?:export\s+)?const\s+NAME\s*=\s*\[([^\]]*)\]\s*as\s+const\s*;', 'export const {name} = ["...", ...] as const;'),
     ".py": (r'^NAME\s*=\s*\(([^)]*)\)', '{name} = ("...", ...)'),
 }
 
@@ -272,7 +273,7 @@ WIRE_NAMES = [
 # How each client language spells a string constant, and how a problem shows
 # the line it looks for.
 STRING_CONSTANT = {
-    ".js": (r'^\s*const\s+NAME\s*=\s*"([^"\n]*)"\s*;', 'const {name} = "{value}";'),
+    ".ts": (r'^\s*(?:export\s+)?const\s+NAME\s*=\s*"([^"\n]*)"\s*;', 'export const {name} = "{value}";'),
     ".py": (r'^NAME\s*=\s*"([^"\n]*)"\s*(?:#.*)?$', '{name} = "{value}"'),
 }
 
@@ -298,7 +299,7 @@ KEY_READERS = {
             re.compile(r"(?<![\w.$])data\.([A-Za-z_$][\w$]*)"),
             re.compile(r"(?<![\w.$])data\[\s*[\"'](\w+)[\"']\s*\]"),
         ],
-        "bearings": (re.compile(r"^\s*const\s+BEARINGS\s*=\s*\[(.*?)\];", re.M | re.S),
+        "bearings": (re.compile(r"^\s*(?:export\s+)?const\s+BEARINGS\b[^=]*=\s*\[(.*?)\](?:\s*as\s+const)?\s*;", re.M | re.S),
                      re.compile(r"\bkey:\s*[\"'](\w+)[\"']")),
         # link.send({ move, speed, duration: MOVE_DURATION_MS }), or
         # JSON.stringify({ ... }) of the same
@@ -317,7 +318,7 @@ KEY_READERS = {
 # Comments in each client language: whole-line and trailing ones, the latter
 # only after whitespace, so the // in "ws://" and the # in f"{x:#x}" survive.
 CLIENT_COMMENTS = {
-    ".js": (re.compile(r"/\*.*?\*/", re.S), re.compile(r"(?:^|(?<=\s))//[^\n]*", re.M)),
+    ".ts": (re.compile(r"/\*.*?\*/", re.S), re.compile(r"(?:^|(?<=\s))//[^\n]*", re.M)),
     ".py": (re.compile(r"(?:^|(?<=\s))#[^\n]*", re.M),),
 }
 
@@ -958,7 +959,7 @@ class Checker:
         panel = self.text(PANEL_PROTOCOL_JS)
         if header is None or panel is None:
             return 0
-        pattern, spelling = STRING_CONSTANT[".js"]
+        pattern, spelling = STRING_CONSTANT[".ts"]
         for name in OTA_NAMES:
             ours = re.search(OTA_NAME_H.replace("NAME", name), header)
             theirs = re.search(pattern.replace("NAME", name), panel, re.M)

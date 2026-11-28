@@ -4,12 +4,11 @@
  * telemetry interval, the distances the scan fan is drawn at, the command
  * timing the firmware's deadman depends on, and a firmware update's names
  * and piece size. The rest are elsewhere: the sweep's bearings and their
- * telemetry keys (BEARINGS in scan.js), the stick mapping and the move names
- * telemetry reports (mecanum.js), and the simulator's own copies (sim.js).
+ * telemetry keys (BEARINGS in scan.ts), the stick mapping and the move names
+ * telemetry reports (mecanum.ts), and the simulator's own copies (sim.ts).
+ * Last, the shapes of the frames and messages that go over the link.
  *
- * The wire format itself is in src/Protocol.h. The panel is a set of classic
- * scripts that share one global scope (see app.js), so the constants below
- * are globals for every script loaded after this one.
+ * The wire format itself is in src/Protocol.h.
  */
 
 // tools/check_protocol.py compares each `const NAME = <number>;` line in this
@@ -67,13 +66,13 @@ export const MODE_MANUAL = "MANUAL";
 // back in that same shape, holding only what a client changes. These are the
 // names in it, as src/ spells them; check_protocol.py compares them.
 // Where manual mode points the sonar (protocol::sonarName()).
-export const SONAR_MODES = ["SWEEP", "FRONT", "AIM"];
+export const SONAR_MODES = ["SWEEP", "FRONT", "AIM"] as const;
 // The pad, as telemetry reports it under "pad" (protocol::padName()).
-export const PAD_STATES = ["OFF", "WAITING", "CONNECTED"];
+export const PAD_STATES = ["OFF", "WAITING", "CONNECTED"] as const;
 // Whose a log line is ("src"), who holds control (telemetry's "control"),
 // and the priority's names: the first three are the controllers, which the
 // priority ranks (sourceName() in src/Source.h).
-export const SOURCES = ["USB", "PAD", "WIFI", "ROVER"];
+export const SOURCES = ["USB", "PAD", "WIFI", "ROVER"] as const;
 // tuning::SONAR_AIM_MAX_DEG in src/Tuning.h: the furthest either side of
 // straight ahead the sonar aims, in degrees, positive left.
 export const AIM_MAX_DEG = 80;
@@ -140,7 +139,7 @@ export const STICK_SEND_MS = 100;
 
 /* --- firmware updates ---------------------------------------------------- */
 
-// What a message about a firmware update says under "ota" (firmware.js), as
+// What a message about a firmware update says under "ota" (firmware.ts), as
 // src/Protocol.h names each: the panel's begin, auth and cancel, and the
 // rover's auth, next, done and failed. The rover ignores an action it does
 // not know, so a misspelt copy would leave an update waiting on nothing;
@@ -156,3 +155,97 @@ export const OTA_FAILED = "failed";
 // protocol::OTA_CHUNK_MAX_BYTES in src/Protocol.h, which says why. The rover
 // fails an update over a bigger piece.
 export const OTA_CHUNK_BYTES = 1000;
+
+/* --- what goes over the link --------------------------------------------- */
+
+export type Scheme = typeof SCHEME_NORMAL | typeof SCHEME_ADVANCED;
+export type Mode = typeof MODE_AUTONOMOUS | typeof MODE_MANUAL;
+export type SonarMode = (typeof SONAR_MODES)[number];
+export type PadState = (typeof PAD_STATES)[number];
+export type Source = (typeof SOURCES)[number];
+
+// A command, every controller's one message that moves the rover
+// (protocol::readCommand()).
+export interface Command {
+  move: number;
+  speed: number;
+  duration: number;
+}
+
+// The frames the rover sends (src/Protocol.cpp), key for key as
+// test/vectors/telemetry.json and stream.json hold them. Each key is
+// optional: some come only now and then, and a rover with older firmware
+// sends fewer. Link checks only that a frame is an object, so the names are
+// strings, not the panel's own unions: a name the panel does not know must
+// read as unknown, never as one it does.
+export interface Telemetry {
+  mode?: string;
+  move?: string;
+  moving?: boolean;
+  temperature?: number;
+  motorsReady?: boolean;
+  scheme?: string;
+  firmware?: string;
+  sonar?: string;
+  aim?: number;
+  aimCm?: number;
+  check?: string;
+  pad?: string;
+  control?: string;
+  phase?: string;
+  halt?: string;
+  distanceLeft?: number;
+  distanceFrontLeft?: number;
+  distanceFront?: number;
+  distanceFrontRight?: number;
+  distanceRight?: number;
+}
+
+// Every setting, as the rover reports them and takes them back: a client
+// sends only those it changes.
+export interface RoverSettings {
+  scheme?: string;
+  sonar?: string;
+  aim?: number;
+  pad?: string;
+  priority?: string[];
+  checksAtBoot?: boolean;
+}
+
+export interface SettingsFrame {
+  settings: RoverSettings;
+}
+
+// A line of the rover's EventLog.
+export interface LogFrame {
+  log: string;
+  seq?: number;
+  t?: number;
+  src?: string;
+  warn?: boolean;
+}
+
+export interface Metrics {
+  upS?: number;
+  loopHz?: number;
+  loopMaxMs?: number;
+  heap?: number;
+  heapMin?: number;
+  rssi?: number;
+  clients?: number;
+  pings?: number;
+  noEcho?: number;
+}
+
+export interface MetricsFrame {
+  metrics: Metrics;
+}
+
+// The rover's side of a firmware update: auth carries the nonce, next the
+// offset to send from, failed the reason.
+export interface OtaReply {
+  ota: string;
+  nonce?: string;
+  offset?: number;
+  reason?: string;
+}

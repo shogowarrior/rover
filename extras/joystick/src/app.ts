@@ -94,17 +94,9 @@ import { BEARINGS, ScanView } from "./scan.ts";
 import { SchemeToggle } from "./scheme.ts";
 import { SimTarget } from "./sim.ts";
 import { SimView } from "./simview.ts";
-import { fitSteps, reportFault } from "./support.ts";
+import { byId, fitSteps, reportFault } from "./support.ts";
 import { Tabs } from "./tabs.ts";
 import { TargetSwitch } from "./targetswitch.ts";
-
-// A missing element is a page that no longer matches its scripts. Say which,
-// at load, rather than fail on the first press.
-export function byId(id) {
-  const element = document.getElementById(id);
-  if (!element) throw new Error(`joystick.html has no #${id}`);
-  return element;
-}
 
 /* --- the parts ----------------------------------------------------------- */
 
