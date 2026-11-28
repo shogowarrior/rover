@@ -136,7 +136,7 @@ byId("changeAddress").addEventListener("click", () => {
 // alone went to an address typed since, unseen). Again whenever Link says
 // it again, the link's state changes (which shows or hides the card), or
 // the scan's card changes size.
-export const connectCard = document.querySelector<HTMLElement>(".connectCard")!;
+const connectCard = document.querySelector<HTMLElement>(".connectCard")!;
 function fitConnect(): void {
   const go = byId("connectGo");
   go.textContent = go.dataset.full ?? null;
@@ -153,7 +153,7 @@ fitConnect();
 // The fan is an <svg>, which byId's type does not cover.
 export const scanView = new ScanView(byId<SVGSVGElement>("scan"));
 
-export const readouts = new Readouts({
+const readouts = new Readouts({
   mode: byId("mode"),
   move: byId("move"),
   phaseCell: byId("phaseCell"),
@@ -167,7 +167,7 @@ export const readouts = new Readouts({
 // target switch says Simulator, to the simulator in its place, so that
 // nothing the Drive tab does reaches the rover (the target's block, below,
 // sets which). The simulator takes each as the rover would (SimTarget).
-export const driven: { simulator: SimTarget | null; send(frame: Command): void } = {
+const driven: { simulator: SimTarget | null; send(frame: Command): void } = {
   simulator: null, // the simulator's Target while it is the one driven
   send(frame: Command): void {
     if (this.simulator) this.simulator.command(frame.move, frame.speed, frame.duration);
@@ -428,10 +428,10 @@ const autoTitle = autoButton.getAttribute("title")!;
 // down it proves nothing (the reviewers' round 2: a Stop over a silent
 // link cleared the one warning left once it dropped). Its popover says
 // each in words, and so does the chip's title, before the link's own.
-export const chip = byId("linkChip");
-export const chipFor = byId("chipFor");
-export const linkAlert = byId("linkAlert");
-export const roverAway = byId("roverAway");
+const chip = byId("linkChip");
+const chipFor = byId("chipFor");
+const linkAlert = byId("linkAlert");
+const roverAway = byId("roverAway");
 // The view's line over the simulator, while the rover explores: the
 // chip's glyph alone said it on a phone (the reviewers' round 2).
 const ROVER_AWAY = Object.freeze({
@@ -439,7 +439,7 @@ const ROVER_AWAY = Object.freeze({
   last: "Last seen exploring on its own. Reconnect, then Stop.",
 });
 const programTabPanel = byId("programTab");
-export const programConnect = byId("programConnect");
+const programConnect = byId("programConnect");
 // Each alert by its word in the chip's data-alert.
 type AlertKey = "motors" | "exploring";
 interface ChipAlert {
@@ -570,7 +570,7 @@ driver.onManualInput(() => {
 // simulator's (SimView.holdPlayback). On the Program tab it plays at the
 // operator's speed. Out of sight (the rover target, or the view hidden on
 // the Program tab) an idle view draws nothing (SimView).
-export const driveTab = byId("driveTab");
+const driveTab = byId("driveTab");
 function holdSimPlayback(): void {
   const driving = !driveTab.hidden && targetSwitch.kind === "simulator";
   simView.holdPlayback(driving
@@ -594,7 +594,7 @@ export const ask = new AskDialog({
 // upright, tall enough for its band over the editor. On a phone it starts
 // folded on either target (it squeezed the editor to a strip); the tab's
 // View toggle shows or hides it.
-export const roomForView = typeof matchMedia === "function" && matchMedia("(min-width: 960px) and (min-height: 521px), (min-width: 720px) and (min-height: 900px)").matches;
+const roomForView = typeof matchMedia === "function" && matchMedia("(min-width: 960px) and (min-height: 521px), (min-width: 720px) and (min-height: 900px)").matches;
 export const programTab = new ProgramTab({
   runner,
   targetSwitch,
@@ -695,8 +695,8 @@ byId("viewToggle").addEventListener("click", markAlert);
 targetSwitch.onChange(holdSimPlayback);
 holdSimPlayback();
 
-// Blockly loads apart from the rest (src/blockly.ts), so driving never waits
-// for it: the block editor is built once it is in. Without it the tab says
+// Blockly starts apart from the rest (src/blockly.ts), so driving never
+// waits for it: the block editor is built once it is in. Without it the tab says
 // so in the editor's place, and driving goes on as ever.
 async function startBlockEditor(): Promise<void> {
   let blockly: BlocklyApi;
@@ -817,8 +817,8 @@ firmwareUpdate.onStart(() => driver.endChecks());
 // The checks are built first: until the settings are, they are off as with
 // no link.
 let settingsBuilt: RoverSettings | null = null;
-export const checks = new Checks({ driver, ask, whyOff: () => (settingsBuilt ? settingsBuilt.whyOff() : RoverSettings.WHY_OFF.down) });
-export const roverSettings = (settingsBuilt = new RoverSettings({
+const checks = new Checks({ driver, ask, whyOff: () => (settingsBuilt ? settingsBuilt.whyOff() : RoverSettings.WHY_OFF.down) });
+const roverSettings = (settingsBuilt = new RoverSettings({
   link,
   checks,
   ui: {
@@ -858,7 +858,7 @@ aimable();
 // priority the rover reports, and this panel presses a drive control, the
 // rover refuses the panel's moves (Stop aside), and a line at the view's
 // top says why nothing moves.
-export const heldBy = new HeldBy({
+const heldBy = new HeldBy({
   element: byId("heldBy"),
   who: byId("heldByWho"),
   driver,
@@ -930,9 +930,9 @@ new RoverLog({
 // 320 px phone ("short"), where Advanced whole is 15 px short. At 12 px
 // on a 375 px phone and on a phone on its side, its words were a size
 // under the first cell's (the critic's round 1).
-export const cellsRow = document.querySelector<HTMLElement>(".cells")!;
-export const firstCell = document.querySelector<HTMLElement>(".hcell.drives")!;
-export const secondCell = document.querySelector<HTMLElement>(".hcell.hands")!;
+const cellsRow = document.querySelector<HTMLElement>(".cells")!;
+const firstCell = document.querySelector<HTMLElement>(".hcell.drives")!;
+const secondCell = document.querySelector<HTMLElement>(".hcell.hands")!;
 // Whether a box holds what it holds: nothing past its content box, the
 // last control laid out included. scrollWidth alone missed a chip that ran
 // into the cell's padding and touched its outline (the reviewers' round
@@ -947,10 +947,10 @@ export function runsPast(box: HTMLElement): boolean {
   const rect = last.getBoundingClientRect();
   return rect.left + rect.width > end + 0.5;
 }
-export const runsOver = () => runsPast(firstCell) || runsPast(secondCell) || cellsRow.scrollWidth > cellsRow.clientWidth;
+const runsOver = () => runsPast(firstCell) || runsPast(secondCell) || cellsRow.scrollWidth > cellsRow.clientWidth;
 // The second cell first: where the two share a row, the first takes what
 // the second leaves.
-export function fitTheTop(): void {
+function fitTheTop(): void {
   cellsRow.dataset.fitting = "yes";
   firstCell.dataset.fit = "lamp";
   fitSteps(secondCell, ["words", "tight", "snug", "small", "short"], runsOver);
@@ -978,7 +978,7 @@ link.onSay(sayChipWord);
 // 3: from the cells' left, it read as the first control's), below the
 // cells: the chip's place in them, which only the fit above moves, since
 // nothing before it changes width.
-export function placeLinkPanel(): void {
+function placeLinkPanel(): void {
   const x = chip.getBoundingClientRect().left - cellsRow.getBoundingClientRect().left;
   byId("linkPanel").style.setProperty("--chip-x", `${Math.max(0, Math.round(x))}px`);
 }
@@ -995,12 +995,12 @@ fitTheTop();
 // own), before a value is cut short, as each frame changes what it says: without its caption, a bare
 // "STOP" read like a button (the critic's round 3). One line, one height,
 // whatever it holds.
-export const readoutsLine = document.querySelector<HTMLElement>(".readouts")!;
+const readoutsLine = document.querySelector<HTMLElement>(".readouts")!;
 // Its values shrink to fit, cut short: the line overflows where one is. A
 // cell put out of sight (the chip's, past the first step) is 1 px wide, its
 // value not cut short but not shown: counted as cut, every line that let
 // the chip go let the captions go too.
-export const cutShort = (line: HTMLElement): boolean => [...line.querySelectorAll("output")].some((value) => (value.parentNode as HTMLElement).getBoundingClientRect().width > 1 && value.scrollWidth > value.clientWidth);
+const cutShort = (line: HTMLElement): boolean => [...line.querySelectorAll("output")].some((value) => (value.parentNode as HTMLElement).getBoundingClientRect().width > 1 && value.scrollWidth > value.clientWidth);
 export const fitReadouts = () => fitSteps(readoutsLine, ["words", "nochip", "small", "nophase", "bare"], cutShort);
 if (typeof ResizeObserver === "function") new ResizeObserver(fitReadouts).observe(readoutsLine);
 if (typeof MutationObserver === "function") {

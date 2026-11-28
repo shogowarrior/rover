@@ -1575,7 +1575,8 @@ on each change, and a script holds every look to WCAG AA.
   joy.js's stick (built again, letting go of a held stick first as a scheme
   change does: one STOP only if it was driving, and its caption asks for a
   fresh press), Blockly's theme and the browser's `theme-color`, which
-  `look.ts` paints in `<head>`, with the first paint. The stick's knob
+  is painted before the first paint too (since F11 by a script first in
+  `index.html`'s `<body>`, once the stylesheets are in). The stick's knob
   shades toward a rim of its look's own (`--stick-rim`): Console Dark's was
   the one `drive.ts` gave joy.js before (`#1c1e21`), and a light look's its
   dark teal, where the case colour had faded the knob into its well; since

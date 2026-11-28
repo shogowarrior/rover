@@ -284,9 +284,10 @@ test("every look's Stop is #d23c37 with its word in #ffffff, and so is the stop 
   assert.equal(RoverBlocks.PALETTE.stop.toLowerCase(), "#d23c37", "blocks.ts's stop block");
 });
 
-// look.ts paints the browser's bar from the look in <head>; until it runs,
-// and where it cannot read the look, index.html's theme-color is the
-// default look's case, so the bar and the page agree.
+// index.html's script first in <body> paints the browser's bar from the
+// look before the first paint; until it runs, and where it cannot read the
+// look, index.html's theme-color is the default look's case, so the bar and
+// the page agree.
 test("index.html's theme-color is the default look's --case", () => {
   const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const meta = html.match(/<meta name="theme-color" content="([^"]+)">/);
