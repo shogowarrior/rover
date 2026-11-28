@@ -1817,9 +1817,9 @@ test("tabs: switching leaves a held control driving, and Stop and Autonomous on 
   // the pivot stick, on the Drive tab.
   const bar = page.doc.documentElement.querySelector(".bar");
   for (const id of ["scheme", "stop", "auto", "target", "linkChip"]) {
-    check(page.$(id) !== null && bar && all(bar).includes(page.$(id)) && !inside(id, "driveTab") && !inside(id, "programTab"), `#${id} in the header, outside the tabs`);
+    check(page.doc.getElementById(id) !== null && bar && all(bar).includes(page.$(id)) && !inside(id, "driveTab") && !inside(id, "programTab"), `#${id} in the header, outside the tabs`);
   }
-  for (const id of ["family", "movePad", "pivotPad"]) check(page.$(id) !== null && inside(id, "driveTab"), `#${id} on the Drive tab`);
+  for (const id of ["family", "movePad", "pivotPad"]) check(page.doc.getElementById(id) !== null && inside(id, "driveTab"), `#${id} on the Drive tab`);
   check(page.$("programTab").tagName === "SECTION", "#programTab is a section");
 });
 
@@ -5920,7 +5920,7 @@ test("target: one switch, the first thing in the top's first cell, for both tabs
     "named for what it picks");
   check(!all(page.$("programTab")).some((n) => n.getAttribute("class") === "segmented" && n.parentNode.getAttribute("role") === "toolbar"),
     "the Program toolbar has no switch of its own");
-  check(page.$("programTarget") === null, "the old switch is gone");
+  check(page.doc.getElementById("programTarget") === null, "the old switch is gone");
   check(page.doc.body.dataset.target === "rover", "the rover at first");
   toSimulator(page);
   check(page.doc.body.dataset.target === "simulator", "the page knows the target, for its layout");

@@ -75,6 +75,7 @@ import type { Link } from "./link.ts";
 import { SCHEME_ADVANCED, SCHEME_NORMAL, TELEMETRY_MS } from "./protocol.ts";
 import type { Scheme, Telemetry } from "./protocol.ts";
 import { Listeners, labelSegment, pressSegment, segment } from "./support.ts";
+import type { Timer } from "./support.ts";
 
 // The page's elements the toggle keeps, and the Link it sends on.
 export interface SchemeToggleElements {
@@ -125,7 +126,7 @@ export class SchemeToggle {
   #pending: Scheme | null = null; // the scheme asked for and not yet reported, or null
   #wanted: Scheme | null = null; // the scheme wished for while the rover's is unknown, or null
   #heard = false; // a frame has come over the link since it was last down
-  #pendingTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #pendingTimer: Timer | undefined = undefined;
   #listeners = new Listeners<[Scheme | null, Scheme | null]>();
   #wishListeners = new Listeners<[Scheme | null, boolean]>();
   #said = "none"; // the wish last said, as "wish heard", to tell its listeners of a change

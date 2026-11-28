@@ -28,6 +28,7 @@ import { ProgramRunner } from "./program.ts";
 import { FAR_CM, SCHEME_NORMAL } from "./protocol.ts";
 import { BEARINGS } from "./scan.ts";
 import { Listeners, memory } from "./support.ts";
+import type { Timer } from "./support.ts";
 
 type BlockInfo = utils.toolbox.BlockInfo;
 
@@ -807,7 +808,7 @@ export class BlockEditor {
   // null otherwise. A width of 0: to fit once the editor has one.
   #fit: Fit | null = null;
   #startScale = 0.85;
-  #saveTimer: ReturnType<typeof setTimeout> | null = null;
+  #saveTimer: Timer | null = null;
   #scheme: string | null = null;
   #warned = new WeakMap<Block, string | null>(); // block -> the scheme warning it carries, or null
   #changeListeners = new Listeners();

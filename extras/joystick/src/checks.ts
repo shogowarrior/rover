@@ -41,6 +41,7 @@ import { TELEMETRY_MS } from "./protocol.ts";
 import type { AskQuestion } from "./ask.ts";
 import type { Telemetry } from "./protocol.ts";
 import { Listeners } from "./support.ts";
+import type { Timer } from "./support.ts";
 
 // The part of the Driver the checks use.
 export interface ChecksDriver {
@@ -80,7 +81,7 @@ export class Checks {
   #whyOff: () => string;
   #running: string | null = null; // the check telemetry reports, or null
   #heard = false; // a frame has shown a check since the press
-  #unseenTimer: ReturnType<typeof setTimeout> | null = null; // gives up on checks no frame has shown
+  #unseenTimer: Timer | null = null; // gives up on checks no frame has shown
   #listeners = new Listeners();
 
   constructor({ driver, ask, whyOff }: ChecksOptions) {

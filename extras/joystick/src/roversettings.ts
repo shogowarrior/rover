@@ -62,6 +62,7 @@ import type { Link, LinkState } from "./link.ts";
 import { AIM_MAX_DEG, SONAR_MODES, TELEMETRY_MS } from "./protocol.ts";
 import type { SettingsFrame, Source, Telemetry } from "./protocol.ts";
 import { Listeners, clamp, dom, labelSegment, pressSegment, reportFault, segment } from "./support.ts";
+import type { Timer } from "./support.ts";
 
 // The controllers the priority ranks (the sources that can drive).
 export type Controller = Exclude<Source, "ROVER">;
@@ -109,7 +110,7 @@ type SegmentField = "sonar" | "pad" | "checksAtBoot";
 // A change asked of the rover and not yet reported.
 interface Pending<V> {
   value: V;
-  timer: ReturnType<typeof setTimeout>;
+  timer: Timer;
 }
 
 type SegmentButtons = Map<string | boolean, HTMLButtonElement>;
@@ -169,7 +170,7 @@ export class RoverSettings {
   #state: LinkState | null = null; // the link's
   #pending: { [F in Field]?: Pending<ShownSettings[F]> } = {}; // field -> { value, timer }
   #aimWanted: number | null = null; // the aim to send next, or null
-  #aimTimer: ReturnType<typeof setTimeout> | null = null;
+  #aimTimer: Timer | null = null;
   #aimSentAt = -Infinity;
   #listeners = new Listeners();
 

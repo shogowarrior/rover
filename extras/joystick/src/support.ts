@@ -4,6 +4,7 @@
  *   Listeners       the listeners for one event
  *   reportFault     report an error without throwing it
  *   memory          best-effort storage for what the panel remembers
+ *   Timer           a timer's handle
  *   clamp           a value kept within bounds
  *   radians, degrees
  *                   an angle in degrees as radians, and back
@@ -78,6 +79,10 @@ export const memory = Object.freeze({
     }
   },
 });
+
+// A timer's handle, as setTimeout gives it: a number in a browser, an
+// object under Node's types, which the tests compile the modules with.
+export type Timer = ReturnType<typeof setTimeout>;
 
 // value kept within lo..hi: the panel's kinematics::clampInt. NaN stays NaN.
 export function clamp(value: number, lo: number, hi: number): number {

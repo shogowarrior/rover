@@ -196,6 +196,7 @@ import { FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, FAMILY_TRANSLATE, heldMotion, moti
 import type { Command } from "./protocol.ts";
 import { MOVE_DURATION_MS, REPEAT_MS, RESUME_AUTONOMOUS, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE, RUN_CHECKS, STICK_SEND_MS, STOP } from "./protocol.ts";
 import { Listeners, isPrimaryPress } from "./support.ts";
+import type { Timer } from "./support.ts";
 import type { JoyStickInstance, JoyStickParameters, StickStatus } from "./vendor/joy.js";
 import JoyStick from "./vendor/joy.js";
 
@@ -278,8 +279,8 @@ export class Driver {
 
   #driving: DriveState | null = null; // {move, speed} this panel is sending, or null
   #lastSentAt = 0; // performance.now() of the last drive command sent
-  #repeatTimer: number | null = null;
-  #checksTimer: number | null = null; // re-sends RUN_CHECKS while the checks are held
+  #repeatTimer: Timer | null = null;
+  #checksTimer: Timer | null = null; // re-sends RUN_CHECKS while the checks are held
 
   #manualInputListeners = new Listeners<[stick?: StickName]>();
   #standDownListeners = new Listeners<[reason: string]>();
@@ -667,7 +668,7 @@ export class Driver {
       this.#steer();
     });
     if (typeof ResizeObserver !== "function") return;
-    let settle: number | null = null;
+    let settle: Timer | null = null;
     const observer = new ResizeObserver(() => {
       clearTimeout(settle ?? undefined);
       settle = setTimeout(() => this.#refit(), Driver.REFIT_MS);

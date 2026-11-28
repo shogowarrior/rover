@@ -53,7 +53,7 @@ import { BEARINGS, ScanView } from "./scan.ts";
 import { Room, RoverSim, SIM_CHASSIS, SIM_SONAR, SIM_WHEEL, SIM_WHEEL_MAX_MPS, SimSonar, SimTarget } from "./sim.ts";
 import type { BumpMark, Point, SimLogEntry, SimState, TrailPoint } from "./sim.ts";
 import { degrees, dom, isPrimaryPress, radians } from "./support.ts";
-import type { Attributes } from "./support.ts";
+import type { Attributes, Timer } from "./support.ts";
 
 // What the constructor takes besides the slot and the target.
 export interface SimViewOptions {
@@ -170,7 +170,7 @@ export class SimView {
   #pxPerCm = 1;
   #drawn: Drawn = {};
   #raf: number | null = null;
-  #tickTimer: number | null = null;
+  #tickTimer: Timer | null = null;
   #lastTick: number | null = null;
   #drag: Drag | null = null;
   #showRays = true;

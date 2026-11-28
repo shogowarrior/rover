@@ -35,6 +35,7 @@
 
 import type { Telemetry } from "./protocol.ts";
 import { CONTROL_HOLD_MS, SOURCES } from "./protocol.ts";
+import type { Timer } from "./support.ts";
 
 // The part of the Driver this line reads.
 export interface HeldByDriver {
@@ -61,7 +62,7 @@ export class HeldBy {
   #live = false;
   #target = "rover";
   #activeAt = -Infinity; // when this panel last drove or was pressed
-  #timer: ReturnType<typeof setTimeout> | null = null;
+  #timer: Timer | null = null;
 
   constructor({ element, who, driver, priority }: HeldByOptions) {
     this.#element = element;

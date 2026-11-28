@@ -203,7 +203,7 @@ export interface Telemetry {
 
 // Every setting, as the rover reports them and takes them back: a client
 // sends only those it changes.
-export interface RoverSettings {
+export interface Settings {
   scheme?: string;
   sonar?: string;
   aim?: number;
@@ -213,7 +213,7 @@ export interface RoverSettings {
 }
 
 export interface SettingsFrame {
-  settings: RoverSettings;
+  settings: Settings;
 }
 
 // A line of the rover's EventLog.

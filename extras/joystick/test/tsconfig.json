@@ -1,0 +1,9 @@
+{
+  // The tests, and the build's own settings, which run in Node: strict as
+  // the panel is, with Node's types, which the panel itself never sees.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"]
+  },
+  "include": ["**/*.ts", "../vite.config.ts", "../vitest.config.ts"]
+}

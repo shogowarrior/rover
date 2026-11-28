@@ -52,6 +52,7 @@ import { OTA_AUTH, OTA_BEGIN, OTA_CANCEL, OTA_CHUNK_BYTES, OTA_DONE, OTA_FAILED,
 import type { LinkState, Link } from "./link.ts";
 import type { OtaReply, Telemetry } from "./protocol.ts";
 import { Listeners, reportFault } from "./support.ts";
+import type { Timer } from "./support.ts";
 
 // The Firmware section's elements, by name (the header says each).
 export interface FirmwareElements {
@@ -128,7 +129,7 @@ export class FirmwareUpdate {
   // has sent (sent), and its phase: "sending", or "ending" (the panel ended
   // it, and waits for the rover's last word).
   #job: Job | null = null;
-  #timer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #timer: Timer | undefined = undefined;
   // A file the rover may run now, its update over: { md5, from, size,
   // restarting (after "done", until the link goes), relinked (the link has
   // gone since, so the next frame is a new link's) }.

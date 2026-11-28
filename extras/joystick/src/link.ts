@@ -108,6 +108,7 @@
 import { PORT, TELEMETRY_MS } from "./protocol.ts";
 import type { LogFrame, MetricsFrame, OtaReply, SettingsFrame, Telemetry } from "./protocol.ts";
 import { Listeners, dom, memory } from "./support.ts";
+import type { Timer } from "./support.ts";
 
 // The link's states, and what the chip says: "down" split three ways.
 export type LinkState = "down" | "connecting" | "up" | "stale";
@@ -217,7 +218,7 @@ export class Link {
   // been replaced or closed on purpose must not touch the page, or its late
   // 'close' would halt the new session and show the link as down.
   #socket: WebSocket | null = null;
-  #staleTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #staleTimer: Timer | undefined = undefined;
   #stateListeners = new Listeners<[LinkState, LinkCause?]>();
   #sayListeners = new Listeners<[Said]>();
   #telemetryListeners = new Listeners<[Telemetry]>();
