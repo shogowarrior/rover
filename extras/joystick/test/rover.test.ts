@@ -6,27 +6,13 @@
 //
 // Each test makes many small checks and reports every one that failed, not
 // only the first, so one run shows the whole of a regression.
-import assert from "node:assert/strict";
-import { afterAll, test as vitestTest } from "vitest";
-import { loadPage, all, flush, connectOpen, type Page, type FakeSocket, type Node_, type PageOptions, found } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, found, title, count, stickTouch, press, lift, toSimulator, toRover, answer } from "./fake-dom.ts";
+import type { Page, FakeSocket, Node_, PageOptions } from "./fake-dom.ts";
 import { src, vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
-import { stylesheet, cssRules, outside } from "./css.ts";
+import { stylesheet, cssRules, outside, bodyOf } from "./css.ts";
+import { checked } from "./harness.ts";
 
-let failed: string[] | null = null; // the running test's failed checks
-let passes = 0;
-function check(cond: unknown, what: string) {
-  if (cond) passes++;
-  else failed!.push(what);
-}
-function test(name: string, fn: () => void | Promise<void>) {
-  vitestTest(name, async () => {
-    const mine: string[] = [];
-    failed = mine;
-    await fn();
-    assert.deepEqual(mine, [], `${mine.length} check(s) failed:\n  ${mine.join("\n  ")}`);
-  });
-}
-afterAll(() => console.log(`rover.test.ts: ${passes} checks passed`));
+const { check, test } = checked("rover.test.ts");
 
 /* --- helpers ------------------------------------------------------------- */
 
@@ -34,11 +20,12 @@ const STREAM = vectors("stream.json");
 const [DEFAULTS, AIMING, SWEEPING] = STREAM.settings;
 const MANUAL = telemetry({ mode: "MANUAL" });
 
-// A page whose link is up, with a first telemetry frame and, unless told
-// otherwise, the rover's settings first, as the firmware sends them.
-function connected({ frame = MANUAL, settings = DEFAULTS, options }: { frame?: unknown; settings?: unknown; options?: PageOptions } = {}) {
+// A page linked to a rover reporting, as the firmware sends them, its
+// settings (unless told otherwise) and then a first telemetry frame, with
+// the page's wall clock following its virtual one, for the history's times.
+// fake-dom.ts's connected() sends the frame alone.
+function reporting({ frame = MANUAL, settings = DEFAULTS, options }: { frame?: Record<string, unknown> | null; settings?: Record<string, unknown> | null; options?: PageOptions } = {}): { page: Page; ws: FakeSocket } {
   const page = loadPage(options);
-  // The page's wall clock follows its virtual one, for the history's times.
   page.evalIn("Date.now = () => 1.7e12 + performance.now();");
   const ws = connectOpen(page);
   if (settings) ws.serverMsg(settings);
@@ -49,7 +36,6 @@ function connected({ frame = MANUAL, settings = DEFAULTS, options }: { frame?: u
 const sent = (ws: FakeSocket, from = 0) => ws.moves().slice(from);
 const commands = (ws: FakeSocket, from = 0) => sent(ws, from).filter((m) => "move" in m).map((m) => NAMES[m.move]);
 const settingsSent = (ws: FakeSocket, from = 0) => sent(ws, from).filter((m) => "settings" in m).map((m) => m.settings);
-const count = (ws: FakeSocket) => ws.sent.length;
 // A segment of one of the Rover section's controls, by the value it sends.
 const seg = (page: Page, id: string, value: unknown): Node_ => found(page.$(id).children.find((b) => b.dataset.value === String(value)), `${id} has no segment ${value}`);
 const pressed = (page: Page, id: string) => {
@@ -57,38 +43,21 @@ const pressed = (page: Page, id: string) => {
   return on.length === 1 ? on[0]!.dataset.value : on.length ? "several" : null;
 };
 const click = (page: Page, el: Node_) => page.fire(el, "click");
-const press = (page: Page, el: Node_, pointerId?: number) => page.fire(el, "pointerdown", { pointerId, button: 0 });
-const lift = (page: Page, el: Node_, pointerId?: number) => page.fire(el, "pointerup", { pointerId, button: 0 });
-const toSimulator = (page: Page) => click(page, page.$("target").children[1]);
-const toRover = (page: Page) => click(page, page.$("target").children[0]);
 // The priority as the section shows it, and a row's arrows.
 const priority = (page: Page) => page.$("priorityList").children.map((li) => li.children[1]!.textContent).join(",");
 const arrows = (page: Page, rank: number) => {
   const buttons = page.$("priorityList").children[rank]!.children.filter((n) => n.tagName === "BUTTON");
   return { up: buttons[0], down: buttons[1] };
 };
-async function answer(page: Page, how: string) {
-  page.fire(page.$(how === "yes" ? "askYes" : "askNo"), "click");
-  await flush();
-}
 // The checks started, held by this panel, on a rover that reports its
 // settings.
-async function startChecks(frame: unknown = MANUAL) {
-  const { page, ws } = connected({ frame });
+async function startChecks(frame: Record<string, unknown> = MANUAL) {
+  const { page, ws } = reporting({ frame });
   click(page, page.$("runChecks"));
   await answer(page, "yes");
   return { page, ws };
 }
 const checksSent = (ws: FakeSocket, from = 0) => commands(ws, from).filter((n) => n === "RUN_CHECKS").length;
-// A thumb on the translate stick's canvas, (dx, dy) from its centre.
-function stickTouch(page: Page) {
-  const c = page.canvas;
-  const touch = (dx: number, dy: number) => ({ identifier: 0, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
-  return {
-    start(dx = 0, dy = 0) { page.fire(c, "touchstart", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
-    end() { page.fire(c, "touchend", { targetTouches: [], changedTouches: [{ identifier: 0 }] }); },
-  };
-}
 // The scan's svg laid out at its wide shape, so a pointer on it has a
 // bearing, and a pointer at a bearing and distance (in the drawing's
 // units) from the rover.
@@ -107,7 +76,7 @@ const shown = (node: Node_) => node.getAttribute("display") !== "none";
 /* --- frames by their key ------------------------------------------------- */
 
 test("frames: a log line, metrics and settings never reach telemetry, and keep no link fresh", () => {
-  const { page, ws } = connected({ frame: FRAMES.sweeping });
+  const { page, ws } = reporting({ frame: FRAMES.sweeping });
   const before = {
     mode: page.$("mode").textContent,
     move: page.$("move").textContent,
@@ -138,10 +107,10 @@ test("frames: a log line, metrics and settings never reach telemetry, and keep n
 });
 
 test("readouts: the check under way in the phase's place, captioned Check", () => {
-  const { page, ws } = connected({ frame: FRAMES.checking });
+  const { page, ws } = reporting({ frame: FRAMES.checking });
   check(!page.$("phaseCell").hidden, "shown in manual mode while a check runs");
   check(page.$("phaseLabel").textContent === "Check" && page.$("phase").textContent === "wheel FL", `${page.$("phaseLabel").textContent} ${page.$("phase").textContent}`);
-  check(page.$("phaseCell").title === "The check under way" && page.$("phase").dataset.tone === "", page.$("phaseCell").title);
+  check(page.$("phaseCell").title === "The check under way" && page.$("phase").dataset.tone === "", title(page.$("phaseCell")));
   ws.serverMsg(MANUAL);
   check(page.$("phaseCell").hidden && page.$("phaseLabel").textContent === "Phase", "gone with the check");
   ws.serverMsg(FRAMES.cruising);
@@ -161,7 +130,7 @@ test("settings: off, saying why, with no link, before the rover's settings, and 
     check(buttons.every((b) => b.title), `${what}: every button titled`);
   };
   check(page.$("roverStatus").textContent === why.down && page.$("roverSettings").dataset.state === "off", `no link: ${page.$("roverStatus").textContent}`);
-  check(page.$("runChecks").title.includes(why.down), `Run checks says why: ${page.$("runChecks").title}`);
+  check(title(page.$("runChecks")).includes(why.down), `Run checks says why: ${page.$("runChecks").title}`);
   offEverywhere("no link");
   check(page.$("aimRow").hidden && priority(page) === "—,—,—" && pressed(page, "sonarChoice") === null, "nothing shown that the rover has not reported");
 
@@ -188,7 +157,7 @@ test("settings: off, saying why, with no link, before the rover's settings, and 
   check(page.$("aimRow").hidden, "no aim while the sonar looks ahead");
   check(!page.$("runChecks").disabled, "Run checks on");
   check(arrows(page, 0).up.disabled && !arrows(page, 0).down.disabled && arrows(page, 2).down.disabled && !arrows(page, 2).up.disabled, "the first up and the last down off");
-  check(arrows(page, 0).down.getAttribute("aria-label") === "Move USB down" && /Pad takes control over it/.test(arrows(page, 0).down.title), `an arrow named and titled: ${arrows(page, 0).down.title}`);
+  check(arrows(page, 0).down.getAttribute("aria-label") === "Move USB down" && /Pad takes control over it/.test(title(arrows(page, 0).down)), `an arrow named and titled: ${arrows(page, 0).down.title}`);
   check(page.$("padState").textContent === "This build has no pad.", `a frame with no pad: ${page.$("padState").textContent}`);
 
   ws.serverMsg(AIMING);
@@ -213,12 +182,12 @@ test("settings: off, saying why, with no link, before the rover's settings, and 
 });
 
 test("settings: a press asks the rover in a settings message of its own, never a command, pending until a frame says so", () => {
-  const { page, ws } = connected({ frame: FRAMES.sweeping }); // exploring
+  const { page, ws } = reporting({ frame: FRAMES.sweeping }); // exploring
   const confirmMs = page.evalIn("RoverSettings.CONFIRM_MS");
   click(page, seg(page, "sonarChoice", "SWEEP"));
   check(JSON.stringify(sent(ws)) === '[{"settings":{"sonar":"SWEEP"}}]', `one message, the sonar alone: ${JSON.stringify(sent(ws))}`);
   check(seg(page, "sonarChoice", "SWEEP").dataset.pending === "yes" && pressed(page, "sonarChoice") === "FRONT", "pending, the reported one still pressed");
-  check(/Asked of the rover/.test(seg(page, "sonarChoice", "SWEEP").title), "its title says so");
+  check(/Asked of the rover/.test(title(seg(page, "sonarChoice", "SWEEP"))), "its title says so");
   click(page, seg(page, "sonarChoice", "SWEEP"));
   check(count(ws) === 1, "asked once");
   ws.serverMsg(SWEEPING);
@@ -256,21 +225,21 @@ test("settings: a press asks the rover in a settings message of its own, never a
 });
 
 test("settings: while a priority is pending, its rows show it, so each arrow moves the controller it names", () => {
-  const { page, ws } = connected(); // reported: USB, PAD, WIFI
+  const { page, ws } = reporting(); // reported: USB, PAD, WIFI
   const confirmMs = page.evalIn("RoverSettings.CONFIRM_MS");
   const named = (label: string): Node_ => found(all(page.$("priorityList")).find((n) => n.tagName === "BUTTON" && n.getAttribute("aria-label") === label), `no button ${label}`);
   click(page, named("Move WiFi up"));
   check(JSON.stringify(settingsSent(ws)) === '[{"priority":["USB","WIFI","PAD"]}]', `WiFi up: ${JSON.stringify(settingsSent(ws))}`);
   check(page.$("priorityList").dataset.pending === "yes" && priority(page) === "USB,WiFi,Pad", `pending, dashed, in the order asked: ${priority(page)}`);
-  check(arrows(page, 1).up.getAttribute("aria-label") === "Move WiFi up" && /over USB/.test(arrows(page, 1).up.title), `the arrow names what it moves: ${arrows(page, 1).up.title}`);
-  check(/^2: WiFi/.test(page.$("priorityList").children[1].title), `the row titled as shown: ${page.$("priorityList").children[1].title}`);
+  check(arrows(page, 1).up.getAttribute("aria-label") === "Move WiFi up" && /over USB/.test(title(arrows(page, 1).up)), `the arrow names what it moves: ${arrows(page, 1).up.title}`);
+  check(/^2: WiFi/.test(title(page.$("priorityList").children[1])), `the row titled as shown: ${page.$("priorityList").children[1].title}`);
 
   // The second press, before any frame, moves WiFi again: it does not move
   // Pad, which the reported order has where WiFi now shows, or undo the first.
   click(page, named("Move WiFi up"));
   check(JSON.stringify(settingsSent(ws, 1)) === '[{"priority":["WIFI","USB","PAD"]}]', `WiFi up again, to first: ${JSON.stringify(settingsSent(ws, 1))}`);
   check(priority(page) === "WiFi,USB,Pad" && arrows(page, 0).up.disabled && arrows(page, 0).up.getAttribute("aria-label") === "Move WiFi up", "WiFi first, its up arrow off");
-  check(/Asked of the rover: WiFi, USB, Pad/.test(page.$("priorityList").title), `the list's title says what was asked: ${page.$("priorityList").title}`);
+  check(/Asked of the rover: WiFi, USB, Pad/.test(title(page.$("priorityList"))), `the list's title says what was asked: ${page.$("priorityList").title}`);
 
   // The reply to the first press settles nothing: the second is still asked.
   ws.serverMsg({ settings: { ...DEFAULTS.settings, priority: ["USB", "WIFI", "PAD"] } });
@@ -288,7 +257,7 @@ test("settings: while a priority is pending, its rows show it, so each arrow mov
 /* --- the sonar's aim ----------------------------------------------------- */
 
 test("aim: a drag on the fan and the slider aim the sonar, as a setting, at most every 100 ms, the latest last", () => {
-  const { page, ws } = connected();
+  const { page, ws } = reporting();
   const at = fanAt(page);
   const svg = page.$("scan");
   check(svg.dataset.aim === "yes", "the fan aims while the settings can change");
@@ -334,7 +303,7 @@ test("aim: a drag on the fan and the slider aim the sonar, as a setting, at most
 });
 
 test("aim: the rover's reply to an earlier aim leaves the slider under the thumb while a newer one waits to go", () => {
-  const { page, ws } = connected({ settings: AIMING }); // the rover aims at -80
+  const { page, ws } = reporting({ settings: AIMING }); // the rover aims at -80
   const slider = page.$("aim");
   const slide = (value: number) => {
     slider.value = String(value);
@@ -375,7 +344,7 @@ test("aim: the rover's reply to an earlier aim leaves the slider under the thumb
 });
 
 test("aim: the fan draws where the rover aims and what it reads there, and dims the bearings it no longer measures", () => {
-  const { page, ws } = connected({ frame: FRAMES.aiming });
+  const { page, ws } = reporting({ frame: FRAMES.aiming });
   const svg = page.$("scan");
   const part = (name: string): Node_ => found(all(svg).find((n) => n.getAttribute("class") === name), `the scan has no ${name}`);
   const group = part("aim");
@@ -414,7 +383,7 @@ const DRIVE_STEPS = [...stepsIn("DRIVE_STEPS").matchAll(/\{\s*"([^"]+)",/g)].map
 const LABELS: Record<string, string> = { LEFT: "L", FRONT_LEFT: "FL", FRONT: "F", FRONT_RIGHT: "FR", RIGHT: "R" };
 
 test("aim: the checks' sonar steps hold the sonar at their own bearing; their drive steps leave it to the setting", () => {
-  const { page, ws } = connected({ frame: FRAMES.aiming, settings: AIMING });
+  const { page, ws } = reporting({ frame: FRAMES.aiming, settings: AIMING });
   const svg = page.$("scan");
   const part = (name: string): Node_ => found(all(svg).find((n) => n.getAttribute("class") === name), `the scan has no ${name}`);
   const group = part("aim");
@@ -473,7 +442,7 @@ test("aim: the checks' sonar steps hold the sonar at their own bearing; their dr
 /* --- the checks ---------------------------------------------------------- */
 
 test("checks: Run checks asks first, then holds RUN_CHECKS every REPEAT_MS until telemetry shows them over", async () => {
-  const { page, ws } = connected();
+  const { page, ws } = reporting();
   const REPEAT_MS = page.evalIn("REPEAT_MS");
   click(page, page.$("runChecks"));
   check(page.$("ask").open, "asked");
@@ -481,7 +450,7 @@ test("checks: Run checks asks first, then holds RUN_CHECKS every REPEAT_MS until
   check(/stand/.test(question) && /forward/.test(question) && /sideways/.test(question) && /open and in front/.test(question), `it says why the stand, and that it holds them: ${question}`);
   check(page.$("askYes").textContent === "Run checks" && page.$("ask").getAttribute("aria-label") === "Run the rover's checks?", "the yes names what it does");
   check(count(ws) === 0, "nothing sent while it asks");
-  await answer(page, "no");
+  await answer(page, "cancel");
   page.clock.advance(1000);
   check(count(ws) === 0 && !page.evalIn("driver.checking"), "no: nothing");
 
@@ -497,7 +466,7 @@ test("checks: Run checks asks first, then holds RUN_CHECKS every REPEAT_MS until
   const gaps = ws.sentAt.slice(1).map((t, i) => t - ws.sentAt[i]);
   check(gaps.every((g) => g === REPEAT_MS), `each ${REPEAT_MS} ms after the last: ${gaps}`);
   check(/Check under way: wheel FL/.test(page.$("roverStatus").textContent) && /stop if it closes/.test(page.$("roverStatus").textContent), `the status says the panel holds them: ${page.$("roverStatus").textContent}`);
-  check(page.$("runChecks").disabled && /Stop ends them/.test(page.$("runChecks").title), `no second run while one is under way: ${page.$("runChecks").title}`);
+  check(page.$("runChecks").disabled && /Stop ends them/.test(title(page.$("runChecks"))), `no second run while one is under way: ${page.$("runChecks").title}`);
 
   // A frame without "check" after one with it: they ran their course.
   page.clock.advance(100);
@@ -593,30 +562,30 @@ test("checks: a firmware update that begins lets go of them", async () => {
 test("checks: off on the simulator, with no link, before the rover's settings and while they run; a yes looks again", async () => {
   // The simulator target.
   {
-    const { page, ws } = connected();
+    const { page, ws } = reporting();
     toSimulator(page);
-    check(page.$("runChecks").disabled && /simulator/.test(page.$("runChecks").title), `the simulator: ${page.$("runChecks").title}`);
+    check(page.$("runChecks").disabled && /simulator/.test(title(page.$("runChecks"))), `the simulator: ${page.$("runChecks").title}`);
     click(page, page.$("runChecks"));
     check(!page.$("ask").open && count(ws) === 0, "not even asked");
   }
   // No settings frame: firmware from before the checks.
   {
-    const { page, ws } = connected({ settings: null });
+    const { page, ws } = reporting({ settings: null });
     check(page.$("runChecks").disabled, "a rover that reports no settings");
     click(page, page.$("runChecks"));
     check(!page.$("ask").open && count(ws) === 0, "not asked");
   }
   // Under way already, someone else's.
   {
-    const { page, ws } = connected({ frame: FRAMES.checking });
-    check(page.$("runChecks").disabled && /Stop ends them/.test(page.$("runChecks").title), page.$("runChecks").title);
+    const { page, ws } = reporting({ frame: FRAMES.checking });
+    check(page.$("runChecks").disabled && /Stop ends them/.test(title(page.$("runChecks"))), title(page.$("runChecks")));
     check(/Stop ends them/.test(page.$("roverStatus").textContent) && !/panel holds/.test(page.$("roverStatus").textContent), `another's run: ${page.$("roverStatus").textContent}`);
     click(page, page.$("runChecks"));
     check(!page.$("ask").open && count(ws) === 0, "not asked");
   }
   // The link goes while the question is open: a yes sends nothing.
   {
-    const { page, ws } = connected();
+    const { page, ws } = reporting();
     click(page, page.$("runChecks"));
     ws.serverDrop();
     await answer(page, "yes");
@@ -628,12 +597,12 @@ test("checks: off on the simulator, with no link, before the rover's settings an
 /* --- who has control ----------------------------------------------------- */
 
 test("control: a line says the pad or the USB console has control, while this panel presses and is refused", () => {
-  const { page, ws } = connected({ frame: FRAMES.aiming }); // control PAD
+  const { page, ws } = reporting({ frame: FRAMES.aiming }); // control PAD
   const line = page.$("heldBy");
   check(line.hidden, "not while this panel presses nothing");
   press(page, page.$("cw"), 1);
   check(!line.hidden && page.$("heldByWho").textContent === "The pad has control", `pressing: ${page.$("heldByWho").textContent}`);
-  check(/refused/.test(line.textContent + line.title) && /Stop still stops/.test(line.title), `it says what that means: ${line.title}`);
+  check(/refused/.test(line.textContent + line.title) && /Stop still stops/.test(title(line)), `it says what that means: ${line.title}`);
   page.clock.advance(500);
   ws.serverMsg(FRAMES.aiming);
   check(!line.hidden, "while it drives");
@@ -666,7 +635,7 @@ test("control: a line says the pad or the USB console has control, while this pa
 
 test("control: no line for a controller ranked below WiFi, whose control this panel's next move takes", () => {
   // Reported: WIFI, USB, PAD. The pad has control, and this panel presses.
-  const { page, ws } = connected({ frame: FRAMES.aiming, settings: AIMING });
+  const { page, ws } = reporting({ frame: FRAMES.aiming, settings: AIMING });
   const line = page.$("heldBy");
   press(page, page.$("cw"), 1);
   check(line.hidden, "the pad, below WiFi: no line");
@@ -677,13 +646,13 @@ test("control: no line for a controller ranked below WiFi, whose control this pa
   ws.serverMsg({ settings: { ...AIMING.settings, priority: ["USB", "WIFI", "PAD"] } });
   ws.serverMsg(FRAMES.checking);
   check(!line.hidden && page.$("heldByWho").textContent === "The USB console has control", `USB above WiFi: ${page.$("heldByWho").textContent}`);
-  check(/ranked above WiFi/.test(line.title), `the title says why: ${line.title}`);
+  check(/ranked above WiFi/.test(title(line)), `the title says why: ${line.title}`);
   ws.serverMsg(FRAMES.aiming);
   check(line.hidden, "the pad, still below WiFi");
   lift(page, page.$("cw"), 1);
 
   // Before any settings frame: the firmware's default, USB, PAD, WIFI, ranks both above WiFi.
-  const fresh = connected({ frame: FRAMES.aiming, settings: null });
+  const fresh = reporting({ frame: FRAMES.aiming, settings: null });
   press(fresh.page, fresh.page.$("cw"), 1);
   check(!fresh.page.$("heldBy").hidden && fresh.page.$("heldByWho").textContent === "The pad has control", "no settings yet: the default order");
 });
@@ -691,7 +660,7 @@ test("control: no line for a controller ranked below WiFi, whose control this pa
 /* --- the log and the graphs ---------------------------------------------- */
 
 test("log: each line once, by seq, newest last, whose and warnings marked, filtered and cleared", () => {
-  const { page, ws } = connected();
+  const { page, ws } = reporting();
   const lines = () => page.$("logLines").children;
   const visible = () => lines().filter((li) => !li.hidden);
   for (const frame of STREAM.log) ws.serverMsg(frame);
@@ -708,7 +677,7 @@ test("log: each line once, by seq, newest last, whose and warnings marked, filte
 
   // Log's count of warnings while the drawer is closed.
   check(page.$("roverLog").hidden && page.$("logBadge").textContent === "3" && !page.$("logBadge").hidden, `the count: ${page.$("logBadge").textContent}`);
-  check(/3 new warnings/.test(page.$("logToggle").title), page.$("logToggle").title);
+  check(/3 new warnings/.test(title(page.$("logToggle"))), title(page.$("logToggle")));
   click(page, page.$("logToggle"));
   check(!page.$("roverLog").hidden && page.$("logToggle").getAttribute("aria-expanded") === "true" && page.$("logBadge").hidden, "open: the count gone");
 
@@ -751,7 +720,7 @@ test("log: each line once, by seq, newest last, whose and warnings marked, filte
 });
 
 test("log: Save hands over every line and sample, by when it came, as recorder.py's import_lines() reads", () => {
-  const { page, ws } = connected({ frame: null });
+  const { page, ws } = reporting({ frame: null });
   page.evalIn(`
     globalThis.__saved = [];
     globalThis.Blob = class { constructor(parts, options) { this.text = parts.join(""); this.type = options.type; } };
@@ -794,13 +763,13 @@ test("log: Save hands over every line and sample, by when it came, as recorder.p
 });
 
 test("graphs: five charts over the last 10 minutes, a line broken where nothing came or no echo", () => {
-  const { page, ws } = connected({ frame: null });
+  const { page, ws } = reporting({ frame: null });
   click(page, page.$("logToggle"));
   const chart = (key: string): Node_ => found(page.$("graphs").children.find((f) => f.getAttribute("data-key") === key), `no chart ${key}`);
   const now = (key: string) => chart(key).children[0]!.children[1]!.textContent;
   const line = (key: string): string => found(found(all(chart(key)).find((n) => n.getAttribute("class") === "graphLine"), `no line in ${key}`).getAttribute("d"), `no path in ${key}`);
   check(page.$("graphs").children.map((f) => f.getAttribute("data-key")).join() === "loopHz,heap,rssi,temperature,distanceFront", "the five");
-  check(now("loopHz") === "—" && line("loopHz") === "" && /nothing received/.test(chart("loopHz").title), "nothing yet");
+  check(now("loopHz") === "—" && line("loopHz") === "" && /nothing received/.test(title(chart("loopHz"))), "nothing yet");
   for (let t = 0; t < 20000; t += 500) {
     // No echo for a while, then the link quiet for 10 s.
     const front = t >= 4000 && t < 6000 ? 999 : 80 + t / 1000;
@@ -814,19 +783,19 @@ test("graphs: five charts over the last 10 minutes, a line broken where nothing 
   const pieces = (d: string) => (d.match(/M/g) || []).length;
   check(pieces(line("distanceFront")) === 3, `the front's line broken by the no echo and by the quiet: ${line("distanceFront")}`);
   check(pieces(line("temperature")) === 2 && pieces(line("loopHz")) === 2, `the others by the quiet alone: ${pieces(line("temperature"))} ${pieces(line("loopHz"))}`);
-  check(/from 400 Hz to 418 Hz/.test(chart("loopHz").title) && found(all(chart("loopHz")).find((n) => n.tagName === "SVG"), "no svg in the chart").getAttribute("aria-label") === chart("loopHz").title, chart("loopHz").title);
+  check(/from 400 Hz to 418 Hz/.test(title(chart("loopHz"))) && found(all(chart("loopHz")).find((n) => n.tagName === "SVG"), "no svg in the chart").getAttribute("aria-label") === chart("loopHz").title, title(chart("loopHz")));
   const xs = found(line("loopHz").match(/[ML]-?[\d.]+/g), "no points").map((s) => Number(s.slice(1)));
   check(xs.every((x) => x >= 0 && x <= page.evalIn("RoverGraphs.W")), "inside the window");
   // 20 s of samples span the chart's last minute, not a sliver of ten.
   check(Math.min(...xs) > 0.6 * page.evalIn("RoverGraphs.W"), `a fresh link fills the last minute: ${Math.min(...xs)}`);
-  check(/over the last minute/.test(chart("loopHz").title), chart("loopHz").title);
+  check(/over the last minute/.test(title(chart("loopHz"))), title(chart("loopHz")));
   // Two minutes of samples span the two minutes, from the first.
   for (let t = 0; t < 120000; t += 2000) {
     ws.serverMsg({ metrics: { ...STREAM.metrics[0].metrics, loopHz: 400 } });
     page.clock.advance(2000);
   }
   const xs2 = found(line("loopHz").match(/[ML]-?[\d.]+/g), "no points").map((s) => Number(s.slice(1)));
-  check(Math.min(...xs2) < 1 && /over the last 2 minutes/.test(chart("loopHz").title), `${Math.min(...xs2)} ${chart("loopHz").title}`);
+  check(Math.min(...xs2) < 1 && /over the last 2 minutes/.test(title(chart("loopHz"))), `${Math.min(...xs2)} ${chart("loopHz").title}`);
 
   // Ten minutes on, the old samples are gone.
   page.clock.advance(10 * 60 * 1000);
@@ -843,7 +812,7 @@ test("the drawer: under the scan, in the view, taking its height from the scan's
   check(page.$("logToggle").parentNode === page.$("move").parentNode!.parentNode, "Log in the readouts' line");
   check(page.$("logToggle").getAttribute("aria-controls") === "roverLog", "it controls the drawer");
   const rules = cssRules(outside(stylesheet("rover.css"), "@container"));
-  const body = rules.filter((r) => r.selector === ".roverLog").map((r) => r.body).join("");
+  const body = bodyOf(rules, ".roverLog");
   check(/flex:\s*1\.4 1 0;/.test(body) && /min-height:\s*0;/.test(body) && /container:\s*roverlog \/ inline-size;/.test(body), `it shares the view's height, down to nothing: ${body}`);
   check(!/position:|transform:|contain:\s*(size|layout|paint|strict|content)/.test(body), "nothing that could become a stick's containing block");
   check(!/#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(/.test(stylesheet("rover.css").replace(/\/\*[\s\S]*?\*\//g, "")), "no literal colour");

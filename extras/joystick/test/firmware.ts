@@ -4,11 +4,8 @@
 // among them. Not a test itself: Vitest runs only *.test.ts.
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Telemetry } from "../src/protocol.ts";
-
-// The repository's root, three folders above this one.
-export const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+import { REPO } from "./harness.ts";
 
 // A file in src/, as text.
 export const src = (file: string): string => fs.readFileSync(path.join(REPO, "src", file), "utf8");
@@ -42,4 +39,3 @@ export function telemetry(extra: Record<string, unknown> = {}): Telemetry & Reco
   if (frame.mode === "MANUAL") for (const key of ["phase", "halt"] as const) if (!(key in extra)) delete frame[key];
   return frame;
 }
-

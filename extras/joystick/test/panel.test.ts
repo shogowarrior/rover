@@ -8,13 +8,11 @@
 // only the first, so one run shows the whole of a regression.
 import fs from "node:fs";
 import path from "node:path";
-import assert from "node:assert/strict";
-import { afterAll, test as vitestTest } from "vitest";
-import { loadPage, all, PANEL_ROOT, flush, connectOpen, pageFrames, found } from "./fake-dom.ts";
-import type { Page, Node_, FakeSocket, FakeEvent, PageOptions } from "./fake-dom.ts";
-import type { CssRule } from "./css.ts";
+import { loadPage, all, flush, connectOpen, pageFrames, found, title, attribute, connected, names, count, stickTouch, press, lift, toSimulator, toRover, answer } from "./fake-dom.ts";
+import type { Page, Node_, Canvas, FakeSocket, FakeEvent, PageOptions, StickTouch, Answer } from "./fake-dom.ts";
 import { vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
-import { stylesheet, cssRules, blockRules, outside, lookBlocks, tokensOf } from "./css.ts";
+import { stylesheet, cssRules, blockRules, outside, bodyOf, firstBodyOf, listBodyOf, lookBlocks, tokensOf, type CssRule } from "./css.ts";
+import { PANEL_ROOT, checked } from "./harness.ts";
 import { degrees, fitSteps } from "../src/support.ts";
 import * as protocol from "../src/protocol.ts";
 import { FAR_CM } from "../src/protocol.ts";
@@ -22,37 +20,13 @@ import { MOTIONS } from "../src/mecanum.ts";
 import { LookPicker } from "../src/look.ts";
 import { BEARINGS } from "../src/scan.ts";
 
-let failed: string[] = []; // the running test's failed checks
-let passes = 0;
-function check(cond: unknown, what: string): void {
-  if (cond) passes++;
-  else failed.push(what);
-}
-// Under Vitest's time limit (vitest.config.ts), so a program that never
-// ends fails by name rather than hanging the run. Vitest runs a file's tests
-// one after another, so they can share `failed`.
-function test(name: string, fn: () => void | Promise<void>): void {
-  vitestTest(name, async () => {
-    failed = [];
-    await fn();
-    assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
-  });
-}
-afterAll(() => console.log(`panel.test.ts: ${passes} checks passed`));
+const { check, test } = checked("panel.test.ts");
 
 /* --- helpers ------------------------------------------------------------- */
 
-// A page whose link is up and has had its first telemetry frame.
-function connected(frame: Record<string, unknown>, options?: PageOptions): { page: Page; ws: FakeSocket } {
-  const page = loadPage(options);
-  const ws = connectOpen(page);
-  ws.serverMsg(frame);
-  return { page, ws };
-}
-const names = (ws: FakeSocket, from = 0) => ws.moves().slice(from).map((m) => NAMES[m.move]);
-const count = (ws: FakeSocket) => ws.sent.length;
-
-// An attribute, "" where the page set none.
+// An attribute, "" where the page set none: for a check that it says
+// something, which "" fails. A check that it does not takes attribute(),
+// which fails where the page set none.
 function attr(node: Node_, name: string): string {
   return node.getAttribute(name) ?? "";
 }
@@ -66,18 +40,6 @@ function matchOf(text: string, re: RegExp): RegExpMatchArray {
 }
 // A case of test/vectors/stick_moves.json.
 interface StickCase { family: string; x: number; yUp: number; [field: string]: unknown }
-// A thumb on a stick's canvas as it is now, the translate stick's unless
-// another is given; (dx, dy) is from its centre.
-function stickTouch(page: Page, id = 0, c: Node_ = page.canvas) {
-  const touch = (dx: number, dy: number) => ({ identifier: id, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
-  return {
-    start(dx = 0, dy = 0) { page.fire(c, "touchstart", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
-    move(dx: number, dy: number) { page.fire(c, "touchmove", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
-    end() { page.fire(c, "touchend", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
-    cancel() { page.fire(c, "touchcancel", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
-  };
-}
-type StickTouch = ReturnType<typeof stickTouch>;
 // A thumb on the pivot stick's canvas.
 const pivotTouch = (page: Page, id = 0) => stickTouch(page, id, page.pivotCanvas);
 // Whether the pivot stick and its selector are on, every way the page says
@@ -89,8 +51,6 @@ function pivotsState(page: Page): string {
   if (say.every((v) => v === "yes") && driver === false) return "off";
   return `mixed ${say} driver ${driver}`;
 }
-const press = (page: Page, el: Node_, pointerId: number, extra: Record<string, unknown> = {}) => page.fire(el, "pointerdown", { pointerId, button: 0, ...extra });
-const lift = (page: Page, el: Node_, pointerId: number, type = "pointerup") => page.fire(el, type, { pointerId, button: 0 });
 // Each bearing of BEARINGS with the wedge and reading the fan drew for it,
 // found in the SVG, where they are laid out in BEARINGS order.
 type Bearing = (typeof BEARINGS)[number] & { wedge: Node_; reading: Node_ };
@@ -115,7 +75,7 @@ test("loads clean from the HTML: one script, ids, initial state", () => {
   check(page.$("connect").textContent === "Connect", "button Connect");
   check(page.$("linkState").textContent === "Not connected", `the chip says ${page.$("linkState").textContent}`);
   check(page.$("linkChip").dataset.say === "down", `the chip's colour: ${page.$("linkChip").dataset.say}`);
-  check(/^Not connected to the rover \(192\.168\.0\.115\)/.test(page.$("linkChip").title), `the chip's title names the address: ${page.$("linkChip").title}`);
+  check(/^Not connected to the rover \(192\.168\.0\.115\)/.test(title(page.$("linkChip"))), `the chip's title names the address: ${page.$("linkChip").title}`);
   check(page.$("linkPanel").hidden && page.$("linkChip").getAttribute("aria-expanded") === "false", "the link's popover closed at load");
   check(page.$("note").textContent === "Enter the rover's address and connect.", "help note");
   check(page.$("phaseCell").hidden === true, "phase hidden at load");
@@ -269,7 +229,7 @@ test("Connect is Cancel while connecting, and cancel is a neutral disconnect", (
   page.fire(page.$("connect"), "click");
   check(page.$("connect").textContent === "Cancel", "Cancel label");
   check(page.$("linkState").textContent === "Connecting…", `Connecting label: ${page.$("linkState").textContent}`);
-  check(/^Connecting to the rover at 10\.0\.0\.7/.test(page.$("linkChip").title), `the chip's title names the address being tried: ${page.$("linkChip").title}`);
+  check(/^Connecting to the rover at 10\.0\.0\.7/.test(title(page.$("linkChip"))), `the chip's title names the address being tried: ${page.$("linkChip").title}`);
   page.fire(page.$("connect"), "click");
   check(page.sockets.length === 1, "no second socket");
   check(page.sockets[0].closeCalls === 1, "closed");
@@ -340,7 +300,7 @@ test("a socket that never opens reads Not reachable, one that went reads Link lo
   check(page.$("connectTitle").textContent === "Not reachable", `card ${page.$("connectTitle").textContent}`);
   check(page.$("connectGo").textContent === "Try 10.0.0.99 again", `card button ${page.$("connectGo").textContent}`);
   check(page.$("connectGo").dataset.verb === "Try again", `its verb alone, for a narrow card: ${page.$("connectGo").dataset.verb}`);
-  check(/^Not reachable: no rover answered at 10\.0\.0\.99\./.test(page.$("linkChip").title), `chip title ${page.$("linkChip").title}`);
+  check(/^Not reachable: no rover answered at 10\.0\.0\.99\./.test(title(page.$("linkChip"))), `chip title ${page.$("linkChip").title}`);
   check(page.doc.body.dataset.link === "down" && heard.downs() === "linkLost", `down as ${heard.downs()}`);
   page.fire(page.$("connectGo"), "click"); // Try again is a press of Connect
   check(page.sockets.length === 2 && page.sockets[1].url === "ws://10.0.0.99:81", `tried again: ${page.sockets.map((w) => w.url)}`);
@@ -403,11 +363,11 @@ test("once the socket goes, the card names the field's address, not the old link
     ws.serverMsg(telemetry());
     page.$("host").value = "10.0.0.8";
     page.fire(page.$("host"), "input");
-    check(/10\.0\.0\.7/.test(page.$("linkChip").title), `${how}: while up the chip names the link's own: ${page.$("linkChip").title}`);
+    check(/10\.0\.0\.7/.test(title(page.$("linkChip"))), `${how}: while up the chip names the link's own: ${page.$("linkChip").title}`);
     end(page, ws);
     const go = page.$("connectGo");
     check(/10\.0\.0\.8/.test(go.textContent + go.title) && !/10\.0\.0\.7/.test(go.textContent + go.title), `${how}: card button ${go.textContent} / ${go.title}`);
-    check(/10\.0\.0\.8/.test(page.$("linkChip").title) && !/10\.0\.0\.7/.test(page.$("linkChip").title), `${how}: chip title ${page.$("linkChip").title}`);
+    check(/10\.0\.0\.8/.test(title(page.$("linkChip"))) && !/10\.0\.0\.7/.test(title(page.$("linkChip"))), `${how}: chip title ${page.$("linkChip").title}`);
     page.fire(go, "click");
     check(page.sockets[1].url === "ws://10.0.0.8:81", `${how}: connected to ${page.sockets[1].url}`);
     check(page.$("connectTitle").textContent === "Connecting to 10.0.0.8…", `${how}: card ${page.$("connectTitle").textContent}`);
@@ -532,7 +492,7 @@ test("mouse-driven stick: hovering a rotate button mid-drag does not stop it", (
 // A mouse on a stick's canvas, the translate stick's unless another is
 // given; (dx, dy) is from its centre. joy.js follows a drag on the
 // document, as it does the release.
-function mouseStick(page: Page, c: Node_ = page.canvas) {
+function mouseStick(page: Page, c: Canvas = page.canvas) {
   return {
     down(extra = {}) { page.fire(c, "mousedown", { button: 0, ...extra }); },
     move(dx: number, dy: number) { page.fire(page.doc, "mousemove", { pageX: c.width / 2 + dx, pageY: c.height / 2 + dy }); },
@@ -794,7 +754,7 @@ test("phase readout: autonomous only, halt reason shown", () => {
   ws.serverMsg(telemetry({ phase: "HALTED", halt: "boxed in" }));
   check(page.$("phase").textContent === "Halted: boxed in", page.$("phase").textContent);
   check(page.$("phase").dataset.tone === "warn", "halt tone");
-  check(page.$("phaseCell").dataset.halted === "yes" && /halted/.test(page.$("phaseCell").title), `the halt's own words, titled: ${page.$("phaseCell").title}`);
+  check(page.$("phaseCell").dataset.halted === "yes" && /halted/.test(title(page.$("phaseCell"))), `the halt's own words, titled: ${page.$("phaseCell").title}`);
   ws.serverMsg(telemetry({ phase: "CRUISE", halt: "sensor silent" }));
   check(page.$("phase").textContent === "Halted: sensor silent", `a halt whatever the phase says: ${page.$("phase").textContent}`);
   const caption = cssRules(panelCss()).find((r) => r.selector === '#phaseCell[data-halted="yes"] .label');
@@ -988,7 +948,7 @@ test("Autonomous with no link: nothing sent, the link's popover opens and says w
   check(ws.sent.length === 0 && /Needs a link/.test(attr(auto, "title")), "connecting: nothing sent");
   ws.serverOpen();
   ws.serverMsg(telemetry({ mode: "MANUAL" }));
-  check(!/Needs a link/.test(attr(auto, "title")), `up: the plain title: ${attr(auto, "title")}`);
+  check(!/Needs a link/.test(attribute(auto, "title")), `up: the plain title: ${attr(auto, "title")}`);
   page.fire(auto, "click");
   check(names(ws).join() === "RESUME_AUTONOMOUS", `up: a press resumes: ${names(ws)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
@@ -1180,7 +1140,7 @@ test("the scan: a connect card over it while no link is up, and the scan empty u
   const empty = () => page.$("scan").dataset.empty;
   const go = page.$("connectGo");
   check(empty() === "yes", `at load: ${empty()}`);
-  check(go.textContent === "Connect to 192.168.0.115" && /192\.168\.0\.115/.test(go.title), `the card names the address: ${go.textContent} | ${go.title}`);
+  check(go.textContent === "Connect to 192.168.0.115" && /192\.168\.0\.115/.test(title(go)), `the card names the address: ${go.textContent} | ${go.title}`);
   // The card's button is a press of Connect, whatever Connect does now.
   page.fire(go, "click");
   check(page.sockets.length === 1 && page.doc.body.dataset.link === "connecting", "a press connects");
@@ -1193,7 +1153,7 @@ test("the scan: a connect card over it while no link is up, and the scan empty u
   check(empty() === "no", "a frame without distances is a frame: the rover is there");
   ws.serverDrop();
   check(page.doc.body.dataset.link === "down" && empty() === "no", "gone: its last scan stays, as history");
-  check(go.textContent === "Reconnect to 10.0.0.7" && /again/.test(go.title), `after a lost link: ${go.textContent} | ${go.title}`);
+  check(go.textContent === "Reconnect to 10.0.0.7" && /again/.test(title(go)), `after a lost link: ${go.textContent} | ${go.title}`);
   ws = connectOpen(page);
   check(empty() === "yes", "a new link starts from nothing");
   ws.serverMsg(telemetry({ distanceFront: 80 }));
@@ -1232,10 +1192,10 @@ test("the scan: a connect card over it while no link is up, and the scan empty u
   // to 9 px on a phone (the review's phones 1).
   const card = cssRules(panelCss()).find((r) => r.selector === ".scan" && /grid-template:/.test(r.body));
   check(card && /grid-template:\s*auto minmax\(0, 1fr\) \/ minmax\(0, 1fr\);/.test(card.body), `the card's cell: ${card && card.body}`);
-  const cell = (selector: string) => cssRules(panelCss()).filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(/grid-area:\s*2 \/ 1;/.test(cell(".scan > *")) && /grid-area:\s*1 \/ 1;/.test(cell(".scan > :is(.fault, .scanLegend)")) && /visibility:\s*hidden/.test(cell(".scan:has(> .fault:not([hidden])) > .scanLegend")), `the card and the fan in the cell, the fault in the legend's place over them: ${cell(".scan > *")} | ${cell(".scan > :is(.fault, .scanLegend)")}`);
-  const px = (selector: string, prop: string) => Number((cell(selector).match(new RegExp(`${prop}:\\s*(\\d+)px`)) || [])[1]);
-  check(px(".fault summary", "height") + 2 === px(".scanLegend", "line-height") && /padding:\s*0 /.test(cell(".fault")), `the fault closed the legend's height, its edge included: ${px(".fault summary", "height")} + 2 vs ${px(".scanLegend", "line-height")}`);
+  const rules = cssRules(panelCss());
+  check(/grid-area:\s*2 \/ 1;/.test(bodyOf(rules, ".scan > *")) && /grid-area:\s*1 \/ 1;/.test(bodyOf(rules, ".scan > :is(.fault, .scanLegend)")) && /visibility:\s*hidden/.test(bodyOf(rules, ".scan:has(> .fault:not([hidden])) > .scanLegend")), `the card and the fan in the cell, the fault in the legend's place over them: ${bodyOf(rules, ".scan > *")} | ${bodyOf(rules, ".scan > :is(.fault, .scanLegend)")}`);
+  const px = (selector: string, prop: string) => Number((bodyOf(rules, selector).match(new RegExp(`${prop}:\\s*(\\d+)px`)) || [])[1]);
+  check(px(".fault summary", "height") + 2 === px(".scanLegend", "line-height") && /padding:\s*0 /.test(bodyOf(rules, ".fault")), `the fault closed the legend's height, its edge included: ${px(".fault summary", "height")} + 2 vs ${px(".scanLegend", "line-height")}`);
   const own = cssRules(panelCss()).find((r) => r.selector === ".connectCard");
   check(own && /display:\s*none/.test(own.body), "otherwise not shown");
   // On a layer over the fan, whatever fades the fan: an opacity on the
@@ -1249,15 +1209,14 @@ test("the scan: a connect card over it while no link is up, and the scan empty u
   // or reading stuck out at the card's corners (the critic's round 3).
   // The legend keeps its row, unseen, so the first frame moves nothing.
   // A link that went keeps its last scan, dimmed, legible, as history.
-  const faint = (selector: string) => cssRules(panelCss()).filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(/opacity:\s*0\.3\d?;/.test(faint('body:not([data-link="up"]) #scan[data-empty="yes"]')), `the empty fan faint: ${faint('body:not([data-link="up"]) #scan[data-empty="yes"]')}`);
-  check(/display:\s*none/.test(faint('body:not([data-link="up"]) #scan[data-empty="yes"] :is(.tick, .reading)')), "its names and its readings' dashes out of sight");
-  check(/visibility:\s*hidden/.test(faint('body:not([data-link="up"]) .scan:has(> #scan[data-empty="yes"]) > .scanLegend')), "the legend out of sight, keeping its place");
-  check(/opacity:\s*0\.25/.test(faint('body:not([data-link="up"]) .wedge')) && /fill:\s*var\(--dim\)/.test(faint('body:not([data-link="up"]) .reading')), "a lost link's last scan dimmed, its readings still there");
+  check(/opacity:\s*0\.3\d?;/.test(bodyOf(rules, 'body:not([data-link="up"]) #scan[data-empty="yes"]')), `the empty fan faint: ${bodyOf(rules, 'body:not([data-link="up"]) #scan[data-empty="yes"]')}`);
+  check(/display:\s*none/.test(bodyOf(rules, 'body:not([data-link="up"]) #scan[data-empty="yes"] :is(.tick, .reading)')), "its names and its readings' dashes out of sight");
+  check(/visibility:\s*hidden/.test(bodyOf(rules, 'body:not([data-link="up"]) .scan:has(> #scan[data-empty="yes"]) > .scanLegend')), "the legend out of sight, keeping its place");
+  check(/opacity:\s*0\.25/.test(bodyOf(rules, 'body:not([data-link="up"]) .wedge')) && /fill:\s*var\(--dim\)/.test(bodyOf(rules, 'body:not([data-link="up"]) .reading')), "a lost link's last scan dimmed, its readings still there");
   // Its stop and go rings grey with it, their dashes kept: in red and
   // amber over a greyed fan they were the loudest things in the view (the
   // review's laptops 7). The legend's swatches keep their colours.
-  const rings = faint('body:not([data-link="up"]) #scan .ring:is(.go, .stop)');
+  const rings = bodyOf(rules, 'body:not([data-link="up"]) #scan .ring:is(.go, .stop)');
   check(/stroke:\s*var\(--dim\)/.test(rings) && !/stroke-dasharray/.test(rings), `a lost link's rings grey, dashed still: ${rings}`);
   check(up(page.$("scan")).querySelectorAll(".connectCard").length === 1, "in the scan's own card");
   check(page.$("connectGo").title && page.$("changeAddress").getAttribute("title"), "both its buttons titled");
@@ -1352,7 +1311,7 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
   const [RS, RMAXPX] = [g("ScanView.READING_UNITS"), g("ScanView.READING_MAX_PX")];
   const rootVar = (name: string) => Number((panelCss().match(new RegExp(`${name}:\\s*([\\d.]+)px;`)) || [])[1]);
   check(RS === rootVar("--scan-reading"), `ScanView's reading size is panel.css's: ${RS} vs ${rootVar("--scan-reading")}`);
-  check(new RegExp(`calc\\(${RMAXPX}px / var\\(--scan-k, 1\\)\\)`).test(cssRules(outside(panelCss(), "@media")).filter((r) => r.selector === ".reading").map((r) => r.body).join("")), `and its cap: ${RMAXPX}px`);
+  check(new RegExp(`calc\\(${RMAXPX}px / var\\(--scan-k, 1\\)\\)`).test(bodyOf(cssRules(outside(panelCss(), "@media")), ".reading")), `and its cap: ${RMAXPX}px`);
   const TS = rootVar("--scan-tick");
   for (const [layout, x0, x1, shape] of [["wide", 0, W, (k: number) => [W * k, H * k * 1.02]], ["tall", TX, TX + TW, (k: number) => [TW * k, H * k * 1.5]]]) {
     // From where no reading fits at 12 px, past where the names show, to
@@ -1365,7 +1324,7 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
       // A reading 12 px on screen at least, as a name is (the review's
       // phones 1: 8 to 10 px on a phone), as panel.css draws it.
       const RP = g("ScanView.READING_MIN_PX");
-      check(RP === 12 && new RegExp(`max\\(calc\\(${RP}px / var\\(--scan-k, 1\\)\\), min\\(var\\(--scan-reading\\)`).test(cssRules(outside(panelCss(), "@media")).filter((r) => r.selector === ".reading").map((r) => r.body).join("")), `a reading's floor: ${RP} px`);
+      check(RP === 12 && new RegExp(`max\\(calc\\(${RP}px / var\\(--scan-k, 1\\)\\), min\\(var\\(--scan-reading\\)`).test(bodyOf(cssRules(outside(panelCss(), "@media")), ".reading")), `a reading's floor: ${RP} px`);
       const rs = Math.max(RP / k, Math.min(RS, RMAXPX / k)) / RS;
       // A name 12 px on screen at least (ScanView.TICK_PX), so it shows
       // only where 12 px takes no more units than a reading.
@@ -1456,13 +1415,13 @@ test("scan fit: the larger layout for the box, measured as it changes, and smudg
   // Never larger on screen than a reading or a name needs, whatever the
   // fan's scale, and a name never under 12 px; the legend at the page's
   // smallest type, in the dim ink, never over the fan or taking a press.
-  const rule = (selector: string) => cssRules(outside(css, "@media")).filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-reading\), calc\(28px \/ var\(--scan-k, 1\)\)\)\);/.test(rule(".reading")), `readings capped, and floored at 12 px: ${rule(".reading")}`);
-  check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-tick\), calc\(14px \/ var\(--scan-k, 1\)\)\)\);/.test(rule(".tick")), `names capped, and floored at 12 px: ${rule(".tick")}`);
+  const base = cssRules(outside(css, "@media"));
+  check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-reading\), calc\(28px \/ var\(--scan-k, 1\)\)\)\);/.test(bodyOf(base, ".reading")), `readings capped, and floored at 12 px: ${bodyOf(base, ".reading")}`);
+  check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-tick\), calc\(14px \/ var\(--scan-k, 1\)\)\)\);/.test(bodyOf(base, ".tick")), `names capped, and floored at 12 px: ${bodyOf(base, ".tick")}`);
   check(page.evalIn("ScanView.TICK_PX") === 12, "the floor scan.ts lays the names out for");
-  const legend = rule(".scanLegend");
+  const legend = bodyOf(base, ".scanLegend");
   check(/font-size:\s*var\(--t-sm\);/.test(legend) && /color:\s*var\(--dim\);/.test(legend) && /white-space:\s*nowrap;/.test(legend) && /pointer-events:\s*none;/.test(legend) && /justify-self:\s*start;/.test(legend), `the legend quiet, one line, in the corner: ${legend}`);
-  check(/width:\s*20px;/.test(rule(".legendSwatch")), `its dashes long enough to tell apart: ${rule(".legendSwatch")}`);
+  check(/width:\s*20px;/.test(bodyOf(base, ".legendSwatch")), `its dashes long enough to tell apart: ${bodyOf(base, ".legendSwatch")}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -2496,7 +2455,7 @@ test("schemes: until telemetry names a scheme nothing is pressed, both segments 
   };
   check(SCHEMES.every((s) => findSchemeButton(page, s) !== undefined), "two segments built");
   unknown("at load");
-  check(/has not reported its control scheme/.test(schemeButton(page, "NORMAL").title), `the segments say why neither is lit: ${schemeButton(page, "NORMAL").title}`);
+  check(/has not reported its control scheme/.test(title(schemeButton(page, "NORMAL"))), `the segments say why neither is lit: ${schemeButton(page, "NORMAL").title}`);
 
   const ws = connectOpen(page);
   unknown("connected, no telemetry yet");
@@ -2532,8 +2491,8 @@ test("schemes: a wish made before connecting goes to the rover with its first fr
   page.fire(schemeButton(page, "ADVANCED"), "click");
   const wished = schemeButton(page, "ADVANCED");
   check(pendingScheme(page) === "ADVANCED" && shownScheme(page) === "unknown", `wished: marked ${pendingScheme(page)}, shown ${shownScheme(page)}`);
-  check(/^Advanced: .* Sent to the rover as soon as it reports its scheme/.test(wished.title), `the wished segment says what will happen: ${wished.title}`);
-  check(!/Sent to the rover/.test(schemeButton(page, "NORMAL").title), `the other does not: ${schemeButton(page, "NORMAL").title}`);
+  check(/^Advanced: .* Sent to the rover as soon as it reports its scheme/.test(title(wished)), `the wished segment says what will happen: ${wished.title}`);
+  check(!/Sent to the rover/.test(title(schemeButton(page, "NORMAL"))), `the other does not: ${schemeButton(page, "NORMAL").title}`);
   check(page.$("scheme").getAttribute("aria-busy") === "true", "busy while wished");
   check(page.sockets.length === 0 && pivotsState(page) === "off", `a wish connects nothing and turns no pivot on: ${pivotsState(page)}`);
 
@@ -2544,7 +2503,7 @@ test("schemes: a wish made before connecting goes to the rover with its first fr
   check(ws.sent.join() === '{"scheme":"ADVANCED"}', `the first frame sent ${ws.sent}`);
   check(page.evalIn("schemeToggle.wanted") === null, "the wish is spent");
   check(pendingScheme(page) === "ADVANCED" && shownScheme(page) === "NORMAL" && page.$("scheme").dataset.state === "pending", `pending as a press's: ${pendingScheme(page)}, shown ${shownScheme(page)}`);
-  check(!/Sent to the rover as soon/.test(wished.title), `no longer titled as a wish: ${wished.title}`);
+  check(!/Sent to the rover as soon/.test(title(wished)), `no longer titled as a wish: ${wished.title}`);
   liveFor(page, ws, 500, { scheme: "NORMAL" });
   check(count(ws) === 1, `a frame before the rover's answer sent ${ws.sent}`);
   liveFor(page, ws, 1000, { scheme: "ADVANCED" });
@@ -2581,7 +2540,7 @@ test("schemes: a press on the other segment replaces a wish, and a press on the 
   page.fire(schemeButton(page, "NORMAL"), "click");
   page.fire(schemeButton(page, "ADVANCED"), "click");
   check(pendingScheme(page) === "ADVANCED" && page.evalIn("schemeToggle.wanted") === "ADVANCED", `replaced: marked ${pendingScheme(page)}`);
-  check(!/Sent to the rover/.test(schemeButton(page, "NORMAL").title), "the replaced one no longer titled as the wish");
+  check(!/Sent to the rover/.test(title(schemeButton(page, "NORMAL"))), "the replaced one no longer titled as the wish");
   let ws = connectOpen(page);
   ws.serverMsg(telemetry({ scheme: "NORMAL", mode: "MANUAL" }));
   check(ws.sent.join() === '{"scheme":"ADVANCED"}', `the replacement went: ${ws.sent}`);
@@ -2590,7 +2549,7 @@ test("schemes: a press on the other segment replaces a wish, and a press on the 
   page.fire(schemeButton(page, "NORMAL"), "click");
   page.fire(schemeButton(page, "NORMAL"), "click");
   check(pendingScheme(page) === null && page.evalIn("schemeToggle.wanted") === null, `dropped: marked ${pendingScheme(page)}`);
-  check(page.$("scheme").getAttribute("aria-busy") === "false" && !/Sent to the rover/.test(schemeButton(page, "NORMAL").title), "not busy, and titled as unknown again");
+  check(page.$("scheme").getAttribute("aria-busy") === "false" && !/Sent to the rover/.test(title(schemeButton(page, "NORMAL"))), "not busy, and titled as unknown again");
   ws = connectOpen(page);
   ws.serverMsg(telemetry({ scheme: "ADVANCED", mode: "MANUAL" }));
   liveFor(page, ws, 2000, { scheme: "ADVANCED" });
@@ -2654,7 +2613,7 @@ test("schemes: a wish is said in words on the connect card and in the link's pop
   check(words && /color:\s*var\(--dim\)/.test(words.body), `its words: ${words && words.body}`);
   const short = blockRules(panelCss(), "@container scan (max-height: 169.98px) {") || [];
   const shortHidden = short.filter((r) => /display:\s*none;/.test(r.body)).map((r) => r.selector).join();
-  const shortNote = short.filter((r) => r.selector === ".connectCard .schemeWish").map((r) => r.body).join("");
+  const shortNote = bodyOf(short, ".connectCard .schemeWish");
   check(/\.connectTitle/.test(shortHidden) && !/schemeWish/.test(shortHidden), `a short card's title gone, the note kept: ${shortHidden}`);
   check(/grid-area:\s*1 \/ 1 \/ auto \/ -1;/.test(shortNote) && short.some((r) => r.selector === ".connectGo" && /grid-area:\s*3 \/ 2;/.test(r.body)), `a short card's note a line over its buttons, across the card: ${shortNote}`);
   const narrowHidden = (blockRules(panelCss(), "@container scan (max-height: 169.98px) and (max-width: 329.98px) {") || []).filter((r) => /display:\s*none;/.test(r.body)).map((r) => r.selector).join();
@@ -2788,7 +2747,7 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
   for (const [family, word] of [["PIVOT", "Pivot"], ["PIVOT_SIDEWAYS", "Sideways"]]) {
     const button = familyButton(page, family);
     check(button.children.length === 1 && button.children[0].textContent === word, `${family}: the word ${word} alone, got ${button.children.map((n) => n.tagName + ":" + n.textContent)}`);
-    check(new RegExp(`^${family === "PIVOT" ? "Pivot" : "Pivot sideways"}: `).test(button.title), `${family}: titled with what it does: ${button.title}`);
+    check(new RegExp(`^${family === "PIVOT" ? "Pivot" : "Pivot sideways"}: `).test(title(button)), `${family}: titled with what it does: ${button.title}`);
   }
 
   const want = {
@@ -2800,7 +2759,7 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
   // same, with the moves its corners would send.
   const off = (when: string) => {
     check(pivotsState(page) === "off" && noteSays() === OFF, `${when}: pivots ${pivotsState(page)}, note ${noteSays()}`);
-    check(page.$("pivotPad").title.length > 0 && !page.$("family").hidden && !page.$("pivotPad").hidden && !page.$("stickHints").hidden, `${when}: shown, with a title`);
+    check(title(page.$("pivotPad")).length > 0 && !page.$("family").hidden && !page.$("pivotPad").hidden && !page.$("stickHints").hidden, `${when}: shown, with a title`);
     check(page.$("stickLabel").textContent === "Translate", `${when}: caption ${page.$("stickLabel").textContent}`);
   };
   off("before telemetry");
@@ -2976,20 +2935,19 @@ test("motorsReady: the fault trades height with the scan inside the view, never 
   check(page.$("motorsFault").parentNode === card && attr(card, "class") === "scan", "the fault is in the scan's card");
   check(card.parentNode === page.$("view"), "the card in the view pane");
   const base = cssRules(outside(panelCss(), "@media"));
-  const rule = (selector: string) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
   // The pane's size is the grid's: its content counts for nothing.
-  check(/min-height:\s*0;/.test(rule(".view")) && /grid-area:\s*view;/.test(rule(".view")) && /contain:\s*size;/.test(rule(".view")), `the pane sized by its grid area: ${rule(".view")}`);
+  check(/min-height:\s*0;/.test(bodyOf(base, ".view")) && /grid-area:\s*view;/.test(bodyOf(base, ".view")) && /contain:\s*size;/.test(bodyOf(base, ".view")), `the pane sized by its grid area: ${bodyOf(base, ".view")}`);
   // The card is a size container: the fault's row takes height from the
   // fan, never from the pane.
-  check(/container:\s*scan \/ size;/.test(rule(".scan")) && /flex:\s*1 1 0;/.test(rule(".scan")) && /min-height:\s*0;/.test(rule(".scan")), `the scan takes what the pane gives: ${rule(".scan")}`);
-  const fault = rule(".fault");
+  check(/container:\s*scan \/ size;/.test(bodyOf(base, ".scan")) && /flex:\s*1 1 0;/.test(bodyOf(base, ".scan")) && /min-height:\s*0;/.test(bodyOf(base, ".scan")), `the scan takes what the pane gives: ${bodyOf(base, ".scan")}`);
+  const fault = bodyOf(base, ".fault");
   check(/min-height:\s*0;/.test(fault) && /overflow-y:\s*auto;/.test(fault), `the fault gives way and scrolls: ${fault}`);
   // As wide as its line, 520 px at most, its caret right after its words:
   // across a wide view it read as a page-wide banner, its caret 900 px
   // from the words (the critic's round 3).
   check(/justify-self:\s*start;/.test(fault) && /max-width:\s*520px;/.test(fault), `the fault as wide as its line: ${fault}`);
-  const caret = rule(".fault summary::after");
-  check(caret && !/\bauto\b/.test(caret) && !/flex:\s*1/.test(rule(".fault strong")), `its caret right after its words: ${caret}`);
+  const caret = bodyOf(base, ".fault summary::after");
+  check(caret && !/\bauto\b/.test(caret) && !/flex:\s*1/.test(bodyOf(base, ".fault strong")), `its caret right after its words: ${caret}`);
   const cap = (fault.match(/max-height:\s*(\d+)cqh;/) || [])[1];
   check(cap && Number(cap) <= 50, `at most half the card: ${cap}`);
   // No row of the shell's is the fault's, on any layout: it never opens one
@@ -3030,13 +2988,13 @@ test("readouts: the chip's temperature, then the captions go before a value is c
   const line = cssRules(outside(panelCss(), "@media")).find((r) => r.selector === ".readouts");
   check(line && /height:\s*var\(--readouts-h\);/.test(line.body) && /white-space:\s*nowrap;/.test(line.body), "one line, one height");
   const page = loadPage();
-  const cells = all(page.doc.documentElement.querySelector(".readouts")).filter((n) => (n.getAttribute && n.getAttribute("class")) === "cell");
+  const cells = all(found(page.doc.documentElement.querySelector(".readouts"), ".readouts")).filter((n) => (n.getAttribute && n.getAttribute("class")) === "cell");
   check(cells.length === 3 && cells.every((c) => (c.getAttribute("title") || "").length > 0), `each cell titled: ${cells.map((c) => c.getAttribute("title"))}`);
-  check(page.doc.documentElement.querySelector(".readouts").dataset.fit === "words", "a page that cannot measure keeps every word");
+  check(found(page.doc.documentElement.querySelector(".readouts"), ".readouts").dataset.fit === "words", "a page that cannot measure keeps every word");
   // Measured: a line too narrow for every word lets the chip go and keeps
   // the captions. The chip's cell, out of sight, is 1 px wide and its value
   // wider: counted as cut, it took every caption with it (320 x 568).
-  const readouts = page.doc.documentElement.querySelector(".readouts");
+  const readouts = found(page.doc.documentElement.querySelector(".readouts"), ".readouts");
   const measure = (id: string, widths: () => { scroll: number; client: number; cell: number }) => {
     const value = page.$(id);
     Object.defineProperty(value, "scrollWidth", { configurable: true, get: () => widths().scroll });
@@ -3062,21 +3020,20 @@ test("readouts: the chip's temperature, then the captions go before a value is c
 test("on its side: a stick down each edge, Stop between them, and nothing in the middle moves a stick", () => {
   const side = mediaRules(LANDSCAPE_PHONE) || [];
   const narrow = mediaRules("@media (orientation: landscape) and (max-height: 520px) and (max-width: 779.98px) {") || [];
-  const body = (rules: CssRule[], selector: string) => rules.filter((r) => r.selector.replace(/\s+/g, " ") === selector).map((r) => r.body).join("");
   const areas = (text: string) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((row) => row.replace(/\s+/g, " ")).join(" ");
   // The shell's columns and the dock's are the same three, the dock's
   // middle left empty for the top and the view.
   const columns = "grid-template-columns: var(--stick) minmax(0, 1fr) var(--stick);";
-  check(body(side, ".shell").includes(columns) && body(side, ".controls").includes(columns), "the shell's columns are the dock's");
-  check(areas(body(side, ".shell")) === '". head ." ". view ."', `the middle column: ${areas(body(side, ".shell"))}`);
+  check(bodyOf(side, ".shell").includes(columns) && bodyOf(side, ".controls").includes(columns), "the shell's columns are the dock's");
+  check(areas(bodyOf(side, ".shell")) === '". head ." ". view ."', `the middle column: ${areas(bodyOf(side, ".shell"))}`);
   // The view lies over the dock's empty middle: positioned, so it is over
   // the dock spanning the screen behind it, and takes its own presses. It
   // is no stick's ancestor (the stick-ancestor test reads every rule).
-  check(/position:\s*relative;/.test(cssRules(outside(panelCss(), "@media")).filter((r) => r.selector === ".view").map((r) => r.body).join("")), "the view over the dock");
+  check(/position:\s*relative;/.test(bodyOf(cssRules(outside(panelCss(), "@media")), ".view")), "the view over the dock");
   // The pivot stick's line in its own column alone: the view lies over the
   // middle, so the line never reaches across it, only over the gap beside
   // its column (the schemes' test).
-  check(areas(body(side, ".controls")) === '"label . family" ". . note" "move . pivot" "spin . speed"', `a stick down each edge: ${areas(body(side, ".controls"))}`);
+  check(areas(bodyOf(side, ".controls")) === '"label . family" ". . note" "move . pivot" "spin . speed"', `a stick down each edge: ${areas(bodyOf(side, ".controls"))}`);
   // Stop is in the top's second cell. Beside the Program tab the top keeps
   // to the middle of the screen, as on the Drive tab, so a switch of tab
   // moves neither Stop nor anything beside it: the shell's columns are the
@@ -3085,10 +3042,10 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // the width, the view shown or hidden: two panes at most, never the
   // view, the editor and the console side by side (the critic's round 1).
   const split = "grid-template-columns: var(--stick) max(0px, 40% - var(--stick)) minmax(0, 1fr) var(--stick);";
-  check(body(side, ".shell:has(> #programTab:not([hidden]))").includes(split), `the middle column split in two: ${body(side, ".shell:has(> #programTab:not([hidden]))")}`);
+  check(bodyOf(side, ".shell:has(> #programTab:not([hidden]))").includes(split), `the middle column split in two: ${bodyOf(side, ".shell:has(> #programTab:not([hidden]))")}`);
   const expected = { ".shell:has(> #programTab:not([hidden]))": "view view main main", '.shell:has(> #programTab[data-view="hidden"]:not([hidden]))': "main main main main" };
   for (const [selector, under] of Object.entries(expected)) {
-    const program = areas(body(side, selector)).split('" "').map((row) => row.replace(/"/g, "").trim().split(/\s+/));
+    const program = areas(bodyOf(side, selector)).split('" "').map((row) => row.replace(/"/g, "").trim().split(/\s+/));
     check(program[0] && program[0].join(" ") === ". head head .", `${selector}: the top in the middle, over both halves: ${program.map((row) => row.join(" ")).join(" / ")}`);
     check(program[1] && program[1].join(" ") === under, `${selector}: the editor under it, to the right edge: ${program.map((row) => row.join(" ")).join(" / ")}`);
   }
@@ -3099,10 +3056,10 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // for every width on its side places the tab, the toolbar or its
   // controls on the shell's tracks, and nothing lays the console beside
   // the editor.
-  const tab = body(side, "#programTab:not([hidden])");
+  const tab = bodyOf(side, "#programTab:not([hidden])");
   check(!/grid-(row|column|area|template)/.test(tab) && !/display:/.test(tab), `the tab in its area, a column: ${tab}`);
   const programSide = blockRules(stylesheet("program.css"), LANDSCAPE_PHONE) || [];
-  const where = (selector: string) => body(programSide, selector);
+  const where = (selector: string) => bodyOf(programSide, selector);
   const placed = [...programSide, ...side].filter((r) => /programBar|#programRun|#programStop|menuHolder|#viewToggle|programStage/.test(r.selector) && /grid-|display:/.test(r.body));
   check(placed.length === 0, `the toolbar a row over the editor, as everywhere: ${placed.map((r) => r.selector)}`);
   check(!/flex-direction:\s*row/.test(where(".programStage")) && !programSide.some((r) => /programConsole/.test(r.selector)), `the console under the editor: ${where(".programStage")}`);
@@ -3113,7 +3070,7 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // right, a row a cell's, and the editor's card starts under the cells,
   // the width the view leaves it. Two rows of two, never the four slabs.
   const bands = mediaRules("@media (orientation: landscape) and (max-height: 520px) and (min-width: 568px) {") || [];
-  const banded = (selector: string) => body(bands, selector);
+  const banded = (selector: string) => bodyOf(bands, selector);
   check(/grid-area:\s*1 \/ 1 \/ -1 \/ -1;/.test(banded("#programTab:not([hidden])")) && /grid-template-columns:\s*subgrid;/.test(banded("#programTab:not([hidden])")) && /container-type:\s*normal;/.test(banded("#programTab:not([hidden])")),
     `from 568 px: the tab on the shell's tracks, no container: ${banded("#programTab:not([hidden])")}`);
   check(/grid-area:\s*1 \/ 1 \/ 2 \/ -1;/.test(banded("#programTab .programBar")) && /grid-template-rows:\s*var\(--ctl\) var\(--ctl\);/.test(banded("#programTab .programBar")),
@@ -3141,7 +3098,7 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   check(!/\btop:/.test(fileMenu)
     && /max-height:\s*calc\(100 \* var\(--svh\) - 2 \* var\(--cell-h\) - 6px - 3 \* var\(--s-2\) - var\(--ctl\) - var\(--s-1\) - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\);/.test(fileMenu)
     && /overflow-y:\s*auto;/.test(fileMenu), `the File menu under the toolbar, under both rows of cells, on the screen: ${fileMenu}`);
-  const bandMenu = body(blockRules(stylesheet("program.css"), "@media (orientation: landscape) and (max-height: 520px) and (min-width: 568px) {") || [], "#programMenuList");
+  const bandMenu = bodyOf(blockRules(stylesheet("program.css"), "@media (orientation: landscape) and (max-height: 520px) and (min-width: 568px) {") || [], "#programMenuList");
   // In the band its right edge stays at its button's, but it hangs from
   // the cells' foot, 4 px under them: from its button, 208 px wide, it
   // slid under the second cell, "Examples" read "mples", and a press on
@@ -3152,7 +3109,7 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   check(/top:\s*calc\(2 \* var\(--cell-h\) \+ 6px - \(var\(--cell-h\) - var\(--ctl\)\) \/ 2 \+ var\(--s-1\)\);/.test(bandMenu) && /max-height:\s*calc\(100 \* var\(--svh\) - 2 \* var\(--cell-h\) - 6px - var\(--s-1\) - 2 \* var\(--s-2\) - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\);/.test(bandMenu) && !/\b(left|right):/.test(bandMenu),
     `in the band, from the cells' foot to the screen's, its right edge at its button's: ${bandMenu}`);
   const band = mediaRules("@media (orientation: landscape) and (max-height: 520px) and (min-width: 568px) {") || [];
-  check(/padding-top:\s*calc\(\(var\(--cell-h\) - var\(--ctl\)\) \/ 2\);/.test(body(band, "#programTab .programBar")) && /grid-area:\s*1 \/ -2;/.test(body(band, "#programTab .menuHolder")), "its button in the band's first row, at the cells' first row");
+  check(/padding-top:\s*calc\(\(var\(--cell-h\) - var\(--ctl\)\) \/ 2\);/.test(bodyOf(band, "#programTab .programBar")) && /grid-area:\s*1 \/ -2;/.test(bodyOf(band, "#programTab .menuHolder")), "its button in the band's first row, at the cells' first row");
   // Under 568 px (480 x 320) the top spans the screen, a cell a row, and
   // leaves no bands: the toolbar in the top's row lay under the cells, Run
   // out of reach (the merge of the cells' and the Program tab's round 2).
@@ -3160,17 +3117,17 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // the File menu stops at the foot under both rows of cells (the rule
   // for every width on its side, above, which the bands' overrides).
   const narrowSide = mediaRules("@media (orientation: landscape) and (max-height: 520px) and (max-width: 567.98px) {") || [];
-  check(areas(body(narrowSide, ".shell:has(> #programTab:not([hidden]))")).startsWith('"head head head head"'), `under 568 px: the top across the screen: ${body(narrowSide, ".shell:has(> #programTab:not([hidden]))")}`);
+  check(areas(bodyOf(narrowSide, ".shell:has(> #programTab:not([hidden]))")).startsWith('"head head head head"'), `under 568 px: the top across the screen: ${bodyOf(narrowSide, ".shell:has(> #programTab:not([hidden]))")}`);
   // The tab starts under the top, on the shell's tracks, its toolbar a
   // row across the screen and the editor's card under it, beside the view
   // or the screen's width; the view, shown, starts level with the card.
   // Beside a 40% view the card was 245 px, and its toolbar needs 277: View
   // lay past its edge (measured headless).
-  check(/grid-area:\s*2 \/ 1 \/ -1 \/ -1;/.test(body(narrowSide, "#programTab:not([hidden])")) && /grid-template-columns:\s*subgrid;/.test(body(narrowSide, "#programTab:not([hidden])")) && /container-type:\s*normal;/.test(body(narrowSide, "#programTab:not([hidden])")),
-    `under 568 px: the tab under the top, on the shell's tracks: ${body(narrowSide, "#programTab:not([hidden])")}`);
-  check(/grid-area:\s*1 \/ 1 \/ 2 \/ -1;/.test(body(narrowSide, "#programTab .programBar")) && /grid-area:\s*2 \/ 3 \/ 3 \/ -1;/.test(body(narrowSide, "#programTab .programStage")) && /grid-area:\s*2 \/ 1 \/ 3 \/ -1;/.test(body(narrowSide, '#programTab[data-view="hidden"] .programStage')),
+  check(/grid-area:\s*2 \/ 1 \/ -1 \/ -1;/.test(bodyOf(narrowSide, "#programTab:not([hidden])")) && /grid-template-columns:\s*subgrid;/.test(bodyOf(narrowSide, "#programTab:not([hidden])")) && /container-type:\s*normal;/.test(bodyOf(narrowSide, "#programTab:not([hidden])")),
+    `under 568 px: the tab under the top, on the shell's tracks: ${bodyOf(narrowSide, "#programTab:not([hidden])")}`);
+  check(/grid-area:\s*1 \/ 1 \/ 2 \/ -1;/.test(bodyOf(narrowSide, "#programTab .programBar")) && /grid-area:\s*2 \/ 3 \/ 3 \/ -1;/.test(bodyOf(narrowSide, "#programTab .programStage")) && /grid-area:\s*2 \/ 1 \/ 3 \/ -1;/.test(bodyOf(narrowSide, '#programTab[data-view="hidden"] .programStage')),
     "under 568 px: the toolbar a row across under the top, the editor's card under it");
-  check(/margin-top:\s*calc\(var\(--ctl\) \+ var\(--s-2\)\);/.test(body(narrowSide, ".shell:has(> #programTab:not([hidden])) > .view")), "under 568 px: the view level with the editor's card, under the toolbar");
+  check(/margin-top:\s*calc\(var\(--ctl\) \+ var\(--s-2\)\);/.test(bodyOf(narrowSide, ".shell:has(> #programTab:not([hidden])) > .view")), "under 568 px: the view level with the editor's card, under the toolbar");
   // The bands' rules start at 568 px: nothing else on its side places the
   // toolbar in the top's row.
   check((panelCss().match(/@media \(orientation: landscape\) and \(max-height: 520px\)[^{]*\{/g) || []).every((head) => /min-width: 568px|max-width: 567\.98px/.test(head) || !(mediaRules(head) || []).some((r) => /programBar|#programRun|#programStop|menuHolder|#viewToggle/.test(r.selector))), "the toolbar placed only by the bands' rules and the narrow ones");
@@ -3180,8 +3137,8 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // the line, and whole on Run's title and the line's.
   check(!programSide.some((r) => /programState/.test(r.selector) && /white-space|line-height|max-height/.test(r.body)), "the state one line on its side too");
   for (const rules of [side, narrow]) {
-    const shell = (body(rules, ".shell, .controls") + body(rules, ".shell")).match(/column-gap:\s*([^;]+);/);
-    const dockGap = (body(rules, ".shell, .controls") + body(rules, ".controls")).match(/column-gap:\s*([^;]+);/);
+    const shell = (bodyOf(rules, ".shell, .controls") + bodyOf(rules, ".shell")).match(/column-gap:\s*([^;]+);/);
+    const dockGap = (bodyOf(rules, ".shell, .controls") + bodyOf(rules, ".controls")).match(/column-gap:\s*([^;]+);/);
     check(shell && dockGap && shell[1].trim() === dockGap[1].trim(), `the shell's columns and the dock's close up together: ${shell && shell[1]}, ${dockGap && dockGap[1]}`);
   }
   // The dock spans every row, and the middle column outgrows a short screen
@@ -3189,16 +3146,16 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // height, less the shell's padding above (the top's, --shell-top, which
   // the sticky top takes as its own), so the sticks at its foot stay where
   // they are as lines come and go.
-  const dock = body(side, ".shell > .dock:not([hidden])");
+  const dock = bodyOf(side, ".shell > .dock:not([hidden])");
   check(/grid-row:\s*1 \/ -1;/.test(dock), `the dock spans every row: ${dock}`);
-  const top = (body(side, ".shell").match(/--shell-top:\s*calc\(([^;]+)\);/) || [])[1];
+  const top = (bodyOf(side, ".shell").match(/--shell-top:\s*calc\(([^;]+)\);/) || [])[1];
   const cap = (dock.match(/max-height:\s*calc\(100 \* var\(--svh\) - ([^;]+)\);/) || [])[1];
   check(top === "var(--s-2) + env(safe-area-inset-top, 0px)" && cap === "var(--s-2) - env(safe-area-inset-top, 0px)", `the dock as tall as the screen less the padding above it: padding ${top}, cap ${cap}`);
   // The sticks' rows at the dock's foot, so the captions over them (Pivot |
   // Sideways, Translate) sit clear below the top's two cells: centred,
   // the family lay level with the second cell, 15 px from the gear, and
   // read as a third switch of the top's (the review's phones 8).
-  check(/align-content:\s*end;/.test(body(side, ".controls")) && !/align-content:\s*center;/.test(body(side, ".controls")), `the sticks at the foot of the dock: ${body(side, ".controls")}`);
+  check(/align-content:\s*end;/.test(bodyOf(side, ".controls")) && !/align-content:\s*center;/.test(bodyOf(side, ".controls")), `the sticks at the foot of the dock: ${bodyOf(side, ".controls")}`);
   // Each stick takes what the height leaves (212 px: the shell's padding
   // above, the two cells, 12 px clear of them, the dock's four rows but the
   // sticks' and 4 px under them, and the notch's and the home bar's
@@ -3207,11 +3164,11 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // gaps), and 288 px at their tightest under 780 px wide (180 px). The
   // rows' sum is the dock's own tokens': each a fixed height (the schemes'
   // test holds them).
-  const stick = (rules: CssRule[]) => (body(rules, ":root").match(/--stick:([^;]*);/) || [])[1] || "";
+  const stick = (rules: CssRule[]) => (bodyOf(rules, ":root").match(/--stick:([^;]*);/) || [])[1] || "";
   const height = "100 * var(--svh) - 212px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)";
   check(stick(side).includes(height) && stick(side).includes("50vw - 212px"), `on its side: ${stick(side)}`);
   check(stick(narrow).includes(height) && stick(narrow).includes("50vw - 180px"), `under 780 px wide: ${stick(narrow)}`);
-  const px = (name: string) => Number((body(cssRules(outside(panelCss(), "@media")), ":root").match(new RegExp(`--${name}:\\s*(\\d+)px;`)) || [])[1]);
+  const px = (name: string) => Number((bodyOf(cssRules(outside(panelCss(), "@media")), ":root").match(new RegExp(`--${name}:\\s*(\\d+)px;`)) || [])[1]);
   const rows = px("dock-cap") + px("dock-note") + px("dock-row") + 3 * px("dock-gap");
   const cells = 8 + 2 * px("cell-h") + 6; // the shell's padding above, and the two cells 6 px apart
   check(rows === 102 && cells + 12 + rows + 4 <= 212, `the dock's rows (${rows} px) under the cells (${cells}), 12 px clear of them and 4 over the foot, inside the 212 px kept from the height`);
@@ -3231,7 +3188,7 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
 // stick alone its slider was 64 to 84 px long (the review's phones 4).
 test("layout: the rotate buttons keep to their area, their words where they fit, and the speed most of an upright phone's row", () => {
   const base = cssRules(outside(panelCss(), "@media"));
-  const spin = base.filter((r) => r.selector === ".spin").map((r) => r.body).join("");
+  const spin = bodyOf(base, ".spin");
   check(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);/.test(spin), `two columns that cannot grow past the area: ${spin}`);
   check(/container:\s*spin \/ inline-size;/.test(spin), `a container to ask: ${spin}`);
   // Under 156 px (an upright phone, a phone on its side, a short laptop's
@@ -3254,10 +3211,10 @@ test("layout: the rotate buttons keep to their area, their words where they fit,
   // both sticks' columns. The three columns add up to the two sticks and
   // the gap between them, so neither stick moves; the caption keeps to the
   // first column, the family the rest of its row.
-  const root = base.filter((r) => r.selector === ":root").map((r) => r.body).join("");
+  const root = bodyOf(base, ":root");
   check(/--spin-w:\s*calc\(2 \* var\(--tap\) \+ var\(--s-2\)\);/.test(root) && /--tap:\s*44px;/.test(root) && /--s-2:\s*8px;/.test(root) && 2 * 44 + 8 < 156, `two 44 px buttons, their words gone: ${root.match(/--spin-w:[^;]*;/)}`);
   const phone = blockRules(panelCss(), "@media (max-width: 599.98px) and (orientation: portrait) {") || [];
-  const controls = phone.filter((r) => r.selector === ".controls").map((r) => r.body).join("");
+  const controls = bodyOf(phone, ".controls");
   const areas = ((controls.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((row) => row.replace(/\s+/g, " ")).join(" ");
   check(/grid-template-columns:\s*var\(--spin-w\) calc\(var\(--stick\) - var\(--spin-w\) - var\(--s-4\)\) var\(--stick\);/.test(controls), `the sticks' columns, the first split for the rotate buttons: ${controls}`);
   check(areas === '"label family family" "note note note" "move move pivot" "spin speed speed"', `the speed across both sticks: ${areas}`);
@@ -3273,7 +3230,7 @@ test("layout: the rotate buttons keep to their area, their words where they fit,
   check(corners.length === 1 && corners[0].selector === ".hint" && /display:\s*none/.test(corners[0].body), `under 190 px of corners, none: ${corners.map((r) => r.selector)}`);
   const text = outside(panelCss(), "@media");
   check(text.indexOf("@container hints (max-width: 189.98px)") > text.lastIndexOf(".hint[data-corner="), "the corners hidden after the rules that place them");
-  const hint = base.filter((r) => r.selector === ".hint").map((r) => r.body).join("");
+  const hint = bodyOf(base, ".hint");
   check(/white-space:\s*nowrap;/.test(hint) && /font-size:\s*var\(--t-sm\);/.test(hint), `a corner's words never wrap, at 12 px: ${hint}`);
   // On its side the gauge goes and the slider takes the rest of the
   // column: with the gauge it was 64 px, 2 px a step (the review's phones
@@ -3290,12 +3247,12 @@ test("layout: the rotate buttons keep to their area, their words where they fit,
   const speedNarrower = blockRules(outside(panelCss(), "@media"), "@container speed (max-width: 149.98px) {") || [];
   check(speedNarrower.length === 1 && speedNarrower[0].selector === "#speedOut" && /font-size:\s*var\(--t-ctl\)/.test(speedNarrower[0].body), `under 150 px, the value a size down: ${speedNarrower.map((r) => r.selector)}`);
   check(![...speedNarrow, ...speedNarrower].some((r) => /grid-(area|row|column)/.test(r.body)), "narrow, still one row");
-  check(/display:\s*none/.test(base.filter((r) => r.selector === ".speed .icon").map((r) => r.body).join("")), "the gauge only where the caption gives way");
+  check(/display:\s*none/.test(bodyOf(base, ".speed .icon")), "the gauge only where the caption gives way");
   const gauge = all(up(page.$("speed"))).find((n) => n.tagName === "SVG");
   check(gauge && gauge.getAttribute("aria-hidden") === "true" && page.$("speed").getAttribute("aria-labelledby") === "speedLabel" && page.$("speedLabel").textContent === "Speed", "the slider named by its caption, the gauge silent");
   // One size on every layout (F8: 36 px rows under the sticks), so the
   // one threshold holds everywhere: no layout makes them larger again.
-  const button = base.filter((r) => r.selector === ".spin button").map((r) => r.body).join("");
+  const button = bodyOf(base, ".spin button");
   check(/height:\s*var\(--dock-row\);/.test(button) && /min-height:\s*0;/.test(button), `the dock's row height: ${button}`);
   const baseKeys = new Set(base.map((r) => `${r.selector}{${r.body}`));
   const resized = cssRules(panelCss()).filter((r) => /\.spin (button|\.icon)/.test(r.selector) && !baseKeys.has(`${r.selector}{${r.body}`) && /(^|[\s;{])(min-|max-)?(height|width|font-size|padding)\s*:/.test(r.body));
@@ -3624,10 +3581,10 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
   check(page.evalIn("FamilySelector.OFF_SHORT") === undefined && page.doc.getElementById("pivotNoteShort") === null && up(page.$("pivotNote")).children.filter((n) => n.tagName === "P").length === 1, "one line, one wording: no short copy");
   const rules = cssRules(outside(panelCss(), "@media"));
   check(!/@container note\b/.test(panelCss()) && !/\.caveat\.short/.test(panelCss()), "no rule picks other words by the row's width");
-  const landscapeLine = (mediaRules(LANDSCAPE_PHONE) || []).filter((r) => r.selector.split(/,\s*/).includes(".noteLine")).map((r) => r.body).join("");
+  const landscapeLine = listBodyOf(mediaRules(LANDSCAPE_PHONE) || [], ".noteLine");
   check(/margin-inline-start:\s*calc\(-1 \* var\(--s-3\)\);/.test(landscapeLine), `on its side, the line reaches over the 12 px gap beside the pivot stick's column: ${landscapeLine}`);
   const areas = (text: string) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((row) => row.replace(/\s+/g, " ")).join(" ");
-  const controls = rules.filter((r) => r.selector === ".controls").map((r) => r.body).join("");
+  const controls = bodyOf(rules, ".controls");
   check(areas(controls) === '"label family" "note note" "move pivot" "spin speed"', `upright and side by side, the line across both sticks: ${areas(controls)}`);
   // Every row of the dock is one fixed height, whatever it says: the
   // caption row, the line, the sticks' own (their box), and the rotate
@@ -3648,20 +3605,20 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
   const fixedRows = (value: string) => value !== "" && value.split(/\s+(?![^(]*\))/).every((row: string) => /^(auto|var\(--(dock-cap|dock-note|dock-row|s-\d)\)|minmax\((0|var\(--s-\d\)), 1fr\))$/.test(row));
   check(rowsSet.length === 2 && rowsSet.every((r) => fixedRows(rowsOf(r))), `no layout sizes a row by what it says: ${rowsSet.map(rowsOf).join(" | ")}`);
   const stacked = blockRules(panelCss(), "@media (min-width: 960px) and (min-height: 564px) {") || [];
-  const stackedControls = stacked.filter((r) => r.selector === ".controls").map((r) => r.body).join("");
+  const stackedControls = bodyOf(stacked, ".controls");
   check(/grid-template-rows:\s*minmax\(0, 1fr\) var\(--dock-cap\) auto var\(--dock-row\) minmax\(var\(--s-2\), 1fr\) var\(--dock-cap\) var\(--dock-note\) auto var\(--dock-row\) minmax\(0, 1fr\);/.test(stackedControls)
     && areas(stackedControls) === '"." "label" "move" "spin" "." "family" "note" "pivot" "speed" "."', `stacked: the translate stick's rows, then the pivot stick's, the line its own row, the empty rows over, between and under them the flexible ones: ${areas(stackedControls)}`);
   check(rowsSet.filter((r) => /1fr/.test(rowsOf(r))).length === 1, "no other layout has a flexible row");
   // The stacked sticks up to 280 px: 360 px was more stick than a laptop's
   // hand needs, and took the view's width (the review's laptops 3).
-  const stackedRoot = stacked.filter((r) => r.selector === ":root").map((r) => r.body).join("");
+  const stackedRoot = bodyOf(stacked, ":root");
   check(/--stick:\s*clamp\(120px, \(100 \* var\(--svh\) - 332px\) \/ 2, 280px\);/.test(stackedRoot) && /--dock-col:\s*max\(var\(--stick\), 230px\);/.test(stackedRoot) && /--drive:\s*calc\(var\(--dock-col\) \+ 32px\);/.test(stackedRoot), `stacked: up to 280 px, the column one stick wide, 230 px at the least: ${stackedRoot}`);
   // The rotate buttons and the speed across the whole column, centred
   // under their sticks, whose edges the captions keep: one stick wide, a
   // short laptop's lost 'Speed', 'Left' and 'Right' and kept an 80 px
   // slider (the review's laptops 5, tablets 7). The speed keeps its word
   // from 230 px.
-  const across = stacked.filter((r) => r.selector.replace(/\s+/g, " ") === ".spin, .speed").map((r) => r.body).join("");
+  const across = bodyOf(stacked, ".spin, .speed");
   check(/margin-inline:\s*calc\(\(var\(--stick\) - var\(--dock-col\)\) \/ 2\);/.test(across) && !stacked.some((r) => /grid-template-columns/.test(r.body) && r.selector === ".controls" && !/var\(--stick\)/.test(r.body)), `stacked: the rotate buttons and the speed the column's width: ${across}`);
   // The family and the line end at the pivot stick's right edge on every
   // layout, the stacked one's too: the line's dot, unpainted while off,
@@ -3676,7 +3633,7 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
   check(lineRule && /line-height:\s*var\(--dock-note\);/.test(lineRule.body) && /font-size:\s*var\(--t-ctl\);/.test(lineRule.body), `one line of the row's height, at the dock's 13 px (the review's laptops 16): ${lineRule && lineRule.body.trim()}`);
   // Off, no dot: a grey lamp before the words read as a status. Unpainted,
   // not removed, so nothing on the line moves as the scheme changes.
-  const offDot = rules.filter((r) => r.selector === '.caveat[data-tone="off"]::before').map((r) => r.body).join("");
+  const offDot = bodyOf(rules, '.caveat[data-tone="off"]::before');
   check(/^\s*background:\s*none;\s*$/.test(offDot), `off, the dot unpainted: ${offDot}`);
   // Its dot close to its words: with the wider gap the caveat ran past the
   // stick at its floor.
@@ -3710,38 +3667,37 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
 test("dock: the pivot stick off looks off, grey not blue, and the dock's words and switch keep the page's sizes", () => {
   const css = panelCss();
   const base = cssRules(outside(css, "@media"));
-  const body = (selector: string, rules = base) => rules.filter((r) => r.selector.split(/,\s*/).includes(selector)).map((r) => r.body).join("");
   // The knob grey: joy.js paints it once, in --live, so the canvas itself
   // is filtered, never an ancestor of it (the stick-ancestor test holds
   // that), and only while the pad is off.
-  check(/^\s*filter:\s*grayscale\(1\);\s*$/.test(body('#pivotPad[data-off="yes"] canvas')), `off, the knob grey: ${body('#pivotPad[data-off="yes"] canvas')}`);
+  check(/^\s*filter:\s*grayscale\(1\);\s*$/.test(listBodyOf(base, '#pivotPad[data-off="yes"] canvas')), `off, the knob grey: ${listBodyOf(base, '#pivotPad[data-off="yes"] canvas')}`);
   check(!cssRules(css).some((r) => /filter\s*:/.test(r.body) && /#pivotStick|#stick\b|#movePad|canvas/.test(r.selector) && !/\[data-off="yes"\]/.test(r.selector)), "nothing filters a stick that is on");
   // Its corners grey, their arrows too, where on they are the page's blue.
-  const offHint = body('#pivotPad[data-off="yes"] .hint');
-  check(offHint === body('#pivotPad[data-off="yes"] .hint .glyph') && /^\s*color:\s*var\(--dim\);\s*$/.test(offHint), `off, the corners --dim: ${offHint}`);
-  check(/color:\s*var\(--live\)/.test(body(".hint .glyph")), "on, their arrows the operator's blue");
+  const offHint = listBodyOf(base, '#pivotPad[data-off="yes"] .hint');
+  check(offHint === listBodyOf(base, '#pivotPad[data-off="yes"] .hint .glyph') && /^\s*color:\s*var\(--dim\);\s*$/.test(offHint), `off, the corners --dim: ${offHint}`);
+  check(/color:\s*var\(--live\)/.test(listBodyOf(base, ".hint .glyph")), "on, their arrows the operator's blue");
   // The family's segments the page's 28 px (no smaller --seg of its own),
   // their track 4 px more, in the caption row's height; its touch target
   // 44 px as the top's are.
-  const root = body(":root");
+  const root = listBodyOf(base, ":root");
   const px = (name: string) => Number((root.match(new RegExp(`--${name}:\\s*(\\d+)px;`)) || [])[1]);
   check(px("seg") === 28 && px("dock-cap") === px("seg") + 4, `the caption row (${px("dock-cap")} px) holds a 28 px segment's track`);
   check(!cssRules(css).some((r) => /\.family/.test(r.selector) && /--seg\s*:/.test(r.body)), "no smaller segment for the family");
-  check(/inset:\s*calc\(\(var\(--seg\) - var\(--tap\)\) \/ 2\) 0;/.test(body(".family .segmented button::before")), `its target 44 px: ${body(".family .segmented button::before")}`);
+  check(/inset:\s*calc\(\(var\(--seg\) - var\(--tap\)\) \/ 2\) 0;/.test(listBodyOf(base, ".family .segmented button::before")), `its target 44 px: ${listBodyOf(base, ".family .segmented button::before")}`);
   // Its words step down by its own area's width: the family a container,
   // stretched over its area, its switch at the area's end.
-  const family = body(".family");
+  const family = listBodyOf(base, ".family");
   check(/container:\s*family \/ inline-size;/.test(family) && /justify-self:\s*stretch;/.test(family) && /justify-content:\s*flex-end;/.test(family), `the family's area its container: ${family}`);
   // The dock's captions and its line at 13 px, the corners at 11.
-  for (const selector of ["#stickLabel", "#speedLabel", ".caveat"]) check(/font-size:\s*var\(--t-ctl\);/.test(body(selector)), `${selector} at 13 px: ${body(selector)}`);
-  check(/font-size:\s*var\(--t-sm\);/.test(body(".hint")), "the corners at 12 px, the dock's least (the reviews' phones 12, tablets 7)");
+  for (const selector of ["#stickLabel", "#speedLabel", ".caveat"]) check(/font-size:\s*var\(--t-ctl\);/.test(listBodyOf(base, selector)), `${selector} at 13 px: ${listBodyOf(base, selector)}`);
+  check(/font-size:\s*var\(--t-sm\);/.test(listBodyOf(base, ".hint")), "the corners at 12 px, the dock's least (the reviews' phones 12, tablets 7)");
   // On a phone on its side the family is quieter than the top's switches
   // beside it: no track, the family chosen raised rather than inverted, so
   // it reads as its stick's caption (the review's phones 8). It and the
   // line reach over the gap beside the pivot stick's column.
   const side = mediaRules(LANDSCAPE_PHONE) || [];
-  check(/^\s*background:\s*none;\s*$/.test(body(".family .segmented", side)), `on its side, no track: ${body(".family .segmented", side)}`);
-  const chosen = body('.family .segmented button[aria-pressed="true"]', side);
+  check(/^\s*background:\s*none;\s*$/.test(listBodyOf(side, ".family .segmented")), `on its side, no track: ${listBodyOf(side, ".family .segmented")}`);
+  const chosen = listBodyOf(side, '.family .segmented button[aria-pressed="true"]');
   check(/color:\s*var\(--readout\);/.test(chosen) && /background:\s*var\(--raised-hi\);/.test(chosen), `on its side, the chosen family raised: ${chosen}`);
   check(side.some((r) => r.selector.split(/,\s*/).includes(".family") && r.selector.split(/,\s*/).includes(".noteLine") && /margin-inline-start:\s*calc\(-1 \* var\(--s-3\)\);/.test(r.body)), "on its side, the family and the line over the gap beside them");
   // In the page: the pad off under NORMAL, on under ADVANCED, and the line
@@ -3828,7 +3784,7 @@ test("schemes: a stale link keeps the scheme shown, dimmed, and offers no change
   check(page.$("linkState").textContent === "No data", `link ${page.$("linkState").textContent}`);
   check(group.dataset.state === "stale" && shownScheme(page) === "ADVANCED", `stale: ${group.dataset.state}, shows ${shownScheme(page)}`);
   check(pendingScheme(page) === null && group.getAttribute("aria-busy") === "false", "the request is given up: nothing can confirm it");
-  check(SCHEMES.every((s) => schemeButton(page, s).disabled === true) && group.title.length > 0, "nothing offered, and the title says why");
+  check(SCHEMES.every((s) => schemeButton(page, s).disabled === true) && title(group).length > 0, "nothing offered, and the title says why");
   for (const s of SCHEMES) page.fire(schemeButton(page, s), "click");
   check(count(ws) === 1, `a stale link was sent ${ws.sent.slice(1)}`);
   // Stale is not lost: the pivot stick still drives in the family chosen.
@@ -3921,11 +3877,6 @@ function questionsAsked(page: Page) {
   return asked;
 }
 const openQuestion = (page: Page) => (page.$("ask").open ? page.$("askText").textContent : null);
-async function answer(page: Page, how?: string) {
-  if (how === "escape") page.$("ask").close();
-  else page.fire(page.$(how === "yes" ? "askYes" : "askNo"), "click");
-  await flush();
-}
 // The File menu's example items, and every item and the button that opens it.
 const exampleItems = (page: Page) => page.$("programExamples").children.filter((n) => n.getAttribute("role") === "menuitem");
 const fileMenu = (page: Page) => [page.$("programMenu"), ...exampleItems(page), page.$("programImport"), page.$("programExport"), page.$("programClear")];
@@ -3941,7 +3892,6 @@ test("program: Blockly loads apart from the rest, so driving never waits for it"
   check(/Loading the block editor/.test(page.$("programState").textContent), `while it loads: ${page.$("programState").textContent}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
-
 
 test("program: without Blockly the tab says so, Run stays off, and driving works", async () => {
   const page = loadPage({ stored: { "rover.tab": "tabProgram" }, blockly: "fails" });
@@ -4010,7 +3960,7 @@ test("program: with an editor, Run follows the link, and a run highlights, locks
   // Why, in full on Run and on the line's hover, and in a few words on the
   // line, which is one line: a phone cut the whole reason to "Connect t..."
   // (the review's phones 0).
-  check(/Connect to the rover/.test(page.$("programRun").title) && page.$("programState").textContent === "Not connected." && /Connect to the rover/.test(page.$("programState").title), `says why: ${page.$("programRun").title} / ${page.$("programState").textContent} / ${page.$("programState").title}`);
+  check(/Connect to the rover/.test(title(page.$("programRun"))) && page.$("programState").textContent === "Not connected." && /Connect to the rover/.test(title(page.$("programState"))), `says why: ${page.$("programRun").title} / ${page.$("programState").textContent} / ${page.$("programState").title}`);
   check(page.$("programRunLabel").textContent === "Run on rover", `label ${page.$("programRunLabel").textContent}`);
   check(exampleItems(page).length === 4 && fileMenu(page).every((b) => b.disabled === false), "the File menu works offline");
 
@@ -4213,7 +4163,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   const folded = loadPage();
   const view = () => `${folded.$("programTab").dataset.view} ${folded.$("viewToggle").getAttribute("aria-pressed")}`;
   check(view() === "hidden false", `hidden under the rover, with no room for both: ${view()}`);
-  check(/show/i.test(folded.$("viewToggle").title), `its title says what a press does: ${folded.$("viewToggle").title}`);
+  check(/show/i.test(title(folded.$("viewToggle"))), `its title says what a press does: ${folded.$("viewToggle").title}`);
   folded.fire(segments(folded)[1], "click");
   check(view() === "hidden false", `still folded on the simulator, on a phone: ${view()}`);
   const onSim = loadPage({ stored: { "rover.target": "simulator" } });
@@ -4221,11 +4171,11 @@ test("program: switching the target mid-run stops the program, and the choice is
   folded.fire(folded.$("viewToggle"), "click");
   check(view() === "shown true", `the toggle shows it: ${view()}`);
   folded.fire(folded.$("viewToggle"), "click");
-  check(view() === "hidden false" && /show/i.test(folded.$("viewToggle").title), `the toggle hides it: ${view()}`);
+  check(view() === "hidden false" && /show/i.test(title(folded.$("viewToggle"))), `the toggle hides it: ${view()}`);
   folded.fire(segments(folded)[0], "click");
   check(view() === "hidden false", `back on the rover, as it was: ${view()}`);
   folded.fire(folded.$("viewToggle"), "click");
-  check(view() === "shown true" && /hide/i.test(folded.$("viewToggle").title), `shown again: ${view()} ${folded.$("viewToggle").title}`);
+  check(view() === "shown true" && /hide/i.test(title(folded.$("viewToggle"))), `shown again: ${view()} ${folded.$("viewToggle").title}`);
   // Where the screen has room for both side by side, it starts shown.
   const roomy = loadPage();
   roomy.evalIn(`globalThis.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });`);
@@ -4275,26 +4225,25 @@ test("program: switching the target mid-run stops the program, and the choice is
   // as program.css sets them.
   check(/--console-min:\s*calc\(var\(--s-4\) \+ 2px \+ var\(--bar-h\) \+ 1px \+ var\(--s-1\) \+ 3 \* var\(--t-sm\) \* var\(--lh-loose\) \+ var\(--s-2\)\);/.test(wideBody), `the console: its line and three log lines: ${wideBody}`);
   const programSheet = stylesheet("program.css");
-  const logOwn = cssRules(programSheet).filter((r) => r.selector === ".programLog").map((r) => r.body).join("");
+  const logOwn = bodyOf(cssRules(programSheet), ".programLog");
   check(/padding:\s*var\(--s-1\) var\(--s-3\) var\(--s-2\);/.test(logOwn) && /font-size:\s*var\(--t-sm\);/.test(logOwn) && /line-height:\s*var\(--lh-loose\);/.test(logOwn) && cssRules(programSheet).some((r) => r.selector === ".programLog:not(:empty)" && /border-top:\s*1px solid/.test(r.body)), `the sum is the log's own: ${logOwn}`);
   check(!cssRules(panel).concat(cssRules(programSheet)).some((r) => r.body !== wideBody && /--console-min:|minmax\(var\(--console-min\)/.test(r.body)) && !wideRules.some((r) => /data-target/.test(r.selector) && /grid-template-rows|--console-min|--view-h:/.test(r.body)), "the same on both targets: no other rule sets the console's room or the rows");
-  const wideTab = (selector: string) => wideRules.filter((r) => r.selector.replace(/,\n\s*/g, ",") === selector).map((r) => r.body).join("");
   // The tab and its stage step aside, with the view shown alone, so the
   // toolbar, the editor and the console take the shell's areas; hidden,
   // the tab is one box, its console under the editor.
-  check(/display:\s*contents/.test(wideTab('#programTab:not([hidden], [data-view="hidden"]),#programTab:not([hidden], [data-view="hidden"]) > .programStage')), "wide, shown: the tab's toolbar, editor and console on the shell's grid");
-  check(/grid-area:\s*pbar/.test(wideTab('#programTab:not([data-view="hidden"]) .programBar')) && /grid-area:\s*edit/.test(wideTab('#programTab:not([data-view="hidden"]) .programEditor')), "the toolbar the editor's head, the editor under it");
-  const consoleWide = wideTab('#programTab:not([data-view="hidden"]) .programConsole');
-  const logWide = wideTab('#programTab:not([data-view="hidden"]) .programLog');
+  check(/display:\s*contents/.test(bodyOf(wideRules, '#programTab:not([hidden], [data-view="hidden"]), #programTab:not([hidden], [data-view="hidden"]) > .programStage')), "wide, shown: the tab's toolbar, editor and console on the shell's grid");
+  check(/grid-area:\s*pbar/.test(bodyOf(wideRules, '#programTab:not([data-view="hidden"]) .programBar')) && /grid-area:\s*edit/.test(bodyOf(wideRules, '#programTab:not([data-view="hidden"]) .programEditor')), "the toolbar the editor's head, the editor under it");
+  const consoleWide = bodyOf(wideRules, '#programTab:not([data-view="hidden"]) .programConsole');
+  const logWide = bodyOf(wideRules, '#programTab:not([data-view="hidden"]) .programLog');
   check(/grid-area:\s*cons/.test(consoleWide) && /margin-top:\s*var\(--s-4\)/.test(consoleWide) && /flex:\s*1 1 auto/.test(logWide) && /max-height:\s*none/.test(logWide), `the console under the view, its log the rest of it, scrolling: ${consoleWide} | ${logWide}`);
-  check(!/padding-top|margin-top/.test(wideTab("#programTab")), "wide: the toolbar at the pane's top, against the editor");
+  check(!/padding-top|margin-top/.test(bodyOf(wideRules, "#programTab")), "wide: the toolbar at the pane's top, against the editor");
   const stageSplit = (rules: CssRule[]) => rules.filter((r) => /#programTab|programStage|programConsole|programBar|programEditor|programLog/.test(r.selector) && /subgrid|display:\s*contents|grid-(area|row|column)|max-height:\s*none/.test(r.body));
   // A tablet upright: the view a band over the editor's card, the
   // screen's width, one height whatever the target; the console under the
   // editor there too. Beside the band it was a box as tall as the band
   // holding one line, and the fan a thumbnail (the review's tablets 1).
   const tabletRules = blockRules(panel, "@media (min-width: 600px) and (max-width: 959.98px) and (min-height: 521px) {") || [];
-  const band = tabletRules.filter((r) => r.selector === ".shell:has(> #programTab:not([hidden])) > .view").map((r) => r.body).join("");
+  const band = bodyOf(tabletRules, ".shell:has(> #programTab:not([hidden])) > .view");
   check(/height:\s*clamp\(120px, min\(38 \* var\(--svh\), 100 \* var\(--svh\) - 400px\), 460px\);/.test(band), `a tablet: the view a band one height: ${band}`);
   check(stageSplit(tabletRules).length === 0 && !tabletRules.some((r) => /programTab/.test(r.selector) && /grid-template-(columns|areas)/.test(r.body)) && !tabletRules.some((r) => /^\.shell/.test(r.selector) && /grid-template-columns/.test(r.body)),
     `a tablet: the band the width, the console under the editor: ${stageSplit(tabletRules).map((r) => r.selector)}`);
@@ -4303,7 +4252,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   check(stageKids.indexOf("programEditor") >= 0 && stageKids.indexOf("programEditor") < stageKids.indexOf("programConsole"), `the console after the editor: ${stageKids}`);
   const aspect = cssRules(outside(panel, "@media"));
   const shellVars = aspect.filter((r) => r.selector === ".shell" && /--va:/.test(r.body)).map((r) => r.body).join("");
-  const simVars = aspect.filter((r) => r.selector === 'body[data-target="simulator"] .shell').map((r) => r.body).join("");
+  const simVars = bodyOf(aspect, 'body[data-target="simulator"] .shell');
   check(/--va:\s*2\.1;/.test(shellVars) && /--va:\s*var\(--room-aspect, 1\.3333\);/.test(simVars), `the fan's aspect, or the room's: ${shellVars} | ${simVars}`);
   // A tablet upright: the band over the editor one height whatever the
   // target, from the screen alone, never from what it shows (--va, --vcw,
@@ -4320,7 +4269,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // the editor's height a run at a time on a phone (the review's phones
   // 7). Whole on hover, and on Run's title while Run is off; the line says
   // a reason briefly ("Not connected.", tested above).
-  const stateRule = cssRules(outside(stylesheet("program.css"), "@")).filter((r) => r.selector === ".programState").map((r) => r.body).join("");
+  const stateRule = bodyOf(cssRules(outside(stylesheet("program.css"), "@")), ".programState");
   check(/white-space:\s*nowrap;/.test(stateRule) && /text-overflow:\s*ellipsis;/.test(stateRule) && /overflow:\s*hidden;/.test(stateRule), `the state one line: ${stateRule}`);
   check(folded.$("programState").title !== "" && (folded.$("programState").title === folded.$("programState").textContent || folded.$("programState").title === folded.evalIn("targetSwitch.target.ready().why")), `the state whole on hover, where one line cuts it: '${folded.$("programState").title}'`);
   check(!all(folded.$("programTab")).includes(folded.$("simSlot")), "no view of its own in the Program tab");
@@ -4331,10 +4280,9 @@ test("program: switching the target mid-run stops the program, and the choice is
   // (the critic's round 2: the on-its-side test holds that layout to this).
   const programCss = stylesheet("program.css");
   const programBase = cssRules(outside(programCss, "@"));
-  const baseOf = (selector: string) => programBase.filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(/--bar-h:\s*calc\(var\(--ctl\) \+ 7px\);/.test(baseOf(":root")) && /height:\s*var\(--bar-h\);/.test(baseOf(".programBar")) && /display:\s*flex;/.test(baseOf(".programBar")) && /border-bottom:\s*none;/.test(baseOf(".programBar")) && /border-radius:\s*var\(--r-lg\) var\(--r-lg\) 0 0;/.test(baseOf(".programBar")),
-    `the toolbar a row, the card's head: ${baseOf(".programBar")}`);
-  check(/border-radius:\s*0 0 var\(--r-lg\) var\(--r-lg\);/.test(baseOf(".programEditor")) && /gap:\s*0;/.test(baseOf("#programTab")), `the editor the card's body, straight under it: ${baseOf(".programEditor")} | ${baseOf("#programTab")}`);
+  check(/--bar-h:\s*calc\(var\(--ctl\) \+ 7px\);/.test(bodyOf(programBase, ":root")) && /height:\s*var\(--bar-h\);/.test(bodyOf(programBase, ".programBar")) && /display:\s*flex;/.test(bodyOf(programBase, ".programBar")) && /border-bottom:\s*none;/.test(bodyOf(programBase, ".programBar")) && /border-radius:\s*var\(--r-lg\) var\(--r-lg\) 0 0;/.test(bodyOf(programBase, ".programBar")),
+    `the toolbar a row, the card's head: ${bodyOf(programBase, ".programBar")}`);
+  check(/border-radius:\s*0 0 var\(--r-lg\) var\(--r-lg\);/.test(bodyOf(programBase, ".programEditor")) && /gap:\s*0;/.test(bodyOf(programBase, "#programTab")), `the editor the card's body, straight under it: ${bodyOf(programBase, ".programEditor")} | ${bodyOf(programBase, "#programTab")}`);
   // Blockly's toolbox along the top of an upright phone's editor, every
   // category in sight there: wrapping to a second row, never a row that
   // scrolls and cuts one mid-word ("Lo" at 375 px: the critic's round 2).
@@ -4344,7 +4292,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // 2), so a short editor's pills are closer, all seven in its height.
   const blocksJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "blocks.ts"), "utf8");
   check(/static NARROW = "\(max-width: 600px\) and \(orientation: portrait\)";/.test(blocksJs), "the toolbox along the top of an upright phone alone");
-  const pills = baseOf('.blocklyToolbox[layout="h"] .blocklyToolboxCategoryGroup');
+  const pills = bodyOf(programBase, '.blocklyToolbox[layout="h"] .blocklyToolboxCategoryGroup');
   check(/flex-wrap:\s*wrap;/.test(pills) && !/overflow|mask/.test(pills), `every category in sight, wrapping: ${pills}`);
   // Every block a query opens, wherever it is in the sheet.
   const everyBlock = (css: string, opening: string) => {
@@ -4377,7 +4325,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // a phone lay over an example's inputs (the review's phones 3); and a
   // short one puts the hint at its foot, or, too narrow for it beside the
   // toolbox, nowhere: it ran five lines tall, its top cut off.
-  check(/container:\s*editor \/ size;/.test(baseOf(".programEditor")), "the editor a container for its height");
+  check(/container:\s*editor \/ size;/.test(bodyOf(programBase, ".programEditor")), "the editor a container for its height");
   check(everyBlock(programCss, "@container editor (max-height: 299.98px) {").some((r) => r.selector === ".blocklyZoom" && /display:\s*none/.test(r.body)), "a short editor: no zoom buttons");
   const small = everyBlock(programCss, "@container editor (max-width: 359.98px) or (max-height: 259.98px) {");
   check(small.some((r) => r.selector.replace(/\s+/g, " ") === ".blocklyZoom, .blocklyTrash" && /display:\s*none/.test(r.body)), "under 360 px wide or 260 tall: no trash can, no zoom buttons");
@@ -4464,7 +4412,7 @@ test("program: the console offers Connect beside the line while the rover target
   check(go.parentNode === page.$("programState").parentNode && /Connect to the rover/.test(go.getAttribute("title") || ""), "beside the state line, titled");
   check(go.hidden, "the Drive tab: the scan's card offers it");
   page.fire(page.$("tabProgram"), "click");
-  check(page.$("programTab").dataset.view === "hidden" && !go.hidden && page.$("programState").textContent === "Not connected." && /Connect to the rover/.test(page.$("programState").title), `no link, the view folded: offered, the line says why: ${page.$("programState").textContent}`);
+  check(page.$("programTab").dataset.view === "hidden" && !go.hidden && page.$("programState").textContent === "Not connected." && /Connect to the rover/.test(title(page.$("programState"))), `no link, the view folded: offered, the line says why: ${page.$("programState").textContent}`);
   page.fire(page.$("viewToggle"), "click");
   check(go.hidden, "the view shown: its connect card offers it, not two at once");
   page.fire(page.$("viewToggle"), "click");
@@ -4490,12 +4438,12 @@ test("program: Run is off with nothing to run, and asks before running several s
   standInEditor(page);
   page.evalIn("__editor.empty = true; __editor.stacks = 0; programTab.refresh();");
   check(page.$("programRun").disabled === true, "Run off on an empty editor");
-  check(/^Nothing to run yet/.test(page.$("programRun").title) && page.$("programState").textContent === "No blocks yet.", `says why: ${page.$("programRun").title} / ${page.$("programState").textContent}`);
+  check(/^Nothing to run yet/.test(title(page.$("programRun"))) && page.$("programState").textContent === "No blocks yet.", `says why: ${page.$("programRun").title} / ${page.$("programState").textContent}`);
   // The examples are out of sight in the File menu: Run's title and the
   // hint over the empty editor say so. The advice once on screen, not three
   // times over (the critic's round 2): the state says only that there are
   // no blocks, and the log stays empty, out of sight.
-  check(/an example from the File menu\.$/.test(page.$("programRun").title) && /an example in the File menu\.$/.test(page.$("programHint").textContent) && page.$("programHint").hidden === false,
+  check(/an example from the File menu\.$/.test(title(page.$("programRun"))) && /an example in the File menu\.$/.test(page.$("programHint").textContent) && page.$("programHint").hidden === false,
     `says where the examples are: ${page.$("programRun").title} / ${page.$("programHint").textContent}`);
   check(!/File menu/.test(page.$("programState").textContent) && page.$("programLog").children.length === 0, `said once: ${page.$("programState").textContent}`);
   const emptyLog = cssRules(stylesheet("program.css")).find((r) => r.selector === ".programLog:empty");
@@ -4548,7 +4496,7 @@ test("program: Run on the rover asks before it drives a pivot unless the rover r
   const questions = questionsAsked(page);
   const asked = () => questions.length;
   const question = () => questions[questions.length - 1];
-  const run = async (how?: string) => {
+  const run = async (how: Answer = "cancel") => {
     page.fire(page.$("programRun"), "click");
     await flush();
     if (openQuestion(page) !== null) await answer(page, how);
@@ -4679,7 +4627,7 @@ test("program: the File menu holds the examples, Import, Export and Clear, and o
   const menu = page.$("programMenuList");
   check(button.getAttribute("aria-haspopup") === "menu" && button.getAttribute("aria-controls") === "programMenuList", "a menu button for its menu");
   check(menu.getAttribute("role") === "menu" && menu.hidden && button.getAttribute("aria-expanded") === "false", "closed at first");
-  check(button.disabled === true && /Loading the block editor/.test(button.title), `off without an editor, saying why: ${button.title}`);
+  check(button.disabled === true && /Loading the block editor/.test(title(button)), `off without an editor, saying why: ${button.title}`);
   const items = () => menu.querySelectorAll('[role="menuitem"]');
   const words = (b: Node_) => all(b).map((n) => n.textContent).join(" ").trim();
   check(items().map(words).join() === "Square,Strafe box,Patrol,Mecanum tour,Import…,Export,Clear", `items ${items().map(words)}`);
@@ -4728,7 +4676,7 @@ test("program: the File menu holds the examples, Import, Export and Clear, and o
   // So does a press on the editor, which Blockly keeps from going any
   // further: the editor is most of the tab.
   key(button, "ArrowDown");
-  page.$("programWorkspace").addEventListener("pointerdown", (event: FakeEvent) => event.stopPropagation?.());
+  page.$("programWorkspace").addEventListener("pointerdown", (event: FakeEvent) => event.stopPropagation());
   page.fire(page.$("programWorkspace"), "pointerdown");
   check(menu.hidden, "a press Blockly stops still closes it");
   // A press on its button sends pointerdown before click, as a browser
@@ -4775,7 +4723,7 @@ test("program: an item that asks leaves the focus on the File button once answer
   const button = page.$("programMenu");
   // Enter on an item clicks the item; a mouse clicks the word on it.
   const word = (item: Node_) => found(item.children.find((c) => c.tagName === "SPAN"), "word in the item");
-  const items: Array<[string, () => Node_, string, (item: Node_) => Node_]> = [
+  const items: Array<[string, () => Node_, Answer, (item: Node_) => Node_]> = [
     ["an example", () => exampleItems(page)[1], "escape", (b: Node_) => b],
     ["Clear", () => page.$("programClear"), "cancel", word],
     ["Clear", () => page.$("programClear"), "yes", (b: Node_) => b],
@@ -4802,9 +4750,9 @@ test("program: an item that asks leaves the focus on the File button once answer
   await liveForAsync(page, ws, 200);
   page.evalIn("__editor.empty = true; programTab.refresh();");
   check(titles().at(-1) === "off:Nothing to clear", `empty: ${titles().at(-1)}`);
-  check(page.$("programExport").disabled === true && /^Nothing to export/.test(page.$("programExport").title), `empty, Export off and says why: ${page.$("programExport").title}`);
+  check(page.$("programExport").disabled === true && /^Nothing to export/.test(title(page.$("programExport"))), `empty, Export off and says why: ${page.$("programExport").title}`);
   page.evalIn("__editor.empty = false; programTab.refresh();");
-  check(page.$("programExport").disabled === false && /^Save the program/.test(page.$("programExport").title), `blocks again: Export on: ${page.$("programExport").title}`);
+  check(page.$("programExport").disabled === false && /^Save the program/.test(title(page.$("programExport"))), `blocks again: Export on: ${page.$("programExport").title}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -4848,12 +4796,12 @@ test("program: Blockly's own questions are asked in the page's dialog, Cancel fo
 test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomous in the other cell, beside both tabs", () => {
   const css = panelCss();
   const rules = cssRules(css);
-  const root = rules.filter((r) => r.selector === ":root").map((r) => r.body).join("");
+  const root = bodyOf(rules, ":root");
   // The panes: the view and the hands. On a wide screen the Drive tab's
   // column is as wide as its two sticks need, from the viewport alone (the
   // sticks' budget), and nothing narrows it per tab or per state.
   const wide = mediaRules(WIDE) || [];
-  const wideRoot = wide.filter((r) => r.selector === ":root").map((r) => r.body).join("");
+  const wideRoot = bodyOf(wide, ":root");
   check(/--drive:\s*calc\(2 \* var\(--stick\) \+ 56px\);/.test(wideRoot), `the Drive tab's column from the sticks alone: ${wideRoot}`);
   const setsDrive = rules.filter((r) => r.selector !== ":root" && /--drive\s*:/.test(r.body));
   check(setsDrive.length === 0, `nothing narrows it per tab: ${setsDrive.map((r) => r.selector)}`);
@@ -4862,26 +4810,24 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // view shown, and hidden), the Drive tab's the shell's own.
   const perTab = wide.filter((r) => /^\.shell:has\(> #(programTab|driveTab)[^ ]*\)$/.test(r.selector) && /grid-template/.test(r.body));
   check(perTab.length === 2 && perTab.every((r) => /^\.shell:has\(> #programTab/.test(r.selector)), `a grid of its own beside the Program tab alone: ${perTab.map((r) => r.selector)}`);
-  const body = (selector: string, from = wide) => (from.find((r) => r.selector === selector) || {}).body || "";
   const areas = (text: string) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((a) => a.replace(/\s+/g, " "));
-  check(/grid-template-columns:\s*minmax\(0, 1fr\) var\(--drive\);/.test(body(".shell")), `the view, then the hands: ${body(".shell")}`);
-  check(areas(body(".shell")).join(" ") === '"head head" "view main"', `the top across both, and no bar across the foot: ${areas(body(".shell"))}`);
+  check(/grid-template-columns:\s*minmax\(0, 1fr\) var\(--drive\);/.test(firstBodyOf(wide, ".shell")), `the view, then the hands: ${firstBodyOf(wide, ".shell")}`);
+  check(areas(firstBodyOf(wide, ".shell")).join(" ") === '"head head" "view main"', `the top across both, and no bar across the foot: ${areas(firstBodyOf(wide, ".shell"))}`);
   // The top spans the page beside either tab, so a tab switch moves none of
   // its cells: the Program tab changes only where the panes meet.
-  const programShown = body(".shell:has(> #programTab:not([hidden]))");
+  const programShown = firstBodyOf(wide, ".shell:has(> #programTab:not([hidden]))");
   check(/grid-template-columns:\s*var\(--view-w\) minmax\(0, 1fr\);/.test(programShown) && /--view-w:\s*clamp\(360px, 0\.5 \* /.test(programShown) && areas(programShown)[0] === '"head head"', `beside the Program tab, the view's column about half, the top across both: ${programShown}`);
-  const programHidden = body('.shell:has(> #programTab[data-view="hidden"]:not([hidden]))');
+  const programHidden = firstBodyOf(wide, '.shell:has(> #programTab[data-view="hidden"]:not([hidden]))');
   check(areas(programHidden).join(" ") === '"head" "main"' && /grid-template-columns:\s*minmax\(0, 1fr\);/.test(programHidden), `the view hidden, the editor the page's width: ${programHidden}`);
   const base = cssRules(outside(css, "@media"));
-  const baseBody = (selector: string) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(areas(baseBody(".shell")).join(" ") === '"head" "view" "main"', `a phone: the top, the view, then the hands, and no foot bar: ${areas(baseBody(".shell"))}`);
+  check(areas(bodyOf(base, ".shell")).join(" ") === '"head" "view" "main"', `a phone: the top, the view, then the hands, and no foot bar: ${areas(bodyOf(base, ".shell"))}`);
 
   // The top: stuck to the screen's top when the page scrolls, over
   // Blockly's widgets, and the container its cells are laid out by.
-  const bar = baseBody(".bar");
+  const bar = bodyOf(base, ".bar");
   check(/grid-area:\s*head;/.test(bar) && /position:\s*sticky;/.test(bar) && /top:\s*0;/.test(bar) && /container:\s*bar \/ inline-size;/.test(bar), `the top stuck, and a container: ${bar}`);
   check(Number((bar.match(/z-index:\s*(\d+);/) || [])[1]) > 100000, `over Blockly's widgets (100000): ${bar}`);
-  check(/grid-template-columns:\s*minmax\(0, 1fr\);/.test(baseBody(".cells")), `a cell a row below 900 px: ${baseBody(".cells")}`);
+  check(/grid-template-columns:\s*minmax\(0, 1fr\);/.test(bodyOf(base, ".cells")), `a cell a row below 900 px: ${bodyOf(base, ".cells")}`);
   // One row from 900 px: the first cell as wide as what it holds, never
   // squeezed below it, and the second the rest, Stop's at its far end, no
   // page ground between them. Halves left dead ground inside both cells
@@ -4907,12 +4853,12 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // than spill over Stop's; the words step down first (below), so it never
   // has to. Not the cells themselves: the gear's popover hangs from the
   // second.
-  check(baseBody(".drives").includes("overflow-x: clip;") && !/overflow/.test(baseBody(".hcell")), "the first cell clips what it cannot hold, rather than spill over Stop's");
+  check(bodyOf(base, ".drives").includes("overflow-x: clip;") && !/overflow/.test(bodyOf(base, ".hcell")), "the first cell clips what it cannot hold, rather than spill over Stop's");
   // The chip's word slot is as wide whatever it says: the word and a sizer
   // for each word it can say (Link adds them) in one grid cell, the sizers
   // out of sight.
-  const chipWord = baseBody(".chipWord");
-  check(/display:\s*inline-grid;/.test(chipWord) && /grid-area:\s*1 \/ 1;/.test(baseBody(".chipWord > *")) && /visibility:\s*hidden;/.test(baseBody(".chipSizer")), `the chip's words in one cell, sized by the longest: ${chipWord}`);
+  const chipWord = bodyOf(base, ".chipWord");
+  check(/display:\s*inline-grid;/.test(chipWord) && /grid-area:\s*1 \/ 1;/.test(bodyOf(base, ".chipWord > *")) && /visibility:\s*hidden;/.test(bodyOf(base, ".chipSizer")), `the chip's words in one cell, sized by the longest: ${chipWord}`);
   // Words only where all of them fit, measured (fitSteps, app.ts): each
   // cell tries its steps from the most it says and keeps the first whose
   // content fits, so the words follow the fonts the device has and the
@@ -4937,7 +4883,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   const runsPast = (cellRight: number, lastRight: number) => page0Run(cellRight, lastRight);
   function page0Run(cellRight: number, lastRight: number) {
     const p = loadPage();
-    const cell = p.doc.documentElement.querySelector(".hcell.drives");
+    const cell = found(p.doc.documentElement.querySelector(".hcell.drives"), ".hcell.drives");
     cell.clientWidth = cellRight;
     for (const child of cell.children) child.clientWidth = 0;
     p.$("linkChip").clientWidth = lastRight;
@@ -4951,7 +4897,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // somewhere else changes; the state never refits the cells.
   check(/new ResizeObserver\(fitTheTop\)/.test(appJs) && /new MutationObserver\(fitTheTop\)\.observe\(byId\("linkChip"\), \{ attributes: true, attributeFilter: \["data-host"\] \}\)/.test(appJs), "measured again as the cells' width or the address changes, never the state");
   const page0 = loadPage();
-  check(page0.doc.documentElement.querySelector(".hcell.drives").dataset.fit === "host" && page0.doc.documentElement.querySelector(".hcell.hands").dataset.fit === "words", "a page that cannot measure keeps every word");
+  check(found(page0.doc.documentElement.querySelector(".hcell.drives"), ".hcell.drives").dataset.fit === "host" && found(page0.doc.documentElement.querySelector(".hcell.hands"), ".hcell.hands").dataset.fit === "words", "a page that cannot measure keeps every word");
   // A box that fits at some steps and not others, and one that fits at none.
   interface FitBox { dataset: { fit?: string }; clientWidth: number; scrollWidth: number }
   const box = (fits: string[]): FitBox => ({ dataset: {}, clientWidth: 100, get scrollWidth() { return fits.includes(this.dataset.fit ?? "") ? 100 : 101; } });
@@ -4989,12 +4935,12 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // A cell is one line of controls, 40 px tall whatever they say: nothing
   // in it wraps, and no layout changes its height.
   check(/--cell-h:\s*40px;/.test(root) && /--ctl:\s*32px;/.test(root) && /--seg:\s*28px;/.test(root) && /--t-ctl:\s*13px;/.test(root), "40 px cells, 32 px controls, 28 px segments, 13 px words");
-  const cell = baseBody(".hcell");
+  const cell = bodyOf(base, ".hcell");
   check(/height:\s*var\(--cell-h\);/.test(cell) && /white-space:\s*nowrap;/.test(cell) && /display:\s*flex;/.test(cell) && !/flex-wrap:\s*wrap/.test(cell), `one line, 40 px: ${cell}`);
   const cellItself = (selector: string) => selector.split(",").some((part) => /^\.(hcell|cells)(\.[\w-]+)*$/.test(part.trim()));
   const sized = rules.filter((r) => cellItself(r.selector) && /(^|[\s;{])(min-|max-)?height\s*:/.test(r.body));
   check(sized.length === 1 && sized[0].selector === ".hcell", `nothing but the base rule sets a cell's height: ${sized.map((r) => r.selector)}`);
-  check(/height:\s*var\(--ctl\);/.test(baseBody(".hcell button")), `its controls 32 px: ${baseBody(".hcell button")}`);
+  check(/height:\s*var\(--ctl\);/.test(bodyOf(base, ".hcell button")), `its controls 32 px: ${bodyOf(base, ".hcell button")}`);
 
   // The page: two cells, in order, and none of what they replaced.
   const page = loadPage();
@@ -5014,7 +4960,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // a key and the cell's height; nothing of the link beside it.
   const stop = page.$("stop");
   check(stop.getAttribute("aria-label") === "Stop" && /\(Space\)/.test(stop.getAttribute("title") || "") && stop.children.length === 1 && stop.children[0].tagName === "SVG", "Stop: an icon, named Stop, titled with its key");
-  const stopCss = baseBody("#stop");
+  const stopCss = bodyOf(base, "#stop");
   check(/width:\s*40px;/.test(stopCss) && /background:\s*var\(--stop\);/.test(stopCss) && /(^|[^-])color:\s*var\(--on-stop\);/.test(stopCss), `Stop 40 x 32, red: ${stopCss}`);
   check(!all(hands).some((n) => ["connect", "host", "linkChip", "auto"].includes(n.id)), "neither the link nor Autonomous in Stop's cell");
   check(/\(T\)/.test(page.$("auto").getAttribute("title") || "") && page.$("auto").getAttribute("aria-label") === "Autonomous", "Autonomous named, and titled with its key");
@@ -5022,7 +4968,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // Sleek segments, words only: a pill track 2 px inset, segments 28 px
   // tall in 13 px words, the chosen one inverted; the tabs words over an
   // underline. Each titled with what it does.
-  const track = baseBody(".segmented");
+  const track = bodyOf(base, ".segmented");
   check(/padding:\s*2px;/.test(track) && /border-radius:\s*var\(--r-full\);/.test(track) && /background:\s*var\(--raised\);/.test(track), `the track: ${track}`);
   const seg = base.find((r) => r.selector.split(",").map((x) => x.trim()).includes(".segmented button"));
   check(seg && /height:\s*var\(--seg\);/.test(seg.body) && /font-size:\s*var\(--t-ctl\);/.test(seg.body) && /border-radius:\s*var\(--r-full\);/.test(seg.body), `a segment: ${seg && seg.body}`);
@@ -5074,7 +5020,7 @@ test("safety: where the cells stack, Autonomous sits at the first cell's start, 
   const css = panelCss();
   const rules = cssRules(css);
   const page = loadPage();
-  const [drives, hands] = page.doc.documentElement.querySelector(".cells").children;
+  const [drives, hands] = found(page.doc.documentElement.querySelector(".cells"), ".cells").children;
   const ids = (cell: Node_) => cell.children.filter((n) => !n.hidden).map((n) => n.id || (n.getAttribute("class") || "").split(" ")[0]);
   check(ids(drives).indexOf("auto") === 1 && ids(drives)[0] === "target", `Autonomous second, after the target: ${ids(drives)}`);
   check(ids(hands).slice(-2).join() === "stop,menuHolder", `Stop and the gear last in the second cell: ${ids(hands)}`);
@@ -5089,16 +5035,16 @@ test("safety: where the cells stack, Autonomous sits at the first cell's start, 
   const cellRule = (r: CssRule) => picks(r).some((each) => /^(\.hcell|\.drives|\.hcell\.drives)(\[[^\]]*\]|:is\(.*\))*$/.test(each));
   const turned = rules.filter((r) => cellRule(r) && (/justify-content\s*:\s*(?!normal|flex-start|start)/.test(r.body) || /flex-direction\s*:\s*row-reverse|(^|[\s;])direction\s*:\s*rtl/.test(r.body)));
   check(turned.length === 0, `the first cell neither justified to its end nor reversed: ${turned.map((r) => r.selector)}`);
-  check(/margin-right:\s*auto;/.test((rules.find((r) => r.selector === ".hands > .scheme") || {}).body || ""), "the scheme's auto margin puts Stop and the gear at the far end");
+  check(/margin-right:\s*auto;/.test(firstBodyOf(rules, ".hands > .scheme")), "the scheme's auto margin puts Stop and the gear at the far end");
   // The cells stack, a row each, until the top is 900 px wide: a single
   // column outside the container query, and a row only inside it.
   const base = outside(css, "@container");
-  check(/grid-template-columns:\s*minmax\(0, 1fr\);/.test((cssRules(base).find((r) => r.selector === ".cells") || {}).body || ""), "stacked, a cell a row, below 900 px");
+  check(/grid-template-columns:\s*minmax\(0, 1fr\);/.test(firstBodyOf(cssRules(base), ".cells")), "stacked, a cell a row, below 900 px");
   const row = blockRules(css, "@container bar (min-width: 900px) {");
-  check(row && /display:\s*flex;/.test((row.find((r) => r.selector === ".cells") || {}).body || ""), "one row only from 900 px");
+  check(row && /display:\s*flex;/.test(firstBodyOf(row, ".cells")), "one row only from 900 px");
   // The fit's last step closes the target up, so the first cell ends short
   // of Stop on a 320 px phone and in a phone's middle column on its side.
-  check(/--seg-x:\s*4px;/.test((rules.find((r) => r.selector === '.drives[data-fit="lamp"]') || {}).body || ""), "the last step's segments closer");
+  check(/--seg-x:\s*4px;/.test(firstBodyOf(rules, '.drives[data-fit="lamp"]')), "the last step's segments closer");
   // AutoToggle's contract says so too.
   const autoJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "autotoggle.ts"), "utf8");
   check(/never (over|in) Stop/i.test(autoJs), "autotoggle.ts's header says where it sits, and why");
@@ -5122,33 +5068,33 @@ test("every button titled with what it does, in every state of the link and of a
   check(/^Program/.test(tabTitle), `the Program tab: ${tabTitle}`);
   page.$("host").value = "10.0.0.7";
   page.fire(page.$("connect"), "click");
-  check(page.doc.body.dataset.link === "connecting" && untitled().length === 0 && /^Cancel/.test(page.$("connect").title), `untitled while connecting: ${untitled()}, connect '${page.$("connect").title}'`);
+  check(page.doc.body.dataset.link === "connecting" && untitled().length === 0 && /^Cancel/.test(title(page.$("connect"))), `untitled while connecting: ${untitled()}, connect '${page.$("connect").title}'`);
   const ws = found(page.sockets.at(-1), "socket");
   ws.serverOpen();
-  check(untitled().length === 0 && /^Disconnect/.test(page.$("connect").title), `untitled with a link: ${untitled()}, connect '${page.$("connect").title}'`);
+  check(untitled().length === 0 && /^Disconnect/.test(title(page.$("connect"))), `untitled with a link: ${untitled()}, connect '${page.$("connect").title}'`);
   ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "NORMAL" }));
   check(untitled().length === 0, `untitled with telemetry: ${untitled()}`);
   page.clock.advance(page.evalIn("Link.STALE_MS"));
-  check(page.doc.body.dataset.link === "stale" && untitled().length === 0 && /^Disconnect/.test(page.$("connect").title), `untitled while stale: ${untitled()}, connect '${page.$("connect").title}'`);
+  check(page.doc.body.dataset.link === "stale" && untitled().length === 0 && /^Disconnect/.test(title(page.$("connect"))), `untitled while stale: ${untitled()}, connect '${page.$("connect").title}'`);
   ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "NORMAL" }));
   // Off under NORMAL, the family's segments say why too.
   const familySegs = all(page.$("familyChoice")).filter((n) => n.dataset.family);
   const offTitle = page.evalIn("FamilySelector.OFF_TITLE");
-  check(/Advanced/.test(offTitle) && familySegs.length === 2 && familySegs.every((b) => b.disabled && b.title.endsWith(offTitle)), `the family off, saying what it needs: ${familySegs.map((b) => b.title)}`);
+  check(/Advanced/.test(offTitle) && familySegs.length === 2 && familySegs.every((b) => b.disabled && title(b).endsWith(offTitle)), `the family off, saying what it needs: ${familySegs.map((b) => b.title)}`);
   ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
-  check(familySegs.every((b) => !b.disabled && !b.title.includes(offTitle) && b.title !== ""), `the family on: ${familySegs.map((b) => b.title)}`);
+  check(familySegs.every((b) => !b.disabled && !title(b).includes(offTitle) && b.title !== ""), `the family on: ${familySegs.map((b) => b.title)}`);
 
   // The editor up, then a program run on the rover, and after it.
   standInEditor(page);
-  check(untitled().length === 0 && page.$("programRun").title === "Run the program on the rover" && /Import/.test(page.$("programMenu").title), `with the editor: ${untitled()}, Run '${page.$("programRun").title}', File '${page.$("programMenu").title}'`);
+  check(untitled().length === 0 && page.$("programRun").title === "Run the program on the rover" && /Import/.test(title(page.$("programMenu"))), `with the editor: ${untitled()}, Run '${page.$("programRun").title}', File '${page.$("programMenu").title}'`);
   page.fire(page.$("programRun"), "click");
   await flush();
   check(page.evalIn("runner.state") === "running" && untitled().length === 0, `running: ${untitled()}`);
-  check(/^A program is running/.test(page.$("programRun").title) && /driving the rover/.test(attr(page.$("tabProgram"), "title")), `running: Run '${page.$("programRun").title}', tab '${attr(page.$("tabProgram"), "title")}'`);
+  check(/^A program is running/.test(title(page.$("programRun"))) && /driving the rover/.test(attr(page.$("tabProgram"), "title")), `running: Run '${page.$("programRun").title}', tab '${attr(page.$("tabProgram"), "title")}'`);
   await liveForAsync(page, ws, 2000);
   check(page.evalIn("runner.state") === "idle" && untitled().length === 0 && page.$("tabProgram").getAttribute("title") === tabTitle, `after the run: ${untitled()}, tab '${page.$("tabProgram").getAttribute("title")}'`);
   // A question: Yes says what it answers, Cancel that it answers no.
-  check(page.$("askNo").title === page.evalIn("AskDialog.NO_TITLE") && /^Cancel \(Escape\): answer no/.test(page.$("askNo").title), `Cancel before any question: '${page.$("askNo").title}'`);
+  check(page.$("askNo").title === page.evalIn("AskDialog.NO_TITLE") && /^Cancel \(Escape\): answer no/.test(title(page.$("askNo"))), `Cancel before any question: '${page.$("askNo").title}'`);
   page.fire(page.$("programClear"), "click");
   await flush();
   check(page.$("ask").open && untitled().length === 0, `asked: ${page.$("ask").open}, untitled ${untitled()}`);
@@ -5160,15 +5106,15 @@ test("every button titled with what it does, in every state of the link and of a
   // The view's toggle, both ways, titled with what a press does.
   // The fake page has no matchMedia, so it starts as a phone does: hidden.
   const view = page.$("viewToggle");
-  check(view.getAttribute("aria-pressed") === "false" && /^View: show/.test(view.title), `the view hidden: '${view.title}'`);
+  check(view.getAttribute("aria-pressed") === "false" && /^View: show/.test(title(view)), `the view hidden: '${view.title}'`);
   page.fire(view, "click");
-  check(view.getAttribute("aria-pressed") === "true" && /^View: hide/.test(view.title) && untitled().length === 0, `the view shown: '${view.title}' ${untitled()}`);
+  check(view.getAttribute("aria-pressed") === "true" && /^View: hide/.test(title(view)) && untitled().length === 0, `the view shown: '${view.title}' ${untitled()}`);
   page.fire(view, "click");
-  check(view.getAttribute("aria-pressed") === "false" && /^View: show/.test(view.title) && untitled().length === 0, `hidden again: '${view.title}' ${untitled()}`);
+  check(view.getAttribute("aria-pressed") === "false" && /^View: show/.test(title(view)) && untitled().length === 0, `hidden again: '${view.title}' ${untitled()}`);
   // The simulator target: its view still folded on a phone, a preview,
   // and after it.
   page.fire(segments(page)[1], "click");
-  check(view.getAttribute("aria-pressed") === "false" && /^View: show/.test(view.title), `the view folded with the simulator, on a phone: ${view.title}`);
+  check(view.getAttribute("aria-pressed") === "false" && /^View: show/.test(title(view)), `the view folded with the simulator, on a phone: ${view.title}`);
   check(untitled().length === 0 && page.$("programRun").title === "Preview the program on the simulator", `the simulator: ${untitled()}, Run '${page.$("programRun").title}'`);
   page.fire(page.$("programRun"), "click");
   await flush();
@@ -5281,7 +5227,7 @@ test("alerts: the chip keeps the link's word, and says No motors and a rover exp
   toRover();
   check(away.hidden, "the rover target: the switch says it");
   const awayCss = cssRules(panelCss()).filter((r) => /\.roverAway\b/.test(r.selector));
-  const awayBase = awayCss.filter((r) => r.selector === ".roverAway").map((r) => r.body).join("");
+  const awayBase = bodyOf(awayCss, ".roverAway");
   check(/flex:\s*none;/.test(awayBase) && /(^|[^-])color:\s*var\(--warn\);/.test(awayBase) && /background:\s*var\(--warn-soft\);/.test(awayBase)
     && awayCss.some((r) => r.selector === '.roverAway[data-known="last"]' && /dashed var\(--warn\)/.test(r.body)), `one amber line, dashed once last known: ${awayBase}`);
   // Wrapped to two lines at most, never cut with an ellipsis: cut, at 480 x
@@ -5294,7 +5240,7 @@ test("alerts: the chip keeps the link's word, and says No motors and a rover exp
   // must say display: none itself, or the warning stays on screen with the
   // rover not exploring.
   check(!/display:/.test(awayBase) || awayCss.some((r) => r.selector === ".roverAway[hidden]" && /display:\s*none;/.test(r.body)), "hidden, the line is gone: its own display does not keep it on screen");
-  const viewBody = cssRules(panelCss()).filter((r) => r.selector === ".view").map((r) => r.body).join("");
+  const viewBody = bodyOf(cssRules(panelCss()), ".view");
   check(/contain:\s*size;/.test(viewBody) && page.$("roverAway").parentNode === page.$("view"), "inside the size-contained view");
   // Each alert its own shape, neither two circles (the reviewers' round 2:
   // a slashed circle and a circled needle looked alike at 14 px): a motor
@@ -5393,22 +5339,21 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
 
   const css = panelCss();
   const base = cssRules(outside(css, "@media"));
-  const rule = (rules: CssRule[], selector: string) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
   // Its size the grid's alone: size containment, and every part of it
   // giving way inside it but the readouts' one line.
-  const v = rule(base, ".view");
+  const v = bodyOf(base, ".view");
   check(/grid-area:\s*view;/.test(v) && /min-height:\s*0;/.test(v) && /contain:\s*size;/.test(v) && /display:\s*flex;/.test(v), `the grid's size, never its content's: ${v}`);
   for (const part of [".scan", ".simSlot"]) {
-    const body = rule(base, part);
+    const body = bodyOf(base, part);
     check(/flex:\s*1 1 0;/.test(body) && /min-height:\s*0;/.test(body), `${part} takes what is left, down to nothing: ${body}`);
   }
-  const fault = rule(base, ".fault");
+  const fault = bodyOf(base, ".fault");
   check(/min-height:\s*0;/.test(fault) && /max-height:\s*50cqh;/.test(fault) && /overflow-y:\s*auto;/.test(fault), `the fault takes height from the fan, at most half the card: ${fault}`);
   // The connect card shares the fan's cell, over it, under the legend's
   // row, where the fault takes the legend's place, and the scan is
   // size-contained: the card or the fault coming and going moves nothing
   // outside it.
-  check(/container:\s*scan \/ size;/.test(rule(base, ".scan")) && /grid-area:\s*2 \/ 1;/.test(rule(base, ".scan > *")) && /grid-area:\s*1 \/ 1;/.test(rule(base, ".scan > :is(.fault, .scanLegend)")), "the connect card over the fan, in its one cell, the legend's row over both, the fault in its place");
+  check(/container:\s*scan \/ size;/.test(bodyOf(base, ".scan")) && /grid-area:\s*2 \/ 1;/.test(bodyOf(base, ".scan > *")) && /grid-area:\s*1 \/ 1;/.test(bodyOf(base, ".scan > :is(.fault, .scanLegend)")), "the connect card over the fan, in its one cell, the legend's row over both, the fault in its place");
   // The fan centred in its card, as large as it fits: pinned to the foot,
   // it left the card's top half empty (the critic's round 2).
   check(/preserveAspectRatio", "xMidYMid meet"/.test(fs.readFileSync(path.join(PANEL_ROOT, "src", "scan.ts"), "utf8")), "the fan centred in its card");
@@ -5433,7 +5378,7 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   check(base.some((r) => r.selector.replace(/\s+/g, " ") === picks) && base.some((r) => r.selector === shape), "outside every @media: the same on every layout");
   const readsShape = cssRules(css).filter((r) => /var\(--(va|vcw|vch)\)/.test(r.body));
   check(readsShape.length > 0 && readsShape.every((r) => /#programTab/.test(r.selector)), `only the Program tab's layouts read the shape, where no stick is: ${readsShape.map((r) => r.selector)}`);
-  check(/display:\s*none;/.test(rule(base, ".simSlot[hidden]")), "the slot's hidden attribute outranks its display");
+  check(/display:\s*none;/.test(bodyOf(base, ".simSlot[hidden]")), "the slot's hidden attribute outranks its display");
   check(page.$("simSlot").hidden && page.doc.body.dataset.target === "rover", "the rover target: the slot hidden");
   page.fire(page.$("target").children[1], "click");
   check(!page.$("simSlot").hidden && page.doc.body.dataset.target === "simulator", "the simulator target: shown");
@@ -5445,14 +5390,14 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
 
   // The readouts keep one height while a stick is held: one line, a value
   // too long cut short, never wrapped, the phase coming and going at its end.
-  const line = rule(base, ".readouts");
+  const line = bodyOf(base, ".readouts");
   check(/height:\s*var\(--readouts-h\);/.test(line) && /white-space:\s*nowrap;/.test(line) && /overflow:\s*hidden;/.test(line) && /flex:\s*none;/.test(line) && !/flex-wrap:\s*wrap/.test(line), `one line: ${line}`);
-  const value = rule(base, ".cell output");
+  const value = bodyOf(base, ".cell output");
   check(/overflow:\s*hidden;/.test(value) && /text-overflow:\s*ellipsis;/.test(value), `a value cut short: ${value}`);
   const inLine = up(up(page.$("move"))).children.filter((n) => n.tagName && n.tagName !== "#TEXT");
   const cells = inLine.filter((n) => n.getAttribute("class") === "cell");
   check(cells[cells.length - 1] === page.$("phaseCell") && inLine[inLine.length - 1] === page.$("logToggle"), "the phase the last cell, and the log's toggle after it, at the line's end");
-  check(!cssRules(css).some((r) => /#phaseCell\[hidden\]/.test(r.selector)) && /display:\s*none;/.test(rule(base, ".cell[hidden]")), "a hidden phase takes no room on the line");
+  check(!cssRules(css).some((r) => /#phaseCell\[hidden\]/.test(r.selector)) && /display:\s*none;/.test(bodyOf(base, ".cell[hidden]")), "a hidden phase takes no room on the line");
   const baseKeys = new Set(base.map((r) => `${r.selector}{${r.body}`));
   const inMedia = cssRules(css).filter((r) => !baseKeys.has(`${r.selector}{${r.body}`));
   check(!inMedia.some((r) => /\.readouts|\.cell\b/.test(r.selector) && /(^|[\s;{])(min-|max-)?height\s*:/.test(r.body)), "no layout changes the line's height");
@@ -5460,7 +5405,7 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   // Wide: the sticks' budget from the viewport alone, the Drive tab's
   // column as wide as they need, and no layout of its own for a short,
   // tall or narrower wide screen.
-  const wideRoot = rule(mediaRules(WIDE) || [], ":root");
+  const wideRoot = bodyOf(mediaRules(WIDE) || [], ":root");
   check(/--stick:\s*clamp\(120px, min\(100 \* var\(--svh\) - 228px, \(45vw - 56px\) \/ 2\), 240px\);/.test(wideRoot), `wide: the sticks: ${wideRoot}`);
   check(/--drive:\s*calc\(2 \* var\(--stick\) \+ 56px\);/.test(wideRoot), `wide: the column: ${wideRoot}`);
   check(mediaRules(WIDE_SHORT) === null && !css.includes("@media (min-width: 1180px)") && !/@media \(min-width: 960px\)[^{]*(min-height: 761px|max-height: 738\.98px)/.test(css), "no layout of its own for a short, a tall or a wider wide screen");
@@ -5468,8 +5413,8 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   // wide as the cells and the view, as far off the foot as off the sides
   // (16 px off it, 24 off them, the critic's round 1).
   const tablet = mediaRules("@media (min-width: 720px) and (max-width: 959.98px) and (min-height: 761px) {") || [];
-  check(/--shell-max:\s*960px;/.test(rule(tablet, ":root")) && /margin:\s*0 0 calc\(var\(--gutter\) \+ env\(safe-area-inset-bottom, 0px\)\);/.test(rule(tablet, ".dock")) && /border-radius:\s*var\(--r-xl\);/.test(rule(tablet, ".dock")),
-    `a tablet upright: the screen's width, the dock a card: ${rule(tablet, ":root")} ${rule(tablet, ".dock")}`);
+  check(/--shell-max:\s*960px;/.test(bodyOf(tablet, ":root")) && /margin:\s*0 0 calc\(var\(--gutter\) \+ env\(safe-area-inset-bottom, 0px\)\);/.test(bodyOf(tablet, ".dock")) && /border-radius:\s*var\(--r-xl\);/.test(bodyOf(tablet, ".dock")),
+    `a tablet upright: the screen's width, the dock a card: ${bodyOf(tablet, ":root")} ${bodyOf(tablet, ".dock")}`);
   check(!css.includes("@media (min-width: 960px) and (max-width: 999.98px)"), "no narrower switches from 960 to 999 px");
 
   // A phone: the view between the top and the dock on the Drive tab; on
@@ -5478,15 +5423,15 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   // No taller than what it shows needs at the screen's width (--va), so
   // the room is not letterboxed in a band taller than itself (the critic's
   // round 2).
-  check(/height:\s*clamp\(120px, min\(33 \* var\(--svh\), 100 \* var\(--svh\) - 400px, \(100vw - 2 \* var\(--gutter\) - var\(--vcw\)\) \/ var\(--va\) \+ var\(--vch\)\), 480px\);/.test(rule(phone, ".shell:has(> #programTab:not([hidden])) > .view")), "phone: the Program tab's view a band a third of the screen at most, giving way to the editor on a short one");
+  check(/height:\s*clamp\(120px, min\(33 \* var\(--svh\), 100 \* var\(--svh\) - 400px, \(100vw - 2 \* var\(--gutter\) - var\(--vcw\)\) \/ var\(--va\) \+ var\(--vch\)\), 480px\);/.test(bodyOf(phone, ".shell:has(> #programTab:not([hidden])) > .view")), "phone: the Program tab's view a band a third of the screen at most, giving way to the editor on a short one");
   // The page the screen's height beside the Program tab, so the editor and
   // its console are on it whole (at 375 x 667 they ran 143 px past it).
-  const programShell = rule(phone, ".shell:has(> #programTab:not([hidden]))");
+  const programShell = bodyOf(phone, ".shell:has(> #programTab:not([hidden]))");
   check(/height:\s*100dvh;/.test(programShell) && /grid-template-rows:\s*auto auto minmax\(0, 1fr\);/.test(programShell), `phone: the Program tab the screen's height: ${programShell}`);
   const programPhone = blockRules(stylesheet("program.css"), "@media (max-width: 959.98px), (max-height: 520.98px) {") || [];
-  const floor = Number((rule(programPhone, ".programEditor").match(/min-height:\s*(\d+)px;/) || [])[1]);
+  const floor = Number((bodyOf(programPhone, ".programEditor").match(/min-height:\s*(\d+)px;/) || [])[1]);
   check(floor > 0 && floor <= 160, `phone: the editor's floor low enough to stay on the screen: ${floor}`);
-  check(/display:\s*none;/.test(rule(phone, '.shell:has(> #programTab[data-view="hidden"]:not([hidden])) > .view')), "phone: gone with its toggle off, no strip");
+  check(/display:\s*none;/.test(bodyOf(phone, '.shell:has(> #programTab[data-view="hidden"]:not([hidden])) > .view')), "phone: gone with its toggle off, no strip");
   check(!phone.some((r) => /#driveTab/.test(r.selector) && /\.view\b/.test(r.selector)), "phone: the Drive tab's view never hidden or sized by the tab");
   // The target is the first cell's first control on every phone, on both
   // tabs: the cell is there anyway, one height whatever it holds, so no
@@ -5497,13 +5442,13 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   // Under 600 px tall the scan gives way to nothing: with its padding it
   // could not, and the family's slot opening moved the stick.
   const short600 = mediaRules("@media (max-width: 959.98px) and (max-height: 600px) {") || [];
-  check(/padding-block:\s*var\(--s-1\) 0;/.test(rule(short600, ".scan")), `short phone: the scan's padding cut: ${rule(short600, ".scan")}`);
+  check(/padding-block:\s*var\(--s-1\) 0;/.test(bodyOf(short600, ".scan")), `short phone: the scan's padding cut: ${bodyOf(short600, ".scan")}`);
   // A lost link must not move the simulator's sticks: the address, Connect
   // and the note hang in the chip's popover, over the page and in no row,
   // and the chip's word keeps the width of the longest it says: a sizer for
   // each of its words in its slot.
   check((page.$("linkPanel").getAttribute("class") || "").split(/\s+/).includes("menu"), "the link's popover a .menu");
-  check(/position:\s*absolute;/.test(rule(base, ".menu")), `a .menu over the page, in no row: ${rule(base, ".menu")}`);
+  check(/position:\s*absolute;/.test(bodyOf(base, ".menu")), `a .menu over the page, in no row: ${bodyOf(base, ".menu")}`);
   const sizers = all(page.$("linkChip")).filter((n) => n.getAttribute && n.getAttribute("class") === "chipSizer").map((n) => n.textContent);
   const labels: string[] = Object.values(page.evalIn("Link.LABEL"));
   check(labels.every((label) => sizers.includes(label)), `the chip's word as wide as its longest: ${sizers} of ${labels}`);
@@ -5515,8 +5460,8 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   const sim = stylesheet("sim.css");
   check(!/@media \(min-width: 960px\)/.test(sim), "sim.css: no layout of its own, the pane's size alone");
   const simBase = cssRules(outside(sim, "@media"));
-  check(/container:\s*sim \/ size;/.test(rule(simBase, ".sim")) && /height:\s*100%;/.test(rule(simBase, ".sim")), `the view fills its slot, a size container: ${rule(simBase, ".sim")}`);
-  check(/min-height:\s*0;/.test(rule(base, ".simSlot .sim")), `the pane's height, not the view's floor: ${rule(base, ".simSlot .sim")}`);
+  check(/container:\s*sim \/ size;/.test(bodyOf(simBase, ".sim")) && /height:\s*100%;/.test(bodyOf(simBase, ".sim")), `the view fills its slot, a size container: ${bodyOf(simBase, ".sim")}`);
+  check(/min-height:\s*0;/.test(bodyOf(base, ".simSlot .sim")), `the pane's height, not the view's floor: ${bodyOf(base, ".simSlot .sim")}`);
   // Too short for the room, the room goes and the bar stays, with the
   // wheels and the motion in it. Never a row of words under the room:
   // they are in the bar's one row (sim.test.ts).
@@ -5546,7 +5491,7 @@ test("program: the File menu opens over the page but under the top, and on a pho
   check(bottom.length === 0, `no foot bar to clear: ${bottom.map((r) => r.selector)}`);
   // The simulator's box clips its room without being a scroll container,
   // which would swallow the settings' margin before the window scrolled.
-  const slot = cssRules(outside(panelCss(), "@media")).filter((r) => r.selector === ".simSlot").map((r) => r.body).join("");
+  const slot = bodyOf(cssRules(outside(panelCss(), "@media")), ".simSlot");
   check(/overflow:\s*clip\s*;/.test(slot), `.simSlot clips, not scrolls: ${slot}`);
   const view = cssRules(panelCss()).filter((r) => /(^|[\s,])\.view$/.test(r.selector)).map((r) => r.body).join("");
   check(!/overflow(-[xy])?:\s*(auto|scroll|hidden)/.test(view), `nor is the view a scroll container: ${view}`);
@@ -5785,7 +5730,7 @@ test("program: Preview with the view folded shows it; a run on the rover leaves 
   page.evalIn(`__editor.compile = () => async (api) => { await api.wait(0.2); };`);
   page.fire(page.$("programRun"), "click");
   await flush();
-  check(page.evalIn("runner.target && runner.target.kind") === "simulator" && view() === "shown true" && /hide/i.test(page.$("viewToggle").title), `Preview shows the view: ${view()} ${page.$("viewToggle").title}`);
+  check(page.evalIn("runner.target && runner.target.kind") === "simulator" && view() === "shown true" && /hide/i.test(title(page.$("viewToggle"))), `Preview shows the view: ${view()} ${page.$("viewToggle").title}`);
   await pageFrames(page, 600, page.evalIn("targets.simulator"));
   check(page.evalIn("runner.state") === "idle" && view() === "shown true", `shown after the preview, until View folds it: ${page.evalIn("runner.state")} ${view()}`);
   page.fire(page.$("viewToggle"), "click");
@@ -5810,30 +5755,28 @@ test("program: a phone's Log shows with the first line, counts them, and opens o
   const shut = () => `${toggle.getAttribute("aria-expanded")} ${log.dataset.open}`;
   check(toggle.hidden && log.children.length === 0, "no log, no Log");
   check(toggle.getAttribute("aria-controls") === "programLog" && toggle.parentNode === page.$("programState").parentNode, "beside the state, naming the log");
-  check(shut() === "false no" && /^Show/.test(toggle.title), `shut at first: ${shut()} ${toggle.title}`);
+  check(shut() === "false no" && /^Show/.test(title(toggle)), `shut at first: ${shut()} ${toggle.title}`);
   page.fire(page.$("programRun"), "click");
   await flush();
   check(!toggle.hidden && page.$("programLogCount").textContent === "1", `the first line: Log, counting it: ${page.$("programLogCount").textContent}`);
   page.fire(toggle, "click");
-  check(shut() === "true yes" && /^Hide/.test(toggle.title), `open: ${shut()} ${toggle.title}`);
+  check(shut() === "true yes" && /^Hide/.test(title(toggle)), `open: ${shut()} ${toggle.title}`);
   page.fire(page.$("programRun"), "click");
   await flush();
   check(page.$("programLogCount").textContent === "2" && shut() === "true yes", `counts as lines come, open as it was: ${page.$("programLogCount").textContent}`);
   page.fire(toggle, "click");
-  check(shut() === "false no" && /^Show/.test(toggle.title), `shut again: ${shut()}`);
+  check(shut() === "false no" && /^Show/.test(title(toggle)), `shut again: ${shut()}`);
   const programCss = stylesheet("program.css");
   const base = cssRules(outside(programCss, "@"));
-  const baseOf = (selector: string) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(/display:\s*none;/.test(baseOf(".logToggle")), "Log a phone's alone");
-  const logRule = baseOf(".programLog");
+  check(/display:\s*none;/.test(bodyOf(base, ".logToggle")), "Log a phone's alone");
+  const logRule = bodyOf(base, ".programLog");
   check(/flex:\s*none;/.test(logRule) && /max-height:\s*calc\(5 \* var\(--t-sm\) \* 1\.6 \+ var\(--s-1\) \+ var\(--s-2\)\);/.test(logRule) && /overflow-y:\s*auto;/.test(logRule) && /background:\s*var\(--panel\);/.test(logRule),
     `wider, the log as tall as it needs up to five lines, on the console's ground: ${logRule}`);
   const phone = blockRules(programCss, "@media (max-width: 599.98px), (max-height: 520.98px) {") || [];
-  const phoneOf = (selector: string) => phone.filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(/display:\s*inline-flex;/.test(phoneOf(".logToggle:not([hidden])")), "a phone's Log, once there is a log");
-  check(/display:\s*none;/.test(phoneOf('.programLog:not([data-open="yes"])')), "shut, the log takes no room");
-  const open = phoneOf('.programLog[data-open="yes"]');
-  check(/position:\s*absolute;/.test(open) && /bottom:\s*calc\(100% \+ 6px\);/.test(open) && /position:\s*relative;/.test(phoneOf(".programConsole")), `open, over the editor's foot, out of the flow: ${open}`);
+  check(/display:\s*inline-flex;/.test(bodyOf(phone, ".logToggle:not([hidden])")), "a phone's Log, once there is a log");
+  check(/display:\s*none;/.test(bodyOf(phone, '.programLog:not([data-open="yes"])')), "shut, the log takes no room");
+  const open = bodyOf(phone, '.programLog[data-open="yes"]');
+  check(/position:\s*absolute;/.test(open) && /bottom:\s*calc\(100% \+ 6px\);/.test(open) && /position:\s*relative;/.test(bodyOf(phone, ".programConsole")), `open, over the editor's foot, out of the flow: ${open}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -5843,9 +5786,8 @@ test("program: a phone's Log shows with the first line, counts them, and opens o
 // (the review's tablets 10, laptops 14). Run is the one loud control.
 test("program: the View toggle is quiet, shown or folded", () => {
   const rules = cssRules(outside(stylesheet("program.css"), "@media"));
-  const of = (selector: string) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
-  check(/color:\s*var\(--readout\);/.test(of('.viewToggle[aria-pressed="true"]')) && /background:\s*var\(--raised\);/.test(of('.viewToggle[aria-pressed="true"]')), `shown: ${of('.viewToggle[aria-pressed="true"]')}`);
-  check(/color:\s*var\(--dim\);/.test(of('.viewToggle[aria-pressed="false"]')), `folded: ${of('.viewToggle[aria-pressed="false"]')}`);
+  check(/color:\s*var\(--readout\);/.test(bodyOf(rules, '.viewToggle[aria-pressed="true"]')) && /background:\s*var\(--raised\);/.test(bodyOf(rules, '.viewToggle[aria-pressed="true"]')), `shown: ${bodyOf(rules, '.viewToggle[aria-pressed="true"]')}`);
+  check(/color:\s*var\(--dim\);/.test(bodyOf(rules, '.viewToggle[aria-pressed="false"]')), `folded: ${bodyOf(rules, '.viewToggle[aria-pressed="false"]')}`);
   const loud = cssRules(stylesheet("program.css")).filter((r) => /viewToggle/.test(r.selector) && /--chosen|--on-chosen|--live/.test(r.body));
   check(loud.length === 0, `nothing paints it as a choice or a live control: ${loud.map((r) => r.selector)}`);
 });
@@ -5859,7 +5801,7 @@ test("program: the View toggle is quiet, shown or folded", () => {
 test("program: the connect card is a compact row under the fan in a short view", () => {
   check(blockRules(panelCss(), "@container scan (max-height: 259.98px) {") !== null && !(blockRules(panelCss(), "@container scan (max-height: 259.98px) {") || []).some((r) => /grid-row|background:\s*none/.test(r.body)), "under 260 px, still the card: only tighter");
   const short = blockRules(panelCss(), "@container scan (max-height: 169.98px) {") || [];
-  const card = short.filter((r) => r.selector === ".scan > .connectCard").map((r) => r.body).join("");
+  const card = bodyOf(short, ".scan > .connectCard");
   check(/grid-row:\s*9;/.test(card) && /place-self:\s*end stretch;/.test(card) && /background:\s*none;/.test(card) && /box-shadow:\s*none;/.test(card), `one row, at the foot, across the card, with no card around it: ${card}`);
   check(short.some((r) => r.selector.split(/,\s*/).includes(".connectTitle") && /display:\s*none;/.test(r.body)), "its title in the top's chip, not over the fan");
   check(!short.some((r) => /connectGo|connectAddress/.test(r.selector) && /display:\s*none/.test(r.body)), "Connect and Change address both there");
@@ -5888,7 +5830,7 @@ test("the connect card: the verb alone and the address on a line of its own wher
   go.clientWidth = 150;
   page.$("host").value = "10.0.0.7";
   page.fire(page.$("host"), "input");
-  check(card.dataset.fit === "verb" && go.textContent === "Connect" && page.$("connectHost").textContent === "10.0.0.7" && /10\.0\.0\.7/.test(go.title), `narrow: ${card.dataset.fit} ${go.textContent} | ${page.$("connectHost").textContent}`);
+  check(card.dataset.fit === "verb" && go.textContent === "Connect" && page.$("connectHost").textContent === "10.0.0.7" && /10\.0\.0\.7/.test(title(go)), `narrow: ${card.dataset.fit} ${go.textContent} | ${page.$("connectHost").textContent}`);
   const ws = connectOpen(page);
   ws.serverDrop();
   check(card.dataset.fit === "verb" && go.textContent === "Reconnect" && page.$("connectHost").textContent === "10.0.0.7", `lost: ${go.textContent} | ${page.$("connectHost").textContent}`);
@@ -5906,8 +5848,8 @@ test("the connect card: the verb alone and the address on a line of its own wher
   page.fire(page.$("host"), "input");
   check(card.dataset.fit === "verb" && go.textContent === "Connect" && page.$("connectHost").textContent === "my-second-rover-name.local", `a long name, narrow: ${card.dataset.fit} ${go.textContent} | ${page.$("connectHost").textContent}`);
   const rules = cssRules(panelCss());
-  const own = rules.filter((r) => r.selector === ".connectHost").map((r) => r.body).join("");
-  const shown = rules.filter((r) => r.selector === '.connectCard[data-fit="verb"] .connectHost').map((r) => r.body).join("");
+  const own = bodyOf(rules, ".connectHost");
+  const shown = bodyOf(rules, '.connectCard[data-fit="verb"] .connectHost');
   check(/display:\s*none;/.test(own) && /color:\s*var\(--dim\);/.test(own) && /display:\s*-webkit-box;/.test(shown), `the line only with the verb alone: ${own} | ${shown}`);
   const hostRules = rules.filter((r) => /\.connectHost\b/.test(r.selector)).map((r) => r.body).join("");
   check(/overflow-wrap:\s*anywhere;/.test(own) && /-webkit-line-clamp:\s*2;/.test(shown) && !/white-space:\s*nowrap|text-overflow:\s*ellipsis/.test(hostRules), `wrapped, at most two lines, never cut with an ellipsis: ${hostRules}`);
@@ -5933,13 +5875,11 @@ function simCommands(page: Page) {
     last: () => page.evalIn("__simTook[__simTook.length - 1]"),
   });
 }
-const toSimulator = (page: Page) => page.fire(segments(page)[1], "click");
-const toRover = (page: Page) => page.fire(segments(page)[0], "click");
 
 // The owner's ask (F8): "Rover or simulator should be the first option".
 test("target: one switch, the first thing in the top's first cell, for both tabs", () => {
   const page = loadPage();
-  const first = page.doc.documentElement.querySelector(".cells").children[0];
+  const first = found(page.doc.documentElement.querySelector(".cells"), ".cells").children[0];
   check(first.children[0] === page.$("target"), `the first cell starts with the target: ${first.children.map((n: Node_) => n.id)}`);
   const word = (b: Node_) => all(b).filter((n) => n.getAttribute && n.getAttribute("class") === "segWord").map((n) => n.textContent).join("");
   check(page.$("target").children.map(word).join(" | ") === "Rover | Simulator", `Rover | Simulator, the rover first: ${page.$("target").children.map(word)}`);
@@ -6105,7 +6045,7 @@ test("target: on the simulator the scheme toggle sets the simulator's scheme, wi
   check(pendingScheme(page) === null && page.evalIn("schemeToggle.wanted") === "ADVANCED", `the rover's wish unseen on the simulator, and kept: ${pendingScheme(page)}`);
   check(shownScheme(page) === "NORMAL" && page.$("scheme").dataset.state === "known", `the simulator's: ${shownScheme(page)} ${page.$("scheme").dataset.state}`);
   check(SCHEMES.every((x) => !schemeButton(page, x).disabled), "offered");
-  check(/simulator/i.test(page.$("scheme").title), `its title says whose: ${page.$("scheme").title}`);
+  check(/simulator/i.test(title(page.$("scheme"))), `its title says whose: ${page.$("scheme").title}`);
   page.fire(schemeButton(page, "ADVANCED"), "click");
   check(scheme() === "ADVANCED" && shownScheme(page) === "ADVANCED" && pendingScheme(page) === null, `set at once: ${scheme()} ${shownScheme(page)} pending ${pendingScheme(page)}`);
   check(page.$("scheme").getAttribute("aria-busy") === "false", "never busy");
@@ -6532,12 +6472,12 @@ test("target: one view of the simulator, in one slot, held at 1x while the Drive
   // words on screen rather than a title on greyed-out speeds; the faster
   // speeds are refused all the same.
   check(view().dataset.held === "yes", "the view knows it is held");
-  check(!why().hidden && /^Held at 1× on the Drive tab$/.test(why().textContent) && /real time/.test(why().getAttribute("title")), `the settings say why, in a line that fits, the rest in its title: ${why().textContent}`);
+  check(!why().hidden && /^Held at 1× on the Drive tab$/.test(why().textContent) && /real time/.test(attr(why(), "title")), `the settings say why, in a line that fits, the rest in its title: ${why().textContent}`);
   const [one, two, four] = options();
   check(!one.disabled && two.disabled && four.disabled, `2x and 4x refused: ${options().map((o) => o.disabled)}`);
   check(/real time/.test(attr(two, "title")) && /real time/.test(attr(four, "title")) && /Play at 1 times/.test(attr(one, "title")),
     `and say why: ${two.getAttribute("title")}`);
-  check(/real time/.test(pick().getAttribute("title")), "and so does the list");
+  check(/real time/.test(attr(pick(), "title")), "and so does the list");
   play(4);
   check(sim.playback === 1, `a choice past the hold does nothing: ${sim.playback}`);
 
@@ -6707,8 +6647,7 @@ test("look: the chosen block category is ringed in the ink, not tinted in its co
 
 test("look: what else marks the chosen chip is drawn in its ink, not in blue or green", () => {
   // Blue on the chip fell to 1.9:1 (Blueprint Dark), green to under 3:1.
-  const rule = (file: string, selector: string) => (cssRules(stylesheet(file)).find((r) => r.selector === selector) || {}).body || "";
-  const pending = rule("panel.css", '.segmented button[aria-pressed="true"][data-pending="yes"]');
+  const pending = firstBodyOf(cssRules(stylesheet("panel.css")), '.segmented button[aria-pressed="true"][data-pending="yes"]');
   check(/(^|[^-])color:\s*var\(--on-chosen\)/.test(pending) && /outline-color:\s*var\(--on-chosen\)/.test(pending),
     `a chosen scheme also asked for: its word and frame in --on-chosen: ${pending}`);
   // The tabs are words on the cell's panel, not chips: the open tab is its
@@ -6717,10 +6656,10 @@ test("look: what else marks the chosen chip is drawn in its ink, not in blue or 
   // ends: the critics' round 3), and the running dot stays green on the
   // panel, open or not (paired in looks.test.ts), with nothing chosen
   // under it to take its ink from.
-  const open = rule("panel.css", '.hcell .tabs [role="tab"][aria-selected="true"]');
+  const open = firstBodyOf(cssRules(stylesheet("panel.css")), '.hcell .tabs [role="tab"][aria-selected="true"]');
   check(/(^|[^-])color:\s*var\(--readout\)/.test(open) && /background:\s*linear-gradient\(var\(--chosen\), var\(--chosen\)\) center bottom 3px \/ calc\(100% - 2 \* var\(--tab-x, 10px\)\) 2px no-repeat;/.test(open) && !/box-shadow/.test(open),
     `the open tab: its word in the ink over a straight --chosen bar, no chip: ${open}`);
-  const tab = rule("panel.css", '.hcell .tabs [role="tab"]');
+  const tab = firstBodyOf(cssRules(stylesheet("panel.css")), '.hcell .tabs [role="tab"]');
   check(/border-radius:\s*0;/.test(tab) && !/box-shadow/.test(tab), `the tab square, no shadow: ${tab}`);
   const dots = cssRules(stylesheet("program.css")).filter((r) => /data-running="yes"\]::after/.test(r.selector) && /background:/.test(r.body));
   check(dots.length === 1 && /background:\s*var\(--ok\)/.test(dots[0].body) && !/aria-selected/.test(dots[0].selector),
@@ -6728,9 +6667,9 @@ test("look: what else marks the chosen chip is drawn in its ink, not in blue or 
 });
 
 test("look: a disabled Run keeps the edge its filled state drops", () => {
-  const rule = (selector: string) => (cssRules(stylesheet("program.css")).find((r) => r.selector === selector) || {}).body || "";
-  check(/border-color:\s*transparent/.test(rule(".programBar .run")), "Run, filled, drops its edge");
-  check(/border-color:\s*var\(--edge\)/.test(rule(".programBar .run:disabled")), "disabled, unfilled, it is edged as every other control");
+  const rules = cssRules(stylesheet("program.css"));
+  check(/border-color:\s*transparent/.test(firstBodyOf(rules, ".programBar .run")), "Run, filled, drops its edge");
+  check(/border-color:\s*var\(--edge\)/.test(firstBodyOf(rules, ".programBar .run:disabled")), "disabled, unfilled, it is edged as every other control");
 });
 
 // The link chip is quiet when all is well: its lamp is the only colour it
@@ -6767,10 +6706,9 @@ test("look: the link chip keeps its lamp's colour at every width, a link that we
   // There the chip takes the rest of its cell, its word the room left,
   // said only where it fits whole (app.ts, data-word): a lamp and a caret
   // alone left the cell's last 90 px bare (the reviewers' round 2).
-  const bodyOf = (selector: string) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
-  const lampChip = bodyOf('.drives[data-fit="lamp"] .linkChip');
-  const lampWord = bodyOf('.drives[data-fit="lamp"] .chipWord');
-  const cut = bodyOf('.linkChip[data-word="cut"] .chipSay');
+  const lampChip = bodyOf(rules, '.drives[data-fit="lamp"] .linkChip');
+  const lampWord = bodyOf(rules, '.drives[data-fit="lamp"] .chipWord');
+  const cut = bodyOf(rules, '.linkChip[data-word="cut"] .chipSay');
   check(/flex:\s*1 1 auto;/.test(lampChip) && /min-width:\s*0;/.test(lampChip) && /flex:\s*1 1 0;/.test(lampWord) && /overflow:\s*hidden;/.test(lampWord) && /visibility:\s*hidden;/.test(cut),
     `the last step: the chip the rest of the cell, its word what fits: ${lampChip} | ${lampWord} | ${cut}`);
   check(!rules.some((r) => r.selector.split(",").some((each) => /\.caret\b/.test(each) && /linkChip|drives/.test(each)) && /display:\s*none/.test(r.body)), "the chip's caret at every width");
@@ -6798,11 +6736,11 @@ test("look: the link chip keeps its lamp's colour at every width, a link that we
   const ws = connectOpen(page);
   ws.serverMsg(telemetry());
   ws.serverDrop();
-  check(page.$("linkChip").dataset.say === "lost" && /^Link lost/.test(page.$("linkChip").title), `a link lost under the panel: ${page.$("linkChip").dataset.say}, '${page.$("linkChip").title}'`);
+  check(page.$("linkChip").dataset.say === "lost" && /^Link lost/.test(title(page.$("linkChip"))), `a link lost under the panel: ${page.$("linkChip").dataset.say}, '${page.$("linkChip").title}'`);
   const again = connectOpen(page);
   again.serverMsg(telemetry());
   page.fire(page.$("connect"), "click");
-  check(page.$("linkChip").dataset.say === "down" && /^Not connected/.test(page.$("linkChip").title), `put down by the panel: ${page.$("linkChip").dataset.say}`);
+  check(page.$("linkChip").dataset.say === "down" && /^Not connected/.test(title(page.$("linkChip"))), `put down by the panel: ${page.$("linkChip").dataset.say}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -6880,7 +6818,7 @@ test("look: the Program tab's running dot sits in its tab's corner, so it widens
   const button = cssRules(outside(panelCss(), "@media")).find((r) => r.selector === ".hcell button");
   check(button && /position:\s*relative/.test(button.body), `placed by its own tab: ${button && button.body}`);
   const page = loadPage();
-  check(all(page.doc.documentElement.querySelector(".hands")).includes(page.$("tabProgram")), "the tab in a cell");
+  check(all(found(page.doc.documentElement.querySelector(".hands"), ".hands")).includes(page.$("tabProgram")), "the tab in a cell");
 });
 
 test("look: a tile's preview is painted only in the tokens every look declares for it", () => {
@@ -7005,14 +6943,13 @@ test("look: Options hangs from the top below the cells, never runs off the scree
   // the page and the sticks with it; at 844 x 390 its Firmware section was
   // past the foot with nothing to say so (the critic's round 2).
   const base = cssRules(outside(panelCss(), "@media"));
-  const rule = (selector: string) => base.filter((r) => r.selector.replace(/\s+/g, " ") === selector).map((r) => r.body).join("");
-  check(/position:\s*static;/.test(rule(".hands > .menuHolder")), `the gear's holder not positioned: the popover hangs from the cells: ${rule(".hands > .menuHolder")}`);
-  check(/position:\s*sticky;/.test(rule(".bar")) && /position:\s*relative;/.test(rule(".cells")), "the cells are what it hangs from, in the top stuck to the screen");
+  check(/position:\s*static;/.test(bodyOf(base, ".hands > .menuHolder")), `the gear's holder not positioned: the popover hangs from the cells: ${bodyOf(base, ".hands > .menuHolder")}`);
+  check(/position:\s*sticky;/.test(bodyOf(base, ".bar")) && /position:\s*relative;/.test(bodyOf(base, ".cells")), "the cells are what it hangs from, in the top stuck to the screen");
   const below = /max-height:\s*calc\(100 \* var\(--svh\) - 100% - var\(--shell-top\) - 6px - var\(--s-2\) - env\(safe-area-inset-bottom, 0px\)\);/;
-  const options = rule(".options");
+  const options = bodyOf(base, ".options");
   check(/(^|[\s;])top:\s*calc\(100% \+ 6px\);/.test(options) && below.test(options) && /overflow-y:\s*auto;/.test(options),
     `6 px below the cells, never past the screen's foot, scrolling inside: ${options}`);
-  const link = rule(".linkPanel");
+  const link = bodyOf(base, ".linkPanel");
   const linkTop = (link.match(/(?:^|[\s;])top:\s*([^;]+);/) || [])[1];
   check(linkTop === "calc(100% + 6px)", `the link's popover from the same line: ${linkTop}`);
   check(below.test(link) && /overflow-y:\s*auto;/.test(link),
@@ -7028,13 +6965,13 @@ test("look: Options hangs from the top below the cells, never runs off the scree
   // The fades: the panel's own ground over each end, under nothing it
   // could take a press from, shown only by data-more, and weightless while
   // hidden so data-more outweighs the File menu's id.
-  const hidden = rule(":where(.options, .linkPanel, #programMenuList)::before, :where(.options, .linkPanel, #programMenuList)::after");
+  const hidden = bodyOf(base, ":where(.options, .linkPanel, #programMenuList)::before, :where(.options, .linkPanel, #programMenuList)::after");
   check(/position:\s*sticky;/.test(hidden) && /pointer-events:\s*none;/.test(hidden) && /opacity:\s*0;/.test(hidden), `the fades sticky, hidden and pressed through: ${hidden}`);
   for (const end of ["before", "after"]) {
-    const ground = rule(`.options::${end}, .linkPanel::${end}, #programMenuList::${end}`);
+    const ground = bodyOf(base, `.options::${end}, .linkPanel::${end}, #programMenuList::${end}`);
     check(/linear-gradient\(to (top|bottom), var\(--panel\) 20%, transparent\)/.test(ground), `${end}: the panel's own ground: ${ground}`);
   }
-  check(/opacity:\s*1;/.test(rule('.menu[data-more~="above"]::before, .menu[data-more~="below"]::after')), "shown by data-more");
+  check(/opacity:\s*1;/.test(bodyOf(base, '.menu[data-more~="above"]::before, .menu[data-more~="below"]::after')), "shown by data-more");
 
   // popover.ts marks the ends with more past them, as it opens and scrolls,
   // and clears them as it closes.

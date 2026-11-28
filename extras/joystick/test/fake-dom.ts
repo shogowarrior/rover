@@ -12,13 +12,11 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { inject } from "vitest";
 import { lookBlocks } from "./css.ts";
+import { NAMES, telemetry } from "./firmware.ts";
+import { PANEL_ROOT } from "./harness.ts";
 import type { JoyStickInstance, JoyStickParameters } from "../src/vendor/joy.js";
-
-// The panel's own directory: extras/joystick/.
-export const PANEL_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // The panel, compiled once for every page this process loads.
 let panelScript: vm.Script | null = null;
@@ -77,30 +75,44 @@ class Style_ {
   getPropertyValue(name: string): string { return this.#custom[name] || ""; }
 }
 
-// What a listener is handed: the event's type and whatever the page or a
-// test put on it (key, code, button, clientX...), as a browser's carry.
-export interface FakeEvent {
+// What is fired: the event's type and whatever the page or a test put on
+// it (key, code, button, clientX...), as a browser's carry.
+export interface FakeEventInit {
   type: string;
   bubbles?: boolean;
   target?: Node_;
   defaultPrevented?: boolean;
   preventDefault?(): void;
-  stopPropagation?(): void;
   [property: string]: unknown;
+}
+
+// What a listener is handed: the event as fired, with the stopPropagation()
+// dispatch() gives every event.
+export interface FakeEvent extends FakeEventInit {
+  stopPropagation(): void;
+}
+
+// A file a test hands a file <input>, as the browser's picker would: its
+// name and size, and its contents the way the page reads them.
+export interface FakeFile {
+  name: string;
+  size: number;
+  text?(): Promise<string>;
+  arrayBuffer?(): Promise<ArrayBuffer>;
 }
 
 type Listener = (this: Node_, e: FakeEvent) => void;
 type ListenerOptions = boolean | { capture?: boolean; once?: boolean; passive?: boolean } | undefined;
 
-// One node of the page: an element, the document or the window. The page's
-// modules see it through the DOM's types, as each expects an element of its
-// kind, and set what a browser's element would hold (value, checked,
-// onclick, a canvas's width...); a test reads those back. So beside what it
-// declares, a node holds any property, of the type the page gave it.
+// One node of the page: an element, the document (Document_) or the window.
+// The page's modules see it through the DOM's types, as each expects an
+// element of its kind, and set on it what a browser's element of that kind
+// holds (value, onclick, a canvas's width...), of the type the DOM gives
+// it; at run time a node takes any of them. Its type declares those a test
+// reads or sets, so a property a test misspells fails the type check.
 export class Node_ {
-  [expando: string]: any;
   tagName: string;
-  ownerDocument: Node_ | null;
+  ownerDocument: Document_ | null;
   attributes: Record<string, string> = {};
   children: Node_[] = [];
   parentNode: Node_ | null = null;
@@ -114,7 +126,42 @@ export class Node_ {
   offsetTop = 0;
   _clientWidth = 0;
   _clientHeight = 0;
-  constructor(tag: string, doc: Node_ | null) {
+  // What the page sets that a test reads back, or sets itself. Each is
+  // absent until one of them sets it, where a browser would say "" or false,
+  // so a test that reads one allows for that (title() and attribute() fail
+  // on one the page never set).
+  declare title?: string;
+  declare disabled?: boolean;
+  declare checked?: boolean;
+  // An <input>'s text, or a <progress>'s value and its max.
+  declare value?: string | number;
+  declare max?: string | number;
+  declare files?: FakeFile[];
+  // A canvas's size, which joy.js sets as it builds a stick.
+  declare width?: number;
+  declare height?: number;
+  declare scrollTop?: number;
+  declare scrollHeight?: number;
+  // Blockly's text fields, or any element a test marks editable.
+  declare isContentEditable?: boolean;
+  // Set by a test on an SVG element whose coordinates the page maps a
+  // pointer into.
+  declare getScreenCTM?: () => { inverse(): unknown } | null;
+  // Present (null) on <html> on a touch screen: the page asks whether
+  // "ontouchstart" is in it.
+  declare ontouchstart?: null;
+  // A <dialog>'s state, as showModal() and close() keep it; set as one is made.
+  declare open?: boolean;
+  declare returnValue?: string;
+  declare previouslyFocused?: Node_;
+  // What the fake counts for a test where a browser would act: a
+  // ResizeObserver watching the node, a file picker opened, and a scroll
+  // into view and its options.
+  declare resizeObserved?: boolean;
+  declare pickerOpened?: number;
+  declare scrolledIntoView?: number;
+  declare scrollOptions?: ScrollIntoViewOptions;
+  constructor(tag: string, doc: Document_ | null) {
     this.tagName = tag.toUpperCase();
     this.ownerDocument = doc;
     if (this.tagName === "DIALOG") { this.open = false; this.returnValue = ""; }
@@ -150,7 +197,7 @@ export class Node_ {
     const list = options === true || (typeof options === "object" && options.capture) ? this.captureListeners : this.listeners;
     list[t] = (list[t] || []).filter((g) => g !== f);
   }
-  dispatchEvent(e: FakeEvent): boolean { return dispatch(this, e); }
+  dispatchEvent(e: FakeEventInit): boolean { dispatch(this, e); return true; }
   // As in a browser, focus() does nothing on an element with no layout box
   // or a disabled one, and, while a modal <dialog> is open, on anything
   // outside it: the rest of the page is inert.
@@ -197,7 +244,7 @@ export class Node_ {
     dispatch(this, { type: "click", bubbles: true, preventDefault() {} });
   }
   // As in a browser, an element with no layout box scrolls nowhere.
-  scrollIntoView(options?: unknown): void {
+  scrollIntoView(options?: ScrollIntoViewOptions): void {
     if (!this.rendered) return;
     this.scrolledIntoView = (this.scrolledIntoView || 0) + 1;
     this.scrollOptions = options;
@@ -217,6 +264,31 @@ export class Node_ {
     if (this.rendered) for (let n: Node_ | null = this; n; n = n.offsetParent) { left += n.offsetLeft; top += n.offsetTop; }
     return { left, top, width: this.clientWidth, height: this.clientHeight };
   }
+}
+
+// The document: the page's root, the element with the focus, the open
+// modal <dialog>, and what went wrong while the page ran.
+export class Document_ extends Node_ {
+  readonly documentElement: Node_;
+  readonly head: Node_;
+  readonly body: Node_;
+  activeElement: Node_;
+  // The <dialog> showModal() opened, outside which the page is inert.
+  __modal: Node_ | null = null;
+  // What a listener threw or the page reported: page.errors.
+  readonly __errors: unknown[] = [];
+  constructor() {
+    super("#document", null);
+    this.documentElement = new Node_("html", this);
+    this.documentElement.parentNode = this; // bubble html -> document
+    this.head = new Node_("head", this);
+    this.body = new Node_("body", this);
+    this.activeElement = this.body;
+  }
+  getElementById(id: string | null): Node_ | null { return all(this.documentElement).find((n) => n.id === id) || null; }
+  createElement(tag: string): Node_ { return new Node_(tag, this); }
+  createElementNS(_ns: string, tag: string): Node_ { return new Node_(tag, this); }
+  override querySelector(selector: string): Node_ | null { return this.documentElement.querySelector(selector); }
 }
 
 // A test for one compound selector -- a tag, #id, .class, [attr] or
@@ -269,16 +341,17 @@ function fakeContext(): FakeContext {
 // listeners, then at the target, then back up through the others if it
 // bubbles. stopPropagation() ends the trip after the node it was called on,
 // as Blockly's workspace does to every press. Its target is the node it was
-// fired at, unless the test gave it another.
-function dispatch(target: Node_, e: FakeEvent): boolean {
-  if (e.target === undefined) e.target = target;
+// fired at, unless the test gave it another; a real Event the page
+// dispatches keeps its own (null: nothing here sets it).
+function dispatch(target: Node_, init: FakeEventInit): FakeEvent {
+  if (init.target === undefined) init.target = target;
   let stopped = false;
-  e.stopPropagation = () => { stopped = true; };
+  const e: FakeEvent = Object.assign(init, { stopPropagation: () => { stopped = true; } });
   const path: Node_[] = [];
   for (let n: Node_ | null = target; n; n = n.parentNode) path.push(n);
   const run = (node: Node_, listeners: Record<string, Listener[]>) => {
     for (const f of (listeners[e.type] || []).slice()) {
-      try { f.call(node, e); } catch (err) { (target.ownerDocument || target).__errors.push(err); }
+      try { f.call(node, e); } catch (err) { (target instanceof Document_ ? target : found(target.ownerDocument, `${target.tagName}'s document`)).__errors.push(err); }
     }
   };
   for (let i = path.length - 1; i > 0 && !stopped; i--) run(path[i]!, path[i]!.captureListeners);
@@ -288,7 +361,7 @@ function dispatch(target: Node_, e: FakeEvent): boolean {
   }
   const bubbles = e.bubbles !== false;
   for (let i = 1; i < path.length && bubbles && !stopped; i++) run(path[i]!, path[i]!.listeners);
-  return true;
+  return e;
 }
 
 /* --- HTML ----------------------------------------------------------------- */
@@ -297,7 +370,7 @@ const VOID = new Set(["meta", "input", "br", "img", "link", "hr"]);
 
 // Returns the inline classic scripts, in page order; the module script is
 // the panel, which loadPage() runs from its build.
-function parseHtml(html: string, doc: Node_): string[] {
+function parseHtml(html: string, doc: Document_): string[] {
   // Drop comments and the contents of <style>/<script>; the scripts are run separately.
   html = html.replace(/<!--[\s\S]*?-->/g, "");
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
@@ -330,6 +403,10 @@ function parseHtml(html: string, doc: Node_): string[] {
 
 export function all(node: Node_, out: Node_[] = []): Node_[] { out.push(node); node.children.forEach((c) => all(c, out)); return out; }
 
+// A stick's canvas, sized as joy.js sizes it when it builds the stick.
+export type Canvas = Node_ & { width: number; height: number };
+const isSized = (node: Node_): node is Canvas => typeof node.width === "number" && typeof node.height === "number";
+
 /* --- the look's tokens -------------------------------------------------------- */
 
 // css/looks.css, and then `extra` (CSS in the same shape), as a map from a
@@ -342,7 +419,7 @@ function readLooks(extra: string): Map<string, Tokens> {
   for (const { selector, id, declared } of lookBlocks(extra)) {
     const tokens = Object.fromEntries([...declared].filter(([name]) => name.startsWith("--")));
     const keys = selector.split(",").some((each) => each.trim() === ":root") ? [":root", id] : [id];
-    for (const key of keys) if (key) looks.set(key, { ...looks.get(key), ...tokens });
+    for (const key of keys) looks.set(key, { ...looks.get(key), ...tokens });
   }
   return looks;
 }
@@ -371,62 +448,54 @@ function lookStyle(looks: Map<string, Tokens>, element: Node_): { getPropertyVal
 type SocketListener = (e: { type: string; [property: string]: unknown }) => void;
 
 // The page's socket, and the server's side of it for a test.
-export interface FakeSocket {
+export class FakeSocket {
+  static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
   url: string;
-  readyState: number;
+  readyState = 0;
   // Text frames, as the panel's JSON, and when each went.
-  sent: string[];
-  sentAt: number[];
+  sent: string[] = [];
+  sentAt: number[] = [];
   // Binary frames: a firmware update's pieces.
-  binary: Uint8Array[];
-  closeCalls: number;
-  listeners: Record<string, SocketListener[]>;
-  addEventListener(t: string, f: SocketListener): void;
-  emit(t: string, e?: Record<string, unknown>): void;
-  send(d: string | ArrayLike<number>): void;
-  close(): void;
-  serverOpen(): void;
-  serverMsg(o: unknown): void;
-  serverDrop(): void;
+  binary: Uint8Array[] = [];
+  closeCalls = 0;
+  listeners: Record<string, SocketListener[]> = {};
+  readonly #clock: Clock;
+  constructor(url: string, clock: Clock) {
+    this.url = url;
+    this.#clock = clock;
+  }
+  addEventListener(t: string, f: SocketListener): void { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  emit(t: string, e: Record<string, unknown> = {}): void { (this.listeners[t] || []).forEach((f) => f({ type: t, ...e })); }
+  // Text frames in sent, as the panel's JSON; binary ones (a firmware
+  // update's pieces) apart in binary, each a copy of the bytes the view
+  // covered, so moves() reads JSON only.
+  send(d: string | ArrayLike<number>): void {
+    if (this.readyState !== 1) throw new Error("send on non-open socket");
+    if (typeof d === "string") { this.sent.push(d); this.sentAt.push(this.#clock.now()); } else this.binary.push(Uint8Array.from(d));
+  }
+  // Like a browser: close() is asynchronous; 'close' arrives later.
+  close(): void {
+    this.closeCalls++;
+    if (this.readyState >= 2) return;
+    this.readyState = 2;
+    this.#clock.setTimeout(() => { this.readyState = 3; this.emit("error"); this.emit("close"); }, 50);
+  }
+  // test helpers (the "server side")
+  serverOpen(): void { this.readyState = 1; this.emit("open"); }
+  serverMsg(o: unknown): void { this.emit("message", { data: typeof o === "string" ? o : JSON.stringify(o) }); }
+  serverDrop(): void { this.readyState = 3; this.emit("error"); this.emit("close"); }
   // Every text frame sent, parsed: JSON the test reads as it knows it.
-  moves(): any[];
+  moves(): any[] { return this.sent.map((s) => JSON.parse(s)); }
 }
 
+// The page's WebSocket: each one it opens runs on the page's clock and
+// joins the page's sockets, newest last.
 function makeWebSocketClass(clock: Clock, sockets: FakeSocket[]) {
-  return class WebSocket implements FakeSocket {
-    static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
-    url: string;
-    readyState = 0;
-    sent: string[] = [];
-    sentAt: number[] = [];
-    binary: Uint8Array[] = [];
-    closeCalls = 0;
-    listeners: Record<string, SocketListener[]> = {};
+  return class WebSocket extends FakeSocket {
     constructor(url: string) {
-      this.url = url;
+      super(url, clock);
       sockets.push(this);
     }
-    addEventListener(t: string, f: SocketListener): void { (this.listeners[t] = this.listeners[t] || []).push(f); }
-    emit(t: string, e: Record<string, unknown> = {}): void { (this.listeners[t] || []).forEach((f) => f({ type: t, ...e })); }
-    // Text frames in sent, as the panel's JSON; binary ones (a firmware
-    // update's pieces) apart in binary, each a copy of the bytes the view
-    // covered, so moves() reads JSON only.
-    send(d: string | ArrayLike<number>): void {
-      if (this.readyState !== 1) throw new Error("send on non-open socket");
-      if (typeof d === "string") { this.sent.push(d); this.sentAt.push(clock.now()); } else this.binary.push(Uint8Array.from(d));
-    }
-    // Like a browser: close() is asynchronous; 'close' arrives later.
-    close(): void {
-      this.closeCalls++;
-      if (this.readyState >= 2) return;
-      this.readyState = 2;
-      clock.setTimeout(() => { this.readyState = 3; this.emit("error"); this.emit("close"); }, 50);
-    }
-    // test helpers (the "server side")
-    serverOpen(): void { this.readyState = 1; this.emit("open"); }
-    serverMsg(o: unknown): void { this.emit("message", { data: typeof o === "string" ? o : JSON.stringify(o) }); }
-    serverDrop(): void { this.readyState = 3; this.emit("error"); this.emit("close"); }
-      moves(): any[] { return this.sent.map((s) => JSON.parse(s)); }
   };
 }
 
@@ -459,7 +528,7 @@ export interface PageOptions {
 
 // A page, and what a test drives it by.
 export interface Page {
-  doc: Node_;
+  doc: Document_;
   win: Node_;
   clock: Clock;
   sockets: FakeSocket[];
@@ -470,10 +539,10 @@ export interface Page {
   headThemeColor: string | null;
   // Each stick's canvas, its JoyStick and the parameters it was built
   // with; a test that reads one the page has not built fails there.
-  readonly canvas: Node_;
+  readonly canvas: Canvas;
   readonly joy: JoyStickInstance;
   readonly joyParameters: JoyStickParameters;
-  readonly pivotCanvas: Node_;
+  readonly pivotCanvas: Canvas;
   readonly pivotJoy: JoyStickInstance;
   readonly pivotJoyParameters: JoyStickParameters;
   // Code run in the page: whatever it evaluates to, of the page's own types,
@@ -488,32 +557,18 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   const clock = makeClock();
   const sockets: FakeSocket[] = [];
 
-  const doc = new Node_("#document", null);
-  doc.ownerDocument = null;
-  doc.__errors = [];
-  doc.documentElement = new Node_("html", doc);
-  if (touch) doc.documentElement.ontouchstart = null; // "ontouchstart" in documentElement
-  doc.head = new Node_("head", doc);
-  doc.body = new Node_("body", doc);
-  doc.hidden = false;
-  doc.activeElement = doc.body;
-  doc.documentElement.parentNode = doc; // bubble html -> document
-  doc.getElementById = (id: string | null): Node_ | null => all(doc.documentElement).find((n) => n.id === id) || null;
-  doc.createElement = (tag: string) => new Node_(tag, doc);
-  doc.createElementNS = (_ns: string, tag: string) => new Node_(tag, doc);
-  doc.querySelector = (selector: string) => doc.documentElement.querySelector(selector);
+  const doc = new Document_();
+  if (touch) doc.documentElement.ontouchstart = null;
 
   const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const scripts = parseHtml(html, doc);
 
   // The two sticks' boxes, laid out at one size.
-  const stick = doc.getElementById("stick");
-  const pivotStick = doc.getElementById("pivotStick");
-  for (const box of [stick, pivotStick]) if (box) { box.clientWidth = stickSize; box.clientHeight = stickSize; }
+  const stick = found(doc.getElementById("stick"), "index.html's #stick");
+  const pivotStick = found(doc.getElementById("pivotStick"), "index.html's #pivotStick");
+  for (const box of [stick, pivotStick]) { box.clientWidth = stickSize; box.clientHeight = stickSize; }
 
   const win = new Node_("#window", doc);
-  win.tagName = "#WINDOW";
-  win.ownerDocument = doc;
 
   const store: Record<string, string> = { ...stored };
   let localStorage: { getItem(k: string): string | null; setItem(k: string, v: unknown): void } | null = null;
@@ -565,6 +620,11 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     if (value === undefined) throw new Error(`the page has not built ${what}`);
     return value;
   };
+  const canvasIn = (box: Node_, what: string): Canvas => {
+    const canvas = built(box.children.find((c) => c.tagName === "CANVAS"), what);
+    if (!isSized(canvas)) throw new Error(`joy.js has not sized ${what}`);
+    return canvas;
+  };
   const spied = ctx as { __joys: Record<string, JoyStickInstance>; __joyParameters: Record<string, JoyStickParameters | undefined> };
 
   const $ = (id: string | null): Node_ => {
@@ -577,19 +637,19 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     // The translate stick's, and the pivot stick's: each the newest
     // JoyStick built in its box, and the parameters it was built with, its
     // colours among them (joy-spy.ts).
-    get canvas() { return built(stick.children.find((c: Node_) => c.tagName === "CANVAS"), "the translate stick's canvas"); },
+    get canvas() { return canvasIn(stick, "the translate stick's canvas"); },
     get joy() { return built(spied.__joys.stick, "the translate stick"); },
     get joyParameters() { return built(spied.__joyParameters.stick, "the translate stick's parameters"); },
-    get pivotCanvas() { return built(pivotStick.children.find((c: Node_) => c.tagName === "CANVAS"), "the pivot stick's canvas"); },
+    get pivotCanvas() { return canvasIn(pivotStick, "the pivot stick's canvas"); },
     get pivotJoy() { return built(spied.__joys.pivotStick, "the pivot stick"); },
     get pivotJoyParameters() { return built(spied.__joyParameters.pivotStick, "the pivot stick's parameters"); },
-    // code run in the page, with every module's exports in reach by name, as
-    // the classic scripts' globals once were (page-entry.ts).
+    // Code run in the page's global scope inside with (__panel), so that
+    // every module's exports (page-entry.ts) are in reach by their bare
+    // names, as a test names them, while a global the code sets
+    // (globalThis.__end = ...) stays for the next evalIn() to read.
     evalIn: (code) => vm.runInContext(`with (__panel) {\n${code}\n}`, ctx),
     fire(target, type, props = {}) {
-      const e: FakeEvent = { type, bubbles: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...props };
-      dispatch(target, e);
-      return e;
+      return dispatch(target, { type, bubbles: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...props });
     },
     errors: doc.__errors,
     resized: () => resizeCallbacks.forEach((fn) => fn([])),
@@ -606,6 +666,13 @@ export function found<T>(value: T | null | undefined, what: string): T {
   return value;
 }
 
+// The title the page gave an element, or a failure naming the element where
+// it gave none: a check that a title says something, or does not, never
+// passes on one the page forgot.
+export const title = (el: Node_): string => found(el.title, `a title on ${el.id || el.tagName}`);
+// The same for an attribute the page set (an SVG element's title among them).
+export const attribute = (el: Node_, name: string): string => found(el.getAttribute(name), `${name} on ${el.id || el.tagName}`);
+
 // One turn of Node's event loop: every promise that can settle, settles.
 export const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
@@ -614,9 +681,56 @@ export const flush = (): Promise<void> => new Promise((resolve) => setImmediate(
 export function connectOpen(page: Page, host = "10.0.0.7"): FakeSocket {
   page.$("host").value = host;
   page.fire(page.$("connect"), "click");
-  const ws = page.sockets[page.sockets.length - 1]!;
+  const ws = found(page.sockets[page.sockets.length - 1], "the socket Connect opened");
   ws.serverOpen();
   return ws;
+}
+
+// A page whose link is up and has had its first telemetry frame: unless
+// told otherwise, a rover's at rest in manual mode.
+export function connected(frame: Record<string, unknown> = telemetry({ mode: "MANUAL" }), options?: PageOptions): { page: Page; ws: FakeSocket } {
+  const page = loadPage(options);
+  const ws = connectOpen(page);
+  ws.serverMsg(frame);
+  return { page, ws };
+}
+
+// The moves the page sent, by name, from its from'th text frame on; and how
+// many text frames it has sent.
+export const names = (ws: FakeSocket, from = 0): string[] => ws.moves().slice(from).map((m) => NAMES[m.move]);
+export const count = (ws: FakeSocket): number => ws.sent.length;
+
+// A thumb on a stick's canvas as it is now, the translate stick's unless
+// another is given; (dx, dy) is from its centre.
+export function stickTouch(page: Page, id = 0, c: Canvas = page.canvas) {
+  const touch = (dx: number, dy: number) => ({ identifier: id, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
+  return {
+    start(dx = 0, dy = 0) { page.fire(c, "touchstart", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
+    move(dx: number, dy: number) { page.fire(c, "touchmove", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
+    end() { page.fire(c, "touchend", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
+    cancel() { page.fire(c, "touchcancel", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
+  };
+}
+export type StickTouch = ReturnType<typeof stickTouch>;
+
+// A pointer, by its id, going down on an element (the main button unless
+// extra says otherwise), and coming up off it (or the type given instead,
+// pointercancel say).
+export const press = (page: Page, el: Node_, pointerId: number, extra: Record<string, unknown> = {}): FakeEvent => page.fire(el, "pointerdown", { pointerId, button: 0, ...extra });
+export const lift = (page: Page, el: Node_, pointerId: number, type = "pointerup"): FakeEvent => page.fire(el, type, { pointerId, button: 0 });
+
+// A press of Rover | Simulator's segment for the simulator, or the rover.
+export const toSimulator = (page: Page): FakeEvent => page.fire(page.$("target").children[1], "click");
+export const toRover = (page: Page): FakeEvent => page.fire(page.$("target").children[0], "click");
+
+// An answer to the question the page's dialog (#ask) asks: "yes" presses
+// the button that names the action, "cancel" the other, and "escape"
+// closes it with no answer at all. Its listeners run in the turn after.
+export type Answer = "yes" | "cancel" | "escape";
+export async function answer(page: Page, how: Answer): Promise<void> {
+  if (how === "escape") page.$("ask").close();
+  else page.fire(page.$(how === "yes" ? "askYes" : "askNo"), "click");
+  await flush();
 }
 
 // ms of the page's clock in 16 ms frames, with the event loop's turns between
@@ -629,4 +743,3 @@ export async function pageFrames(page: Page, ms: number, sim: { pump(ms: number)
     await flush();
   }
 }
-

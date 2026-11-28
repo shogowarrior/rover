@@ -6,36 +6,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { afterAll, test as vitestTest } from "vitest";
-import { loadPage, all, connectOpen, type Page, type FakeSocket, type Node_, type PageOptions } from "./fake-dom.ts";
-import { CODES, NAMES, REPO, telemetry } from "./firmware.ts";
+import { loadPage, all, connectOpen, found, connected, names, count, stickTouch, toSimulator, type Page, type Node_ } from "./fake-dom.ts";
+import { CODES, NAMES, telemetry } from "./firmware.ts";
+import { REPO, checked } from "./harness.ts";
 
-let failed: string[] | null = null; // the running test's failed checks
-let passes = 0;
-function check(cond: unknown, what: string) {
-  if (cond) passes++;
-  else failed!.push(what);
-}
-function test(name: string, fn: () => void | Promise<void>) {
-  vitestTest(name, async () => {
-    const mine: string[] = [];
-    failed = mine;
-    await fn();
-    assert.deepEqual(mine, [], `${mine.length} check(s) failed:\n  ${mine.join("\n  ")}`);
-  });
-}
-afterAll(() => console.log(`keys.test.ts: ${passes} checks passed`));
+const { check, test } = checked("keys.test.ts");
 
 /* --- helpers ------------------------------------------------------------- */
-
-function connected(frame: unknown = telemetry({ mode: "MANUAL" }), options?: PageOptions) {
-  const page = loadPage(options);
-  const ws = connectOpen(page);
-  ws.serverMsg(frame);
-  return { page, ws };
-}
-const names = (ws: FakeSocket, from = 0) => ws.moves().slice(from).map((m) => NAMES[m.move]);
-const count = (ws: FakeSocket) => ws.sent.length;
 
 // A key going down, or up, at what has the focus (the body unless a test
 // focuses something), as a browser fires it. Returns the event, to read
@@ -61,7 +38,6 @@ function openLink(page: Page) {
   return !page.$("linkPanel").hidden;
 }
 
-const toSimulator = (page: Page) => page.fire(page.$("target").children[1], "click");
 const toProgram = (page: Page) => page.fire(page.$("tabProgram"), "click");
 const toDrive = (page: Page) => page.fire(page.$("tabDrive"), "click");
 
@@ -182,10 +158,9 @@ test("keys: the rotate button or key pressed last wins, and letting go hands bac
   check(names(ws, from).join() === "STOP", `all let go: ${names(ws, from)}`);
 
   // A key wins over a held stick, which drives again when the key is let go.
-  const c = page.canvas;
-  const touch = (dx: number, dy: number) => ({ identifier: 0, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
-  page.fire(c, "touchstart", { targetTouches: [touch(0, 0)], changedTouches: [touch(0, 0)] });
-  page.fire(c, "touchmove", { targetTouches: [touch(0, -80)], changedTouches: [touch(0, -80)] });
+  const stick = stickTouch(page);
+  stick.start();
+  stick.move(0, -80);
   down(page, "s");
   check(names(ws).slice(-2).join() === "MOVE_FORWARD,MOVE_BACKWARD", `the stick, then S over it: ${names(ws)}`);
   up(page, "s");
@@ -306,11 +281,11 @@ test("keys: a keydown is not the panel's where the focus has keys of its own", (
   tryAll("a select");
   const more = page.$("simMore");
   check(more && more.getAttribute("data-keys") === "own", "the simulator's settings keep their keys");
-  page.fire(page.doc.documentElement.querySelector(".sim-settings"), "click");
+  page.fire(found(page.doc.documentElement.querySelector(".sim-settings"), ".sim-settings"), "click");
   const toggle = more.querySelector("button")!;
   check(focus(page, toggle), "a setting took the focus");
   tryAll("the simulator's settings");
-  page.fire(page.doc.documentElement.querySelector(".sim-settings"), "click");
+  page.fire(found(page.doc.documentElement.querySelector(".sim-settings"), ".sim-settings"), "click");
   page.fire(page.$("target").children[0], "click");
 
   // Options and the File menu, open.
