@@ -27,7 +27,10 @@ each file whole.
      **Cloud**, and click **Add cloud environment**.
    - **Name:** `rover`.
    - **Setup script:** paste [environment.sh](environment.sh). It installs
-     `jq`, Node 22 and PlatformIO. Without `jq` the repo's secrets guard
+     `jq`, Node 22 (22.12 or later, which the panel's Vite needs) and
+     PlatformIO. The panel's own packages are not installed here: a thread
+     runs `npm ci --prefix extras/joystick` in its checkout, and the build
+     hook says so while they are missing. Without `jq` the repo's secrets guard
      blocks every tool call, and a thread cannot install it from inside, so
      the script fails loudly instead. It runs as root on Ubuntu 24.04, once;
      every thread then starts from that cached result, until the script or
