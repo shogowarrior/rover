@@ -20,13 +20,15 @@
  *   BlockEditor   one Blockly workspace with those blocks, saved as it
  *                 changes.
  */
-if (typeof module !== "undefined") {
-  // program.js puts protocol.js and mecanum.js on the global object too.
-  if (typeof ProgramRunner === "undefined") Object.assign(globalThis, require("./program.js"));
-  if (typeof BEARINGS === "undefined") Object.assign(globalThis, require("./scan.js"));
-}
 
-class RoverBlocks {
+import { lookToken } from "./look.ts";
+import { motionNamed } from "./mecanum.ts";
+import { ProgramRunner } from "./program.ts";
+import { FAR_CM, SCHEME_NORMAL } from "./protocol.ts";
+import { BEARINGS } from "./scan.ts";
+import { Listeners, memory } from "./support.ts";
+
+export class RoverBlocks {
   // More blocks than any hand-built program needs; a file with more is
   // refused rather than allowed to stall the page.
   static MAX_BLOCKS = 2000;
@@ -86,9 +88,10 @@ class RoverBlocks {
   // first: the distance blocks start on it.
   static BEARING_WORDS = Object.freeze([["F", "front"], ["FL", "front-left"], ["FR", "front-right"], ["L", "left"], ["R", "right"]]);
 
-  // Blockly draws its zoom controls and trashcan from its media folder; this
-  // one ships with the same pinned release as the script.
-  static MEDIA = "https://cdn.jsdelivr.net/npm/blockly@13.3.0/media/";
+  // Blockly draws its zoom controls, trash can and fields' icons from its
+  // media folder, which the build puts beside the page (BLOCKLY_MEDIA in
+  // vite.config.ts), from the same Blockly as the script.
+  static MEDIA = "blockly-media/";
 
   static PIVOT_NOTE = " Pivots are not bench-verified yet (docs/mecanum.md): watch the rover the first time.";
 
@@ -245,11 +248,11 @@ class RoverBlocks {
   /* --- the blocks -------------------------------------------------------- */
 
   // Define the blocks and their code, once.
-  static install(Blockly, generator) {
+  static install(Blockly, generator, Order) {
     if (RoverBlocks.#installed) return;
 
     RoverBlocks.#defineBlocks(Blockly);
-    RoverBlocks.#defineCode(generator);
+    RoverBlocks.#defineCode(generator, Order);
 
     // Before every statement, and in every loop: see the head of this file.
     generator.STATEMENT_PREFIX = "await api.step(%1);\n";
@@ -472,8 +475,7 @@ class RoverBlocks {
 
   /* --- their code -------------------------------------------------------- */
 
-  static #defineCode(generator) {
-    const { Order } = javascript;
+  static #defineCode(generator, Order) {
     const value = (block, name, fallback) => generator.valueToCode(block, name, Order.NONE) || fallback;
     const forBlock = generator.forBlock;
 
@@ -659,7 +661,9 @@ class RoverBlocks {
  *
  *   new BlockEditor(container, { Blockly, generator, storageKey })
  *     container   an empty element with a size: the workspace fills it.
- *     Blockly     the Blockly global; generator, javascript.javascriptGenerator.
+ *     Blockly, generator, Order
+ *                 Blockly, its JavaScript generator and that generator's
+ *                 precedences, as loadBlockly() (blockly.ts) gives them.
  *     storageKey  where the program is saved between visits.
  *
  *   compile()          the program as an async function of api. Throws an
@@ -707,7 +711,7 @@ class RoverBlocks {
  * they said there was more to see when there was nothing (the review's
  * laptops 14). The workspace pans by a drag anywhere either way.
  */
-class BlockEditor {
+export class BlockEditor {
   static NARROW = "(max-width: 600px) and (orientation: portrait)";
   static SAVE_DELAY_MS = 400;
   static MIN_SCALE = 0.4;
@@ -735,10 +739,10 @@ class BlockEditor {
   #warned = new WeakMap(); // block -> the scheme warning it carries, or null
   #changeListeners = new Listeners();
 
-  constructor(container, { Blockly, generator, storageKey }) {
+  constructor(container, { Blockly, generator, Order, storageKey }) {
     this.#Blockly = Blockly;
     this.#generator = generator;
-    RoverBlocks.install(Blockly, generator);
+    RoverBlocks.install(Blockly, generator, Order);
     this.#container = container;
     this.#storageKey = storageKey;
     this.#narrow = window.matchMedia(BlockEditor.NARROW);
@@ -1042,5 +1046,3 @@ class BlockEditor {
     return now.scale === fit.scale && Math.abs(now.x - fit.x) < 0.5 && Math.abs(now.y - fit.y) < 0.5;
   }
 }
-
-if (typeof module !== "undefined") module.exports = { RoverBlocks };

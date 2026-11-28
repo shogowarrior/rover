@@ -6,29 +6,30 @@
 //
 // Rover frame, as in sim.js: x out of the nose, y out of the left side, w
 // counter-clockwise. World: x right, y up, heading counter-clockwise from +x.
-"use strict";
-const assert = require("node:assert/strict");
+import assert from "node:assert/strict";
 // Time-limited: a preview awaits its runner's end, which a regression could
 // leave unsettled (harness.js).
-const { test } = require("./harness.js");
+import { test } from "vitest";
 
-const protocol = require("../js/protocol.js");
-const { MOTIONS, motionNamed } = require("../js/mecanum.js");
-const sim = require("../js/sim.js");
-const { ProgramRunner } = require("../js/program.js");
+import * as protocol from "../src/protocol.ts";
+import { MOTIONS, motionNamed } from "../src/mecanum.ts";
+import * as sim from "../src/sim.ts";
+import { ProgramRunner } from "../src/program.ts";
 const { RoverSim, Room, SimSonar, SimTarget, SIM_WHEEL_MAX_MPS, SIM_DEADBAND_PWM, SIM_CHASSIS } = sim;
-const { RoverBlocks } = require("../js/blocks.js");
+import { RoverBlocks } from "../src/blocks.ts";
 // The panel's own BEARINGS: the simulator takes them as they are, and never
 // keeps a copy.
-const { BEARINGS } = require("../js/scan.js");
-const { loadPage, all, flush, connectOpen, pageFrames } = require("./fake-dom.js");
-const { src, CODES, telemetry } = require("./firmware.js");
-const { stylesheet, cssRules, blockRules, outside } = require("./css.js");
+import { BEARINGS } from "../src/scan.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { loadPage, all, flush, connectOpen, pageFrames, PANEL_ROOT } from "./fake-dom.ts";
+import { src, CODES, telemetry } from "./firmware.ts";
+import { stylesheet, cssRules, blockRules, outside } from "./css.ts";
 
 const near = (actual, expected, tolerance, what) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual} is not within ${tolerance} of ${expected}`);
 const sign = (v) => (Math.abs(v) < 1e-9 ? 0 : Math.sign(v));
-const { radians, degrees } = require("../js/support.js");
+import { radians, degrees } from "../src/support.ts";
 
 // Advance a target by `realMs` of frames, letting a program's promises settle
 // between frames as the page's event loop would.
@@ -1328,7 +1329,7 @@ test("the view: one row of controls, the same on both tabs, one speed list, and 
   // The page's own reason says it in a line that fits a 340 px popover,
   // the rest in its title: "Driven from the Drive tab, the simulator runs
   // in real ti…" (the reviews' laptops 4, tablets 5).
-  const held = (require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "js", "app.js"), "utf8").match(/simView\.holdPlayback\(driving\s*\?\s*"([^"]+)"/) || [])[1] || "";
+  const held = (fs.readFileSync(path.join(PANEL_ROOT, "src", "app.ts"), "utf8").match(/simView\.holdPlayback\(driving\s*\?\s*"([^"]+)"/) || [])[1] || "";
   assert.ok(held.split(":")[0] === "Held at 1× on the Drive tab" && /real time/.test(held), `the line short, the reason in the title: ${held}`);
   assert.deepEqual(page.errors, []);
 });

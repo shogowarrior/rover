@@ -39,7 +39,9 @@
  *     so must be given it again when the look changes; anything styled with
  *     var() follows by itself.
  */
-class LookPicker {
+
+import { Listeners, dom, memory, pressSegment, segment } from "./support.ts";
+export class LookPicker {
   static STORAGE_KEY = "rover.look";
 
   // What each theme is for: css/looks.css's header.
@@ -147,7 +149,7 @@ class LookPicker {
   }
 }
 
-function lookToken(name) {
+export function lookToken(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
@@ -155,5 +157,3 @@ function lookToken(name) {
 // before the page is first drawn. In Node, where a test reads LOOKS, there
 // is no page.
 if (typeof document !== "undefined") LookPicker.restore();
-
-if (typeof module !== "undefined") module.exports = { LookPicker };

@@ -49,7 +49,10 @@
  * listener hands the family to the Driver, which re-steers a held pivot
  * stick and otherwise does nothing.
  */
-class FamilySelector {
+
+import { FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, motionFor, moveForStick } from "./mecanum.ts";
+import { Listeners, dom, pressSegment, segment } from "./support.ts";
+export class FamilySelector {
   static OPTIONS = Object.freeze([
     Object.freeze({ family: FAMILY_PIVOT, label: "Pivot", title: "Pivot: the right stick turns the rover about the wheels on one side (L1 on the pad)." }),
     Object.freeze({ family: FAMILY_PIVOT_SIDEWAYS, label: "Sideways", title: "Pivot sideways: the right stick swings the front or the rear about the other axle (R1 on the pad)." }),

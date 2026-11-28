@@ -32,7 +32,9 @@
  *   target(kind)      the page's target: "rover" or "simulator".
  *   holder            the controller the line names, or null while hidden.
  */
-class HeldBy {
+
+import { CONTROL_HOLD_MS, SOURCES } from "./protocol.ts";
+export class HeldBy {
   static NAMES = Object.freeze({ PAD: "The pad", USB: "The USB console" });
 
   #element;

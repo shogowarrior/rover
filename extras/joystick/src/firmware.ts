@@ -46,7 +46,11 @@
  * is, as Update's title does: a touch screen shows no title, and Update
  * greyed out over an empty line said nothing (the reviewer's round 1).
  */
-class FirmwareUpdate {
+
+import { md5 } from "./md5.ts";
+import { OTA_AUTH, OTA_BEGIN, OTA_CANCEL, OTA_CHUNK_BYTES, OTA_DONE, OTA_FAILED, OTA_NEXT } from "./protocol.ts";
+import { Listeners, reportFault } from "./support.ts";
+export class FirmwareUpdate {
   // How long the rover may take to answer. A piece costs it one pass of its
   // loop, and erasing flash on the way some hundreds of ms (2 s at worst);
   // it gives up itself on a panel silent for 5 s (tuning::OTA_SILENCE_MS).

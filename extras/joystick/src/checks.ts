@@ -36,7 +36,10 @@
  *   held         whether this panel holds checks now.
  *   onChange(fn) fn() whenever running or held may have changed.
  */
-class Checks {
+
+import { TELEMETRY_MS } from "./protocol.ts";
+import { Listeners } from "./support.ts";
+export class Checks {
   // How long checks this panel asked for may go unseen: three telemetry
   // intervals, as the scheme toggle waits for a change (scheme.js).
   static CONFIRM_MS = 3 * TELEMETRY_MS;

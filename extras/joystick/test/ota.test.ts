@@ -4,15 +4,14 @@
 // it, against a fake rover that answers as the rover's core does.
 //
 // Every password here is made up for the test.
-"use strict";
-const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
 // Time-limited: a file is read and a program run through promises, which a
 // regression could leave unsettled (harness.js).
-const { test } = require("./harness.js");
-const { loadPage, all, flush, connectOpen } = require("./fake-dom.js");
-const { telemetry } = require("./firmware.js");
-const { md5 } = require("../js/md5.js");
+import { test } from "vitest";
+import { loadPage, all, flush, connectOpen } from "./fake-dom.ts";
+import { telemetry } from "./firmware.ts";
+import { md5 } from "../src/md5.ts";
 
 const hex = (bytes) => crypto.createHash("md5").update(bytes).digest("hex");
 const HEX32 = /^[0-9a-f]{32}$/;

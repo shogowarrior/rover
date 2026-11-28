@@ -77,7 +77,9 @@
  *   pending       the mode asked of the rover and not yet reported, or
  *                 null.
  */
-class AutoToggle {
+
+import { MODE_AUTONOMOUS, MODE_MANUAL } from "./protocol.ts";
+export class AutoToggle {
   // Frames that may report the mode from before a request reached the
   // rover: three, as the scheme toggle waits three intervals (scheme.js).
   static CONFIRM_FRAMES = 3;

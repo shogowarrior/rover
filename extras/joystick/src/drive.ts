@@ -189,7 +189,13 @@
  *   driving
  *       A copy of the {move, speed} this panel is sending, or null.
  */
-class Driver {
+
+import { lookToken } from "./look.ts";
+import { FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, FAMILY_TRANSLATE, heldMotion, motionFor, moveForStick } from "./mecanum.ts";
+import { MOVE_DURATION_MS, REPEAT_MS, RESUME_AUTONOMOUS, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE, RUN_CHECKS, STICK_SEND_MS, STOP } from "./protocol.ts";
+import { Listeners, isPrimaryPress } from "./support.ts";
+import JoyStick from "./vendor/joy.js";
+export class Driver {
   // Stick deflection, out of 100, below which the stick counts as centred.
   static DEADZONE = 12;
   // How long a stick's box keeps one size before the sticks are rebuilt at

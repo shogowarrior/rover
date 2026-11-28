@@ -34,11 +34,10 @@
  * In Node there is no page: the panel's own scripts that this one reads are
  * loaded onto the global object first, as mecanum.js does.
  */
-if (typeof module !== "undefined") {
-  if (typeof Listeners === "undefined") Object.assign(globalThis, require("./support.js"));
-  if (typeof MOVE_FORWARD === "undefined") Object.assign(globalThis, require("./protocol.js"));
-  if (typeof motionFor === "undefined") Object.assign(globalThis, require("./mecanum.js"));
-}
+
+import { motionFor } from "./mecanum.ts";
+import { FAR_CM, MODE_AUTONOMOUS, MOVE_FORWARD, REPEAT_MS, SPEED_MAX, STICK_SEND_MS } from "./protocol.ts";
+import { Listeners, abortableWait, clamp } from "./support.ts";
 
 /**
  * Runs one program at a time on a Target.
@@ -70,7 +69,7 @@ if (typeof module !== "undefined") {
  * A program's commands are paced (COMMAND_GAP_MS): one that comes too soon
  * after the last waits its turn, so no loop can flood the rover.
  */
-class ProgramRunner {
+export class ProgramRunner {
   // Bounds on what a program may ask for. The firmware caps each command at
   // 1.5 s whatever it asks; these keep a typo (a drive of 600 s, a speed of
   // 1000 %) from turning into something the operator did not mean. The
@@ -509,7 +508,7 @@ class ProgramRunner {
  * Autonomous) and on any manual drive press: the operator's hands win, and
  * the program does not take the rover back after them.
  */
-class RoverTarget {
+export class RoverTarget {
   // The Driver's stand-down reasons, as the console says them.
   static LOST = Object.freeze({
     blur: "the panel's window lost focus.",
@@ -615,5 +614,3 @@ class RoverTarget {
     return abortableWait(signal, (done) => setTimeout(done, ms), (timer) => clearTimeout(timer));
   }
 }
-
-if (typeof module !== "undefined") module.exports = { ProgramRunner, RoverTarget };

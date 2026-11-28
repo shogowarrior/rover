@@ -45,7 +45,14 @@
  * ahead of its nose; focused, the arrow keys move it and Q and E turn it.
  * Each is a reset, so it stops a preview in progress; a tap is not.
  */
-class SimView {
+
+import { motionFor } from "./mecanum.ts";
+import { Popover } from "./popover.ts";
+import { FAR_CM, GO_CM, MODE_AUTONOMOUS, SPEED_MAX, STOP_CM } from "./protocol.ts";
+import { BEARINGS, ScanView } from "./scan.ts";
+import { Room, RoverSim, SIM_CHASSIS, SIM_SONAR, SIM_WHEEL, SIM_WHEEL_MAX_MPS, SimSonar, SimTarget } from "./sim.ts";
+import { degrees, dom, isPrimaryPress, radians } from "./support.ts";
+export class SimView {
   // The room is drawn in centimetres, with y up as in the world.
   static CM = 100;
   // A stroke as wide on screen at any scale.

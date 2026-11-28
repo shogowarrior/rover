@@ -27,14 +27,13 @@
  * in Node, for test/sim.test.js.
  */
 
+import { heldMotion, motionFor } from "./mecanum.ts";
+import { FAR_CM, MODE_AUTONOMOUS, MODE_MANUAL, MOTOR_SPEED_LIMIT, MOVE_BACKWARD, MOVE_DIAGONAL135, MOVE_DIAGONAL225, MOVE_DIAGONAL315, MOVE_DIAGONAL45, MOVE_DURATION_MS, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT, PIVOT_LEFT_BACKWARD, PIVOT_LEFT_FORWARD, PIVOT_RIGHT_BACKWARD, PIVOT_RIGHT_FORWARD, PIVOT_SIDEWAYS_BACKWARD_LEFT, PIVOT_SIDEWAYS_BACKWARD_RIGHT, PIVOT_SIDEWAYS_FORWARD_LEFT, PIVOT_SIDEWAYS_FORWARD_RIGHT, REPEAT_MS, RESUME_AUTONOMOUS, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE, SCHEME_ADVANCED, SCHEME_NORMAL, SPEED_MAX, STOP, TELEMETRY_MS } from "./protocol.ts";
+import { Listeners, abortableWait, clamp, radians, reportFault } from "./support.ts";
+
 // In the page, support.js, protocol.js and mecanum.js have already declared
 // what this file reads, and classic scripts share one scope. In Node they are
 // loaded onto the global object first, as mecanum.js loads protocol.js.
-if (typeof module !== "undefined") {
-  if (typeof Listeners === "undefined") Object.assign(globalThis, require("./support.js"));
-  if (typeof MOVE_FORWARD === "undefined") Object.assign(globalThis, require("./protocol.js"));
-  if (typeof motionFor === "undefined") Object.assign(globalThis, require("./mecanum.js"));
-}
 
 /* --- calibration ---------------------------------------------------------- */
 
@@ -49,13 +48,13 @@ if (typeof module !== "undefined") {
 // over 1 m of floor, t seconds; then this is (1 / t) x (SPEED_MAX -
 // SIM_DEADBAND_PWM) / (128 - SIM_DEADBAND_PWM), which is 2 / t with no
 // deadband.
-const SIM_WHEEL_MAX_MPS = 0.6;
+export const SIM_WHEEL_MAX_MPS = 0.6;
 
 // The duty below which the wheels do not turn at all. To measure: raise the
 // speed of MOVE_FORWARD from 0 in steps of 8 with the wheels on the floor, and
 // note the first that moves the rover. 0 means speed maps to wheel speed
 // linearly from 0.
-const SIM_DEADBAND_PWM = 0;
+export const SIM_DEADBAND_PWM = 0;
 
 // How hard a released (FREE) wheel resists turning, 0 to 1. A TT gearbox
 // neither spins freely nor locks when the shield lets it go. 0 lets it turn
@@ -64,7 +63,7 @@ const SIM_DEADBAND_PWM = 0;
 // floor by hand, and compare the effort with pushing it while the wheels are
 // lifted. (No row of today's wheel table needs a released wheel to turn, so
 // for now it changes nothing; see RoverSim.twistForWheels.)
-const SIM_RELEASED_DRAG = 0.25;
+export const SIM_RELEASED_DRAG = 0.25;
 
 // The chassis plate (docs/BOM.md: 255 x 160 mm, the kit's own figure), which
 // is also the footprint the simulator keeps out of walls, and the wheels set
@@ -72,8 +71,8 @@ const SIM_RELEASED_DRAG = 0.25;
 // (images/mechanical/chassis-size.jpeg) shows them under the plate, inboard
 // of its ends. So is the sensor's place, at the middle of the front edge.
 // Measure the axle-to-axle and wheel-to-wheel distances on the rover.
-const SIM_CHASSIS = Object.freeze({ lengthM: 0.255, widthM: 0.160 });
-const SIM_WHEEL = Object.freeze({
+export const SIM_CHASSIS = Object.freeze({ lengthM: 0.255, widthM: 0.160 });
+export const SIM_WHEEL = Object.freeze({
   diameterM: 0.060, // docs/BOM.md, unverified
   widthM: 0.026,
   halfBaseM: 0.0925, // front axle to the centre: 255 / 2 - 30 - 5 mm
@@ -83,11 +82,11 @@ const SIM_WHEEL = Object.freeze({
 // The HC-SR04, from its datasheet: no echo comes back from beyond about 4 m,
 // nor from a surface met more than about 60 degrees off its normal (the sound
 // glances off it). Either reads as no echo, FAR_CM.
-const SIM_SONAR = Object.freeze({ rangeCm: 400, maxIncidenceDeg: 60 });
+export const SIM_SONAR = Object.freeze({ rangeCm: 400, maxIncidenceDeg: 60 });
 
 /* --- the chassis ---------------------------------------------------------- */
 
-class RoverSim {
+export class RoverSim {
   // The firmware's wheel table: PATTERNS in src/MovePatterns.cpp, copied row
   // for row and in its column order -- front-left, front-right, REAR-RIGHT,
   // rear-left. FWD and BACK are the way a wheel turns; FREE is released.
@@ -401,7 +400,7 @@ class RoverSim {
 // Walls and boxes, in metres from the room's lower-left corner. Every
 // obstacle is a chain of segments: a wall is one, a box is a closed loop of
 // four. Each has a name for "bumped into ...", with its article.
-class Room {
+export class Room {
   // The rooms the view offers, by key. Each is a function so that every
   // preview gets a fresh Room.
   static PRESETS = Object.freeze({
@@ -676,7 +675,7 @@ class Room {
 // has all five; a program on the rover meets that only right after a boot.)
 // So settle() comes before anything else: SimTarget settles its sonar as it
 // builds it (#resetWorld), and there is no first aim from nowhere to time.
-class SimSonar {
+export class SimSonar {
   // ExploreParams in src/Explorer.h. test/sim.test.js checks them.
   static TIMING = Object.freeze({ servoBaseMs: 60, servoMsPerDeg: 2.5, pingIntervalMs: 70 });
 
@@ -854,7 +853,7 @@ class SimSonar {
  *                      when something starts that does
  *   state              a snapshot for drawing
  */
-class SimTarget {
+export class SimTarget {
   // The world advances in fixed steps of simulated time, whatever the frame
   // rate, so a preview is the same every time it is run.
   static STEP_MS = 5;
@@ -1401,8 +1400,4 @@ class SimTarget {
     if (this.#log.length > SimTarget.LOG_LINES) this.#log.shift();
     this.#logListeners.emit({ text, tone });
   }
-}
-
-if (typeof module !== "undefined") {
-  module.exports = { SIM_WHEEL_MAX_MPS, SIM_DEADBAND_PWM, SIM_CHASSIS, RoverSim, Room, SimSonar, SimTarget };
 }

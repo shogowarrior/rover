@@ -27,7 +27,11 @@
  *   shown(on)  whether the graphs are on screen: they draw as they show.
  *   draw()     draw every chart from what history holds now.
  */
-class RoverGraphs {
+
+import { RoverHistory } from "./history.ts";
+import { FAR_CM } from "./protocol.ts";
+import { dom } from "./support.ts";
+export class RoverGraphs {
   static W = 600;
   static H = 48;
   // A line breaks where samples are further apart than this many of their

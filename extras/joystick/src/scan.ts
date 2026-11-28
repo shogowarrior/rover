@@ -64,13 +64,16 @@
  * loads in Node, for BEARINGS.
  */
 
+import { AIM_MAX_DEG, FAR_CM, GO_CM, MODE_MANUAL, STOP_CM } from "./protocol.ts";
+import { Listeners, clamp, degrees, dom, isPrimaryPress, radians } from "./support.ts";
+
 // The five bearings Explorer sweeps (ExploreParams in src/Explorer.h), in
 // degrees from straight ahead, positive to the rover's left. On screen, up is
 // ahead and the rover's left is the panel's left: screen angle = 90 + bearing.
 // tools/check_protocol.py checks each key against the telemetry
 // src/Protocol.cpp sends and each bearing against Explorer::angleOf, so keep
 // the table in this form.
-const BEARINGS = [
+export const BEARINGS = [
   { key: "distanceLeft", label: "L", bearing: 70 },
   { key: "distanceFrontLeft", label: "FL", bearing: 35 },
   { key: "distanceFront", label: "F", bearing: 0 },
@@ -78,7 +81,7 @@ const BEARINGS = [
   { key: "distanceRight", label: "R", bearing: -70 },
 ];
 
-class ScanView {
+export class ScanView {
   // Layout in the SVG's own units. Readings sit just beyond R_MAX; the strip
   // below the rover holds the side readings in the tall layout.
   static VIEW_W = 420;
@@ -554,5 +557,3 @@ class ScanView {
     return `M${xy(ScanView.#polar(90 + FAN_HALF, r))} A${R} ${R} 0 0 1 ${xy(ScanView.#polar(90 - FAN_HALF, r))}`;
   }
 }
-
-if (typeof module !== "undefined") module.exports = { BEARINGS };

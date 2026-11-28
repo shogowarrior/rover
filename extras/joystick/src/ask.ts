@@ -26,7 +26,7 @@
  * once; and the desktop app's browser pane dismisses native dialogs unseen,
  * so a question asked there was answered no before anyone read it.
  */
-class AskDialog {
+export class AskDialog {
   // Every button on the page says on hover what it does (F8, the owner's
   // ask): these two answered in words alone, untitled (the reviewer's
   // round 1).

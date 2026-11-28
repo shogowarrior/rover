@@ -14,7 +14,7 @@
  * of the input, with nothing allocated per byte. Only the last block or two,
  * which carry the padding and the length, are copied.
  */
-const md5 = (() => {
+export const md5 = (() => {
   // RFC 1321's table, the integer part of 2^32 * |sin(i + 1)|, written out
   // rather than computed: Math.sin need not round alike in every browser.
   const K = new Int32Array([
@@ -99,5 +99,3 @@ const md5 = (() => {
     return hex;
   };
 })();
-
-if (typeof module !== "undefined") module.exports = { md5 };

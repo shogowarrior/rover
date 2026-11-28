@@ -104,7 +104,10 @@
  *   note(text, tone)   show text in the status line, and as its title; tone
  *                      "bad" marks trouble.
  */
-class Link {
+
+import { PORT, TELEMETRY_MS } from "./protocol.ts";
+import { Listeners, dom, memory } from "./support.ts";
+export class Link {
   // Telemetry arrives every TELEMETRY_MS (protocol.js). Three intervals with
   // no frame, plus slack for one arriving late, and the link is not
   // trustworthy even though the socket still claims to be open. Derived, so

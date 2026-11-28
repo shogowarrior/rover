@@ -21,7 +21,9 @@
  * let go, and its release still arrives: a touch keeps delivering to the
  * element it started on.
  */
-class Tabs {
+
+import { Listeners, memory } from "./support.ts";
+export class Tabs {
   #tabs;
   #storageKey;
   #selected = null;

@@ -70,7 +70,10 @@
  *                 scheme" rather than "once it connects"). The pivot
  *                 stick's line says it too (app.js).
  */
-class SchemeToggle {
+
+import { SCHEME_ADVANCED, SCHEME_NORMAL, TELEMETRY_MS } from "./protocol.ts";
+import { Listeners, labelSegment, pressSegment, segment } from "./support.ts";
+export class SchemeToggle {
   // Telemetry arrives every TELEMETRY_MS (protocol.js). Three frames without
   // the scheme asked for, and the request was lost or someone has already
   // changed it back: show the rover's scheme again.

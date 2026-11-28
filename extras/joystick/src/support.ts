@@ -19,7 +19,7 @@
 
 // Reported as an uncaught error would be, where the page has reportError,
 // and on the console otherwise (Node).
-function reportFault(err) {
+export function reportFault(err) {
   if (typeof reportError === "function") reportError(err);
   else console.error(err);
 }
@@ -28,7 +28,7 @@ function reportFault(err) {
 // reported without stopping the rest, or the part that raised the event: a
 // broken listener for "the link is going down" must not keep the panel from
 // stopping the rover and closing the socket.
-class Listeners {
+export class Listeners {
   #listeners = [];
 
   // Returns a function that removes the listener again, for a listener that
@@ -59,7 +59,7 @@ class Listeners {
 // blocked (file:// with site data disabled, a hardened profile) even reading
 // `localStorage` throws, and that must not stop the panel loading or
 // connecting.
-const memory = Object.freeze({
+export const memory = Object.freeze({
   recall(key) {
     try {
       return localStorage.getItem(key);
@@ -78,25 +78,25 @@ const memory = Object.freeze({
 });
 
 // value kept within lo..hi: the panel's kinematics::clampInt. NaN stays NaN.
-function clamp(value, lo, hi) {
+export function clamp(value, lo, hi) {
   return Math.min(hi, Math.max(lo, value));
 }
 
 // An angle in degrees as radians, and radians as degrees: the panel's
 // radians() in src/Explorer.cpp. Written out at each use, the two look alike
 // at a glance, and nothing said which way a line meant to go.
-function radians(deg) {
+export function radians(deg) {
   return (deg * Math.PI) / 180;
 }
 
-function degrees(rad) {
+export function degrees(rad) {
   return (rad * 180) / Math.PI;
 }
 
 // A wait that start(done) begins and that ends when start calls done(). If
 // the signal aborts first, it rejects with the signal's reason and undoes the
 // wait with cancel(handle): how a Stop ends a program's sleep at once.
-function abortableWait(signal, start, cancel) {
+export function abortableWait(signal, start, cancel) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) {
       reject(signal.reason);
@@ -116,7 +116,7 @@ function abortableWait(signal, start, cancel) {
 
 // Elements built from an attribute table: each value set with setAttribute,
 // text (if given) as textContent, appended to parent (if given).
-const dom = (() => {
+export const dom = (() => {
   const fill = (element, attributes, parent, text) => {
     for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
     if (text !== undefined) element.textContent = text;
@@ -132,14 +132,14 @@ const dom = (() => {
 
 // A segment of a segmented control (the page's .segmented): a button in
 // group that calls onPick when clicked. The caller gives it its content.
-function segment(group, onPick) {
+export function segment(group, onPick) {
   const button = dom.html("button", { type: "button" }, group);
   button.addEventListener("click", onPick);
   return button;
 }
 
 // Mark the segment keyed `pressed` as pressed, and every other as not.
-function pressSegment(buttons, pressed) {
+export function pressSegment(buttons, pressed) {
   for (const [key, button] of buttons) button.setAttribute("aria-pressed", String(key === pressed));
 }
 
@@ -148,7 +148,7 @@ function pressSegment(buttons, pressed) {
 // (F8). A segment with a short form (`short`, "Sim" for "Simulator") shows
 // it where its cell is narrow (panel.css); the button is then named by its
 // word alone (aria-label), whichever of the two shows.
-function labelSegment(button, { word, short = null, hint }) {
+export function labelSegment(button, { word, short = null, hint }) {
   dom.html("span", { class: "segWord" }, button, word);
   if (short) {
     dom.html("span", { class: "segShort", "aria-hidden": "true" }, button, short);
@@ -162,7 +162,7 @@ function labelSegment(button, { word, short = null, hint }) {
 // ctrl-click (which arrives as button 0 with ctrlKey set) are not: each can
 // open a context menu, which takes the release with it and leaves the input
 // held with nobody holding it.
-function isPrimaryPress(event) {
+export function isPrimaryPress(event) {
   return event.button === 0 && !event.ctrlKey;
 }
 
@@ -176,12 +176,10 @@ function isPrimaryPress(event) {
 // whether the row does not fit: by default, whether it runs past the box;
 // a row whose parts shrink to fit (cut short with an ellipsis) says so
 // by its parts instead.
-function fitSteps(box, steps, overflows = (b) => b.scrollWidth > b.clientWidth) {
+export function fitSteps(box, steps, overflows = (b) => b.scrollWidth > b.clientWidth) {
   for (const step of steps) {
     box.dataset.fit = step;
     if (!overflows(box)) return step;
   }
   return steps[steps.length - 1];
 }
-
-if (typeof module !== "undefined") module.exports = { Listeners, reportFault, memory, clamp, radians, degrees, abortableWait, fitSteps };

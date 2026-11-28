@@ -5,16 +5,18 @@
 //
 // Each test makes many small checks and reports every one that failed, not
 // only the first, so one run shows the whole of a regression.
-"use strict";
-const fs = require("node:fs");
-const path = require("node:path");
-const assert = require("node:assert/strict");
-const nodeTest = require("node:test");
-const harness = require("./harness.js");
-const { loadPage, all, PANEL_ROOT, flush, connectOpen, pageFrames } = require("./fake-dom.js");
-const { vectors, CODES, NAMES, FRAMES, telemetry } = require("./firmware.js");
-const { stylesheet, cssRules, blockRules, outside, lookBlocks, tokensOf } = require("./css.js");
-const { degrees, fitSteps } = require("../js/support.js");
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { afterAll, test as vitestTest } from "vitest";
+import { loadPage, all, PANEL_ROOT, flush, connectOpen, pageFrames } from "./fake-dom.ts";
+import { vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
+import { stylesheet, cssRules, blockRules, outside, lookBlocks, tokensOf } from "./css.ts";
+import { degrees, fitSteps } from "../src/support.ts";
+import * as protocol from "../src/protocol.ts";
+import { FAR_CM } from "../src/protocol.ts";
+import { MOTIONS } from "../src/mecanum.ts";
+import { LookPicker } from "../src/look.ts";
 
 let failed = null; // the running test's failed checks
 let passes = 0;
@@ -26,13 +28,13 @@ function check(cond, what) {
 // rather than hanging the run. node:test runs a file's tests one after
 // another, so they can share `failed`.
 function test(name, fn) {
-  harness.test(name, async () => {
+  vitestTest(name, async () => {
     failed = [];
     await fn();
     assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
   });
 }
-nodeTest.after(() => console.log(`panel.test.js: ${passes} checks passed`));
+afterAll(() => console.log(`panel.test.js: ${passes} checks passed`));
 
 /* --- helpers ------------------------------------------------------------- */
 
@@ -78,25 +80,16 @@ function scanBearings(page) {
   const readings = nodes.filter((n) => n.getAttribute("class") === "reading");
   return page.evalIn("BEARINGS").map((b, i) => ({ ...b, wedge: wedges[i], reading: readings[i] }));
 }
-// Whether script a is in the page's order before script b.
-const loadsBefore = (order, a, b) => order.includes(a) && order.includes(b) && order.indexOf(a) < order.indexOf(b);
-
 /* --- tests --------------------------------------------------------------- */
 
-test("loads clean from the HTML: scripts, ids, initial state", () => {
+test("loads clean from the HTML: one script, ids, initial state", () => {
+  // The page names one script, src/main.ts, which the build writes into it
+  // with every module it imports, Blockly included: nothing it runs comes
+  // from anywhere else, so it opens from disk and works with no network.
+  const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
+  const sources = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(([, src]) => src);
+  check(sources.join() === "./src/main.ts" && /<script type="module" src="\.\/src\/main\.ts">/.test(html), `one module script: ${sources}`);
   const page = loadPage();
-  const order = page.scripts;
-  // support.js and look.js in <head>, so the look is on before the first
-  // paint; the vendored joy.js first in <body>.
-  check(order.slice(0, 3).join() === "js/support.js,js/look.js,joy.js" && order[order.length - 1] === "js/app.js",
-    `support.js, look.js and joy.js first, app.js last: ${order}`);
-  check(new Set(order).size === order.length, `each script once: ${order}`);
-  for (const [a, b] of [
-    ["js/support.js", "js/link.js"], ["js/support.js", "js/drive.js"], ["js/support.js", "js/tabs.js"],
-    ["js/protocol.js", "js/mecanum.js"], ["js/protocol.js", "js/link.js"], ["js/protocol.js", "js/scan.js"],
-    ["js/mecanum.js", "js/drive.js"], ["js/look.js", "js/drive.js"], ["js/look.js", "js/blocks.js"],
-    ["js/support.js", "js/firmware.js"], ["js/protocol.js", "js/firmware.js"], ["js/md5.js", "js/firmware.js"],
-  ]) check(loadsBefore(order, a, b), `${a} loads before ${b}: ${order}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
   check(page.doc.body.dataset.link === "down", "link down");
   check(page.$("connect").textContent === "Connect", "button Connect");
@@ -112,28 +105,26 @@ test("loads clean from the HTML: scripts, ids, initial state", () => {
   check(page.sockets.length === 0, "no socket until asked");
 });
 
-// Classic scripts share one scope, and a second top-level declaration of a
-// name stops the later script from loading. So app.js's header names what
-// each script declares at top level for the others, and a class that one
-// script keeps for itself lives inside the class that uses it.
-test("app.js names every class a script declares at top level", () => {
-  const read = (file) => fs.readFileSync(path.join(PANEL_ROOT, file), "utf8");
-  const roster = {}; // script -> what app.js's header says it declares
+// app.ts's header is the map of the panel: a line for each module, naming
+// every class it exports, so a reader finds a part without a search.
+test("app.ts names every module and every class one exports", () => {
+  const read = (file) => fs.readFileSync(path.join(PANEL_ROOT, "src", file), "utf8");
+  const roster = {}; // module -> what app.ts's header says it holds
   let entry = null;
-  for (const line of read("js/app.js").split("*/")[0].split("\n")) {
-    const first = line.match(/^ \*   (\S+\.js)\s+(.*)$/);
+  for (const line of read("app.ts").split("*/")[0].split("\n")) {
+    const first = line.match(/^ \*   (\S+\.ts)\s+(.*)$/);
     const more = line.match(/^ \*\s{6,}(\S.*)$/);
     if (first) roster[(entry = first[1])] = first[2];
     else if (entry && more) roster[entry] += ` ${more[1]}`;
     else entry = null;
   }
-  const scripts = loadPage().scripts.filter((src) => src.startsWith("js/") && src !== "js/app.js");
-  check(scripts.length >= 10, `the page's scripts: ${scripts}`);
-  for (const src of scripts) {
-    const named = roster[src.slice("js/".length)];
-    check(named !== undefined, `app.js's header has a line for ${src}`);
-    for (const [, name] of read(src).matchAll(/^class\s+([A-Za-z_$][\w$]*)/gm)) {
-      check(new RegExp(`\\b${name}\\b`).test(named || ""), `app.js's header names ${name}, a class ${src} declares at top level`);
+  const modules = fs.readdirSync(path.join(PANEL_ROOT, "src")).filter((file) => file.endsWith(".ts") && !["app.ts", "main.ts"].includes(file));
+  check(modules.length >= 10, `the panel's modules: ${modules}`);
+  for (const file of modules) {
+    const named = roster[file];
+    check(named !== undefined, `app.ts's header has a line for ${file}`);
+    for (const [, name] of read(file).matchAll(/^export class\s+([A-Za-z_$][\w$]*)/gm)) {
+      check(new RegExp(`\\b${name}\\b`).test(named || ""), `app.ts's header names ${name}, a class ${file} exports`);
     }
   }
 });
@@ -800,7 +791,6 @@ test("phase readout: autonomous only, halt reason shown", () => {
 // the operator reads it: sweeping, cruising, halted, manual before a scan,
 // and a dead shield with readings of 0 and no echo.
 test("telemetry: the page shows every frame in test/vectors/telemetry.json", () => {
-  const { FAR_CM } = require("../js/protocol.js");
   for (const [what, is] of [
     ["a halt", (f) => "halt" in f],
     ["no scan yet", (f) => !("distanceFront" in f)],
@@ -2434,7 +2424,7 @@ test("sticks: a rebuild of either stick lets go of both: one STOP, then nothing 
 // tools/check_protocol.py compares protocol.js with src/ (CI and the build
 // hook run it); this checks only the page: no later script redefines one.
 test("the page runs protocol.js's values as the file writes them", () => {
-  const written = Object.entries(require("../js/protocol.js"));
+  const written = Object.entries(protocol);
   check(written.length > 0, "protocol.js exports its values");
   const page = loadPage();
   // A list of names (SONAR_MODES) is the page's own array, so it is
@@ -2465,16 +2455,6 @@ function pushTo(page, s, x, yUp) {
   const reach = (w - (w / 2 + 10)) / 2 + 5;
   s.move((x * reach) / 100, (-yUp * reach) / 100);
 }
-
-test("schemes: scheme.js and family.js load after what they use, before app.js", () => {
-  const page = loadPage();
-  const order = page.scripts;
-  for (const [a, b] of [
-    ["js/support.js", "js/scheme.js"], ["js/protocol.js", "js/scheme.js"], ["js/scheme.js", "js/app.js"],
-    ["js/support.js", "js/family.js"], ["js/mecanum.js", "js/family.js"], ["js/family.js", "js/app.js"],
-  ]) check(loadsBefore(order, a, b), `${a} loads before ${b}: ${order}`);
-  check(page.errors.length === 0, `errors ${page.errors}`);
-});
 
 // Unknown is not broken: the owner read a greyed toggle with no rover as
 // a fault (docs/features.md, F8). So both segments take a press, and a press
@@ -2893,7 +2873,7 @@ function lastCompoundMatches(selector, node) {
 test("schemes: the stick hints cannot take a touch from joy.js, and nothing above either stick is positioned", () => {
   // Every stylesheet the page links, not only panel.css: a rule in any of
   // them can reach the stick's ancestors.
-  const html = fs.readFileSync(path.join(PANEL_ROOT, "joystick.html"), "utf8");
+  const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const sheets = [...html.matchAll(/<link\b[^>]*>/g)].map(([tag]) => tag)
     .filter((tag) => /\brel=["']?stylesheet\b/.test(tag))
     .map((tag) => tag.match(/\bhref=["']([^"']+)["']/)[1]);
@@ -3006,7 +2986,7 @@ test("motorsReady: the fault trades height with the scan inside the view, never 
 // are, and again as each frame changes what it says. Each cell is titled
 // with its caption. Without a live link the values are history, dimmed.
 test("readouts: the chip's temperature, then the captions go before a value is cut short, each cell titled with its own", () => {
-  const app = fs.readFileSync(path.join(PANEL_ROOT, "js", "app.js"), "utf8");
+  const app = fs.readFileSync(path.join(PANEL_ROOT, "src", "app.ts"), "utf8");
   check(/fitSteps\(readoutsLine, \["words", "nochip", "small", "nophase", "bare"\], cutShort\)/.test(app) && /value\.scrollWidth > value\.clientWidth/.test(app) && /new MutationObserver\(fitReadouts\)/.test(app) && /new ResizeObserver\(fitReadouts\)/.test(app), "measured, again as it changes");
   const hidden = cssRules(panelCss()).find((r) => r.selector.includes('.readouts:is([data-fit="nochip"], [data-fit="small"], [data-fit="nophase"], [data-fit="bare"]) .cell:has(> #temp)'));
   check(hidden && /clip-path:\s*inset\(50%\)/.test(hidden.body) && !/display:\s*none/.test(hidden.body), `first the chip's temperature, out of sight, still read: ${hidden && hidden.body}`);
@@ -3302,7 +3282,7 @@ test("layout: the rotate buttons keep to their area, their words where they fit,
 // every token a script reads is declared, and the stop block's copy of
 // --stop, are looks.test.js's.)
 test("Blockly draws the grid in the look's --raised-hi, through var()", () => {
-  const blocks = fs.readFileSync(path.join(PANEL_ROOT, "js", "blocks.js"), "utf8");
+  const blocks = fs.readFileSync(path.join(PANEL_ROOT, "src", "blocks.ts"), "utf8");
   const grid = blocks.match(/\bgrid:\s*\{[^}]*\}/);
   check(grid && /\bcolour:\s*"var\(--raised-hi\)"/.test(grid[0]), `the grid's colour: ${grid}`);
 });
@@ -3843,7 +3823,6 @@ test("schemes: a stale link keeps the scheme shown, dimmed, and offers no change
 });
 
 test("schemes: the pivots' corner labels are short and tell each family's four moves apart", () => {
-  const { MOTIONS } = require("../js/mecanum.js");
   for (const family of ["PIVOT", "PIVOT_SIDEWAYS"]) {
     const shorts = MOTIONS.filter((m) => m.family === family).map((m) => m.short);
     check(shorts.length === 4 && new Set(shorts).size === 4, `${family}: ${shorts}`);
@@ -3855,11 +3834,9 @@ test("schemes: the pivots' corner labels are short and tell each family's four m
 /* --- program --------------------------------------------------------------- */
 
 // The Program tab, its runner and the rover's Target, wired into the page.
-// This page has no Blockly -- the fake DOM skips remote scripts, as a browser
-// with no internet would -- so these check the tab's offline path too, and
-// stand a hand-written program, or a stand-in editor, where blocks would be.
-
-const BLOCKLY = "https://cdn.jsdelivr.net/npm/blockly@13.3.0/blockly.min.js";
+// This page has no Blockly -- the fake DOM cannot run it (blockly-stub.ts) --
+// so these check the tab's path without an editor too, and stand a
+// hand-written program, or a stand-in editor, where blocks would be.
 
 // Time passes in small steps, with telemetry carrying `fields` every 500 ms,
 // and the program's promises settle between the steps, as they would in a
@@ -3928,32 +3905,28 @@ async function answer(page, how) {
 const exampleItems = (page) => page.$("programExamples").children.filter((n) => n.getAttribute("role") === "menuitem");
 const fileMenu = (page) => [page.$("programMenu"), ...exampleItems(page), page.$("programImport"), page.$("programExport"), page.$("programClear")];
 
-test("program: the scripts load in order, and Blockly is the one remote script, pinned and deferred", () => {
-  const page = loadPage();
-  const order = page.allScripts;
-  for (const [a, b] of [
-    ["js/support.js", "js/program.js"], ["js/protocol.js", "js/program.js"], ["js/mecanum.js", "js/program.js"],
-    ["js/scan.js", "js/blocks.js"], ["js/mecanum.js", "js/blocks.js"], ["js/program.js", "js/blocks.js"], ["js/support.js", "js/programtab.js"],
-    ["js/programtab.js", "js/app.js"], ["js/blocks.js", "js/app.js"], [BLOCKLY, "js/app.js"],
-  ]) check(loadsBefore(order, a, b), `${a} before ${b}: ${order}`);
-  const remote = order.filter((src) => /^(?:[a-z]+:)?\/\//i.test(src));
-  check(remote.join() === BLOCKLY, `remote scripts: ${remote}`);
-  check(!page.scripts.includes(BLOCKLY), "the harness, like a browser offline, never ran it");
-  const html = fs.readFileSync(path.join(PANEL_ROOT, "joystick.html"), "utf8");
-  const tag = html.match(/<script src="https:\/\/cdn\.jsdelivr\.net[^>]*>/);
-  check(tag && /integrity="sha384-4Kv1r1k2t1Nx4aCrz2guWZY\/uABIpOYzbdP6jumYusRZ0friDYW9iV1A06ULXjQm"/.test(tag[0]), `pinned by its hash: ${tag}`);
-  check(tag && /crossorigin="anonymous"/.test(tag[0]) && /\bdefer\b/.test(tag[0]), `cross-origin, and deferred so driving never waits for it: ${tag}`);
+test("program: Blockly loads apart from the rest, so driving never waits for it", () => {
+  // A dynamic import: in a build that splits, its own chunk; never in the
+  // way of the page's first paint or of Stop.
+  const loader = fs.readFileSync(path.join(PANEL_ROOT, "src", "blockly.ts"), "utf8");
+  check(/import\("blockly"\)/.test(loader) && !/^import (?!type)[^\n]*"blockly/m.test(loader), "blockly.ts imports Blockly only when asked");
+  const app = fs.readFileSync(path.join(PANEL_ROOT, "src", "app.ts"), "utf8");
+  check(!/from "blockly/.test(app), "app.ts reaches Blockly only through blockly.ts");
+  const page = loadPage({ stored: { "rover.tab": "tabProgram" } });
+  check(/Loading the block editor/.test(page.$("programState").textContent), `while it loads: ${page.$("programState").textContent}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("program: without Blockly the tab says so, Run stays off, and driving works", () => {
-  const page = loadPage({ stored: { "rover.tab": "tabProgram" } });
+
+test("program: without Blockly the tab says so, Run stays off, and driving works", async () => {
+  const page = loadPage({ stored: { "rover.tab": "tabProgram" }, blockly: "fails" });
+  await flush();
   check(page.errors.length === 0, `errors ${page.errors}`);
   check(!page.$("programTab").hidden, "the Program tab came back");
   const offline = page.$("programOffline");
   const words = all(offline).map((n) => n.textContent).join(" ");
   check(!offline.hidden, "the offline message shows");
-  check(/could not load/.test(words) && /cdn\.jsdelivr\.net/.test(words) && /internet the first time/.test(words) && /Driving works without it/.test(words), `it says why: ${words}`);
+  check(/could not load/.test(words) && /Driving works without it/.test(words), `it says why: ${words}`);
   check(/could not load/.test(page.$("programState").textContent), `state: ${page.$("programState").textContent}`);
   const off = () => [page.$("programRun"), page.$("programStop"), ...fileMenu(page)].filter((b) => b.disabled !== true).map((b) => b.id || b.textContent);
   check(off().length === 0, `enabled without an editor: ${off()}`);
@@ -3979,24 +3952,15 @@ test("program: without Blockly the tab says so, Run stays off, and driving works
   check(names(ws).slice(-2).join() === "MOVE_FORWARD,STOP", `stick ${names(ws)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 
-  // The switch offers what the registry holds: the rover, and the simulator
-  // when its scripts registered one; the simulator's view is drawn only
-  // then, in its one slot in the view pane, beside both tabs. The view pane
-  // is there either way (the rover's scan), and the View toggle shows and
-  // hides it.
-  for (const without of [false, true]) {
-    const p = without ? loadPage({ leaveOut: ["js/sim.js", "js/simview.js"], stored: { "rover.tab": "tabProgram" } }) : page;
-    const sim = p.evalIn("'simulator' in targets");
-    check(sim === !without, `the simulator registered: ${sim}`);
-    check(segments(p).length === (sim ? 2 : 1), `segments ${segments(p).map((b) => b.textContent)}`);
-    check(p.$("target").hidden === !sim, `the switch follows the registry, ${without ? "without" : "with"} the simulator`);
-    const slot = p.$("simSlot");
-    check(slot.parentNode === p.$("view") && p.$("view").parentNode === p.$("programTab").parentNode, "#simSlot is in the view pane, a sibling of the tabs");
-    check((slot.children.length > 0) === sim, `the simulator's view drawn in it only with a simulator: ${slot.children.length}`);
-    p.fire(p.$("viewToggle"), "click");
-    p.fire(p.$("viewToggle"), "click");
-    check(p.errors.length === 0, `errors ${p.errors}`);
-  }
+  // The simulator is there without the editor: its view drawn in its one
+  // slot in the view pane, beside both tabs, which the View toggle shows
+  // and hides.
+  const slot = page.$("simSlot");
+  check(slot.parentNode === page.$("view") && page.$("view").parentNode === page.$("programTab").parentNode, "#simSlot is in the view pane, a sibling of the tabs");
+  check(slot.children.length > 0, `the simulator's view drawn in it: ${slot.children.length}`);
+  page.fire(page.$("viewToggle"), "click");
+  page.fire(page.$("viewToggle"), "click");
+  check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
 test("program: the editor refits as its box changes size, not only as the tab is shown", () => {
@@ -4254,7 +4218,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   roomy.fire(segments(roomy)[1], "click");
   roomyView.push(roomy.evalIn("__ui.tab.dataset.view"));
   check(roomyView.join() === "shown,hidden,shown", `with room: shown at first, and again on a switch to the simulator: ${roomyView}`);
-  const app = fs.readFileSync(path.join(PANEL_ROOT, "js", "app.js"), "utf8");
+  const app = fs.readFileSync(path.join(PANEL_ROOT, "src", "app.ts"), "utf8");
   check(/showView:\s*roomForView/.test(app) && /matchMedia\("\(min-width: 960px\) and \(min-height: 521px\), \(min-width: 720px\) and \(min-height: 900px\)"\)/.test(app), "shown at first where the layout is side by side, or a tablet upright has room for its band");
   // Hidden is no layout's alone: the pane is gone on every layout, with no
   // strip left, and the editor takes its room.
@@ -4353,7 +4317,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // took 30 to 60 px of an editor 170 px tall (the review's phones 0).
   // Down the left of a short editor the seven ran past its foot (round
   // 2), so a short editor's pills are closer, all seven in its height.
-  const blocksJs = fs.readFileSync(path.join(PANEL_ROOT, "js", "blocks.js"), "utf8");
+  const blocksJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "blocks.ts"), "utf8");
   check(/static NARROW = "\(max-width: 600px\) and \(orientation: portrait\)";/.test(blocksJs), "the toolbox along the top of an upright phone alone");
   const pills = baseOf('.blocklyToolbox[layout="h"] .blocklyToolboxCategoryGroup');
   check(/flex-wrap:\s*wrap;/.test(pills) && !/overflow|mask/.test(pills), `every category in sight, wrapping: ${pills}`);
@@ -4689,7 +4653,7 @@ test("program: the File menu holds the examples, Import, Export and Clear, and o
   const menu = page.$("programMenuList");
   check(button.getAttribute("aria-haspopup") === "menu" && button.getAttribute("aria-controls") === "programMenuList", "a menu button for its menu");
   check(menu.getAttribute("role") === "menu" && menu.hidden && button.getAttribute("aria-expanded") === "false", "closed at first");
-  check(button.disabled === true && /could not load/.test(button.title), `off without an editor, saying why: ${button.title}`);
+  check(button.disabled === true && /Loading the block editor/.test(button.title), `off without an editor, saying why: ${button.title}`);
   const items = () => menu.querySelectorAll('[role="menuitem"]');
   const words = (b) => all(b).map((n) => n.textContent).join(" ").trim();
   check(items().map(words).join() === "Square,Strafe box,Patrol,Mecanum tour,Import…,Export,Clear", `items ${items().map(words)}`);
@@ -4821,17 +4785,12 @@ test("program: Blockly's own questions are asked in the page's dialog, Cancel fo
   // Blockly asks before deleting every block, or a variable still in use,
   // in a dialog of its own with OK focused: a reflexive Enter deleted the
   // program. This page has no Blockly, so a stand-in takes its place, with
-  // the one call app.js makes of it and an editor that starts.
+  // the one call app.ts makes of it.
   const page = loadPage();
   const asked = questionsAsked(page);
   page.evalIn(`
     globalThis.__confirm = null;
-    globalThis.Blockly = { dialog: { setConfirm(fn) { __confirm = fn; } } };
-    globalThis.javascript = { javascriptGenerator: {} };
-    BlockEditor = function () {
-      return { empty: true, stacks: 0, pivots: [], onChange() { return () => {}; }, setReadOnly() {}, setScheme() {}, resize() {} };
-    };
-    startBlockEditor();
+    askBlocklyQuestionsHere({ dialog: { setConfirm(fn) { __confirm = fn; } } });
     globalThis.__answers = [];
     __confirm("Delete all 8 blocks?", (yes) => __answers.push(yes));
   `);
@@ -4942,7 +4901,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // rover's name, both alerts) is measured shown (data-fitting), so the
   // step never depends on the state; where the cells share a row, either
   // cell running over counts, and the row.
-  const appJs = fs.readFileSync(path.join(PANEL_ROOT, "js", "app.js"), "utf8");
+  const appJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "app.ts"), "utf8");
   check(/fitSteps\(secondCell, \["words", "tight", "snug", "small", "short"\], runsOver\)/.test(appJs) && /fitSteps\(firstCell, \["host", "words", "short", "snug", "rover", "glyphs", "icons", "small", "lamp"\], runsOver\)/.test(appJs), "each cell's steps, from the most it says");
   check(!/matchMedia\("\(min-width: 1280px\)"\)/.test(appJs) && /const runsOver = \(\) => runsPast\(firstCell\) \|\| runsPast\(secondCell\) \|\| cellsRow\.scrollWidth > cellsRow\.clientWidth;/.test(appJs), "the address wherever it fits, and either cell's overflow or the row's counts");
   // A cell runs over when its last control laid out ends past its content
@@ -5113,7 +5072,7 @@ test("safety: where the cells stack, Autonomous sits at the first cell's start, 
   // of Stop on a 320 px phone and in a phone's middle column on its side.
   check(/--seg-x:\s*4px;/.test((rules.find((r) => r.selector === '.drives[data-fit="lamp"]') || {}).body || ""), "the last step's segments closer");
   // AutoToggle's contract says so too.
-  const autoJs = fs.readFileSync(path.join(PANEL_ROOT, "js", "autotoggle.js"), "utf8");
+  const autoJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "autotoggle.ts"), "utf8");
   check(/never (over|in) Stop/i.test(autoJs), "autotoggle.js's header says where it sits, and why");
 });
 
@@ -5424,7 +5383,7 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   check(/container:\s*scan \/ size;/.test(rule(base, ".scan")) && /grid-area:\s*2 \/ 1;/.test(rule(base, ".scan > *")) && /grid-area:\s*1 \/ 1;/.test(rule(base, ".scan > :is(.fault, .scanLegend)")), "the connect card over the fan, in its one cell, the legend's row over both, the fault in its place");
   // The fan centred in its card, as large as it fits: pinned to the foot,
   // it left the card's top half empty (the critic's round 2).
-  check(/preserveAspectRatio", "xMidYMid meet"/.test(fs.readFileSync(path.join(PANEL_ROOT, "js", "scan.js"), "utf8")), "the fan centred in its card");
+  check(/preserveAspectRatio", "xMidYMid meet"/.test(fs.readFileSync(path.join(PANEL_ROOT, "src", "scan.ts"), "utf8")), "the fan centred in its card");
 
   // The target picks only what fills the view and its shape: one rule,
   // outside every @media, hiding the rover's parts on the simulator, and
@@ -6587,7 +6546,7 @@ test("target: one view of the simulator, in one slot, held at 1x while the Drive
 const TEST_LOOKS = `
 [data-look="console-light"] { --case: #f4f6f8; --live: #0a6f63; --faint: #a3adb8; --stick-rim: #054a42; --stick-ring: var(--faint); }
 [data-look="blueprint-dark"] { --case: #0b1a33; --live: #3fc9b8; --faint: #34507c; }`;
-const { LOOKS } = require("../js/look.js").LookPicker;
+const { LOOKS } = LookPicker;
 const DEFAULT_CASE = lookBlocks()[0].declared.get("--case");
 const lookRadios = (page) => page.$("lookChoice").querySelectorAll('input[name="look"]');
 const flavourSegments = (page) => page.$("flavourChoice").querySelectorAll("button");
@@ -6612,7 +6571,6 @@ const themeColor = (page) => page.doc.querySelector('meta[name="theme-color"]').
 
 // Which looks, and in what order, is looks.test.js's (against css/looks.css).
 test("look: each theme a Dark and a Light, each look's id its theme and flavour", () => {
-  const { LookPicker } = require("../js/look.js");
   check(LookPicker.LOOKS.every((look) => look.id === `${look.theme}-${look.flavour}`.toLowerCase()), "each id is its theme and flavour");
   for (const theme of new Set(LookPicker.LOOKS.map((look) => look.theme))) {
     const flavours = LookPicker.LOOKS.filter((look) => look.theme === theme).map((look) => look.flavour);
@@ -6855,7 +6813,7 @@ test("look: the chosen segment's word stays on its chip, the only ground its ink
   // "Advanced" whole wherever it fits, Adv only at the second cell's last
   // step, where nothing else does (a 320 px phone): the critic's round 2.
   check(shows.some((each) => each === '.hands[data-fit="short"] .scheme .segShort'), `Adv only at the second cell's last step: ${shows}`);
-  const appJs = fs.readFileSync(path.join(PANEL_ROOT, "js", "app.js"), "utf8");
+  const appJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "app.ts"), "utf8");
   check(/fitSteps\(secondCell, \["words", "tight", "snug", "small", "short"\]/.test(appJs), "the short step the second cell's last");
   // 13 px words, the first cell's size, down to "snug" (a 375 px phone and
   // one on its side, measured headless): the segments and the tabs closer,
@@ -6914,11 +6872,12 @@ test("look: a tile's preview is painted only in the tokens every look declares f
 });
 
 test("look: a remembered look is on <html> from the start; an unknown one, or storage that fails, gives the default", () => {
-  // look.js runs in <head>, after support.js, so the look is on before the
-  // page is first drawn.
-  const html = fs.readFileSync(path.join(PANEL_ROOT, "joystick.html"), "utf8");
+  // A classic script in <head> puts the remembered look on, so it is on
+  // before the page is first drawn; the panel's module, which runs only once
+  // the page is parsed, checks it (LookPicker.restore()).
+  const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const head = html.slice(0, html.indexOf("</head>"));
-  check(/<script src="js\/support\.js"><\/script>\s*<script src="js\/look\.js"><\/script>/.test(head), "support.js, then look.js, in <head>");
+  check(head.includes(`localStorage.getItem("${LookPicker.STORAGE_KEY}")`), "<head>'s script reads the look where LookPicker remembers it");
   // The fake reads css/looks.css whether or not the page links it.
   check(/<link rel="stylesheet" href="css\/looks\.css">/.test(head), "css/looks.css linked in <head>");
 
@@ -7036,7 +6995,7 @@ test("look: Options hangs from the top below the cells, never runs off the scree
   // right as the cells let it: from the cells' left edge it read as the
   // target's (the critics' round 3).
   check(/(^|[\s;])left:\s*clamp\(0px, var\(--chip-x, 0px\), 100% - min\(22rem, 100%\)\);/.test(link), `from the chip's left edge: ${link}`);
-  const appJs = fs.readFileSync(path.join(PANEL_ROOT, "js", "app.js"), "utf8");
+  const appJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "app.ts"), "utf8");
   check(/byId\("linkPanel"\)\.style\.setProperty\("--chip-x"/.test(appJs) && /placeLinkPanel\(\);\n\}/.test(appJs), "its place set as the top is fitted");
   const atLoad = loadPage().$("linkPanel").style.getPropertyValue("--chip-x");
   check(/^\d+px$/.test(atLoad), `set at load: ${atLoad}`);

@@ -38,7 +38,10 @@
  *   static clock(t)  the rover's clock (ms since boot) as a time since
  *                boot: "1:01.2", or "26:01:01" from an hour.
  */
-class RoverLog {
+
+import { RoverHistory } from "./history.ts";
+import { dom, labelSegment, pressSegment, segment } from "./support.ts";
+export class RoverLog {
   static FILTERS = Object.freeze([
     Object.freeze({ value: "all", word: "All", hint: "Every line, whoever's it is." }),
     Object.freeze({ value: "USB", word: "USB", hint: "The serial console's lines alone: what came over USB." }),

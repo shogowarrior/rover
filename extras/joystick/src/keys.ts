@@ -59,7 +59,10 @@
  * takes the keyboard, and with it the keyup, without blurring the page; the
  * sticks and rotate buttons suppress theirs (Driver), and leave the keys be.
  */
-class Keyboard {
+
+import { MOVE_BACKWARD, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE } from "./protocol.ts";
+import { clamp, dom } from "./support.ts";
+export class Keyboard {
   // The drive keys, as drive.py's KEYS has them (test/keys.test.js reads
   // that file to check).
   static DRIVE = Object.freeze({

@@ -34,7 +34,9 @@
  *                        "telemetry" or "metrics".
  *   onClear(fn)          fn() as the log is emptied.
  */
-class RoverHistory {
+
+import { Listeners } from "./support.ts";
+export class RoverHistory {
   static LINES = 500;
   static WINDOW_MS = 10 * 60 * 1000;
   static SAMPLE_MS = 1000;

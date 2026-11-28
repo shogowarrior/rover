@@ -1,22 +1,27 @@
 // A minimal fake DOM, WebSocket and virtual clock: just enough to run the
-// panel's real scripts (joy.js included, unmodified) in a Node vm context, as
-// the page loads them, and the steps every test takes with such a page.
+// panel's real code (joy.js included, unmodified) in a Node vm context, as
+// the page loads it, and the steps every test takes with such a page.
 // Nothing here is a test; the tests drive it.
 //
-// The page is read from joystick.html, and every <script src> in it is run
-// in page order in one shared context, as a browser runs classic scripts. A
-// remote script (http, https or protocol-relative) is skipped, so the page
-// runs its offline path, as it must when opened from disk with no network.
-"use strict";
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { webcrypto } = require("node:crypto");
+// The page is read from index.html. Its inline classic scripts run first, in
+// page order, as a browser runs them before the page is parsed; then the
+// panel, which global-setup.ts built once for the run from page-entry.ts,
+// as one script whose exports are __panel. The build leaves Blockly out
+// (blockly-stub.ts), so the page runs its path without the block editor.
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { webcrypto } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { inject } from "vitest";
+import { lookBlocks } from "./css.ts";
 
 // The panel's own directory: extras/joystick/.
-const PANEL_ROOT = process.env.PANEL_ROOT || path.join(__dirname, "..");
+export const PANEL_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const isRemote = (src) => /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(src);
+// The panel, compiled once for every page this process loads.
+let panelScript = null;
+const panel = () => (panelScript ??= new vm.Script(fs.readFileSync(inject("pageBundle"), "utf8"), { filename: "panel.js" }));
 
 /* --- clock ---------------------------------------------------------------- */
 
@@ -242,10 +247,12 @@ function dispatch(target, e) {
 
 const VOID = new Set(["meta", "input", "br", "img", "link", "hr"]);
 
+// Returns the inline classic scripts, in page order; the module script is
+// the panel, which loadPage() runs from its build.
 function parseHtml(html, doc) {
-  // Drop comments and the contents of <style>/<script>; the scripts are loaded separately.
+  // Drop comments and the contents of <style>/<script>; the scripts are run separately.
   html = html.replace(/<!--[\s\S]*?-->/g, "");
-  const scripts = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map((m) => m[1]);
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   html = html.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/g, "<$1></$1>");
   const root = doc.documentElement;
   let cur = root;
@@ -273,7 +280,7 @@ function parseHtml(html, doc) {
   return scripts;
 }
 
-function all(node, out = []) { out.push(node); node.children.forEach((c) => all(c, out)); return out; }
+export function all(node, out = []) { out.push(node); node.children.forEach((c) => all(c, out)); return out; }
 
 /* --- the look's tokens -------------------------------------------------------- */
 
@@ -281,7 +288,6 @@ function all(node, out = []) { out.push(node); node.children.forEach((c) => all(
 // look's id to the tokens its block declares; the default block's are under
 // ":root" too. Custom properties only: all a script reads of a look.
 function readLooks(extra) {
-  const { lookBlocks } = require("./css.js"); // here, not at the top: css.js requires this file
   const looks = new Map();
   for (const { selector, id, declared } of lookBlocks(extra)) {
     const tokens = Object.fromEntries([...declared].filter(([name]) => name.startsWith("--")));
@@ -358,9 +364,10 @@ function makeWebSocketClass(clock, sockets) {
 // throttled display: a pane out of view, where timers still run on time.
 // looks: CSS in css/looks.css's shape, read after it, for a test that needs
 // looks of its own: colours it can tell apart whatever the file holds.
-// leaveOut: scripts the page lists but does not get, as a file that failed
-// to load.
-function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", leaveOut = [] } = {}) {
+// blockly: "loading" (the block editor never comes, as over a slow link) or
+// "fails" (it failed to load, which the page learns once its promises
+// settle: await flush()).
+export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading" } = {}) {
   const clock = makeClock();
   const sockets = [];
 
@@ -379,7 +386,7 @@ function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, 
   doc.createElementNS = (_ns, tag) => new Node_(tag, doc);
   doc.querySelector = (selector) => doc.documentElement.querySelector(selector);
 
-  const html = fs.readFileSync(path.join(PANEL_ROOT, "joystick.html"), "utf8");
+  const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const scripts = parseHtml(html, doc);
 
   // The two sticks' boxes, laid out at one size.
@@ -421,6 +428,7 @@ function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, 
     ctx.cancelAnimationFrame = clock.clear;
     ctx.ResizeObserver = class { constructor(fn) { resizeCallbacks.push(fn); } observe(target) { target.resizeObserved = true; } unobserve() {} disconnect() {} };
   }
+  ctx.__blocklyFails = blockly === "fails";
   vm.createContext(ctx);
   if (storage === "throws") {
     // As Chrome/Firefox with site data blocked: merely reading the global throws.
@@ -428,31 +436,26 @@ function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, 
       get() { const e = new Error("The operation is insecure."); e.name = "SecurityError"; throw e; } });`, ctx);
   }
 
-  const loaded = scripts.filter((src) => !isRemote(src) && !leaveOut.includes(src));
-  let headThemeColor = null;
-  for (const src of loaded) {
-    vm.runInContext(fs.readFileSync(path.join(PANEL_ROOT, src), "utf8"), ctx, { filename: src });
-    // The browser's bar as the scripts in <head> leave it: the first paint's.
-    if (src === "js/look.js") headThemeColor = doc.querySelector('meta[name="theme-color"]').getAttribute("content");
-    if (src === "joy.js") {
-      // Keep a handle on the instance the panel creates in each box, by the
-      // box's id, to read its knob, and on the parameters it was built
-      // with, its colours among them.
-      vm.runInContext("var __RealJoy = JoyStick; globalThis.__joys = {}; globalThis.__joyParameters = {}; JoyStick = function (...a) { __joyParameters[a[0]] = a[1]; return (__joys[a[0]] = new __RealJoy(...a)); };", ctx);
-    }
-  }
+  scripts.forEach((code, i) => vm.runInContext(code, ctx, { filename: `index.html, inline script ${i + 1}` }));
+  // The browser's bar as the scripts in <head> leave it: the first paint's.
+  const headThemeColor = doc.querySelector('meta[name="theme-color"]').getAttribute("content");
+  panel().runInContext(ctx);
 
   const $ = (id) => doc.getElementById(id);
   const page = {
-    doc, win, clock, sockets, store, scripts: loaded, allScripts: scripts, $, headThemeColor,
-    // The translate stick's, and the pivot stick's.
+    doc, win, clock, sockets, store, $, headThemeColor,
+    // The translate stick's, and the pivot stick's: each the newest
+    // JoyStick built in its box, and the parameters it was built with, its
+    // colours among them (joy-spy.ts).
     get canvas() { return stick.children.find((c) => c.tagName === "CANVAS"); },
     get joy() { return ctx.__joys.stick; },
     get joyParameters() { return ctx.__joyParameters.stick; },
     get pivotCanvas() { return pivotStick.children.find((c) => c.tagName === "CANVAS"); },
     get pivotJoy() { return ctx.__joys.pivotStick; },
     get pivotJoyParameters() { return ctx.__joyParameters.pivotStick; },
-    evalIn: (code) => vm.runInContext(code, ctx),
+    // code run in the page, with every module's exports in reach by name, as
+    // the classic scripts' globals once were (page-entry.ts).
+    evalIn: (code) => vm.runInContext(`with (__panel) {\n${code}\n}`, ctx),
     fire(target, type, props = {}) {
       const e = { type, bubbles: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...props };
       dispatch(target, e);
@@ -467,11 +470,11 @@ function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, 
 /* --- driving a page --------------------------------------------------------- */
 
 // One turn of Node's event loop: every promise that can settle, settles.
-const flush = () => new Promise((resolve) => setImmediate(resolve));
+export const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 // Type a host, press Connect and open the socket from the server's side;
 // returns the fake socket.
-function connectOpen(page, host = "10.0.0.7") {
+export function connectOpen(page, host = "10.0.0.7") {
   page.$("host").value = host;
   page.fire(page.$("connect"), "click");
   const ws = page.sockets[page.sockets.length - 1];
@@ -482,7 +485,7 @@ function connectOpen(page, host = "10.0.0.7") {
 // ms of the page's clock in 16 ms frames, with the event loop's turns between
 // them. sim, if given, is pumped a frame first, where the page has no
 // requestAnimationFrame to do it.
-async function pageFrames(page, ms, sim = null) {
+export async function pageFrames(page, ms, sim = null) {
   for (let t = 0; t < ms; t += 16) {
     if (sim) sim.pump(16);
     page.clock.advance(16);
@@ -490,4 +493,3 @@ async function pageFrames(page, ms, sim = null) {
   }
 }
 
-module.exports = { loadPage, all, PANEL_ROOT, flush, connectOpen, pageFrames };

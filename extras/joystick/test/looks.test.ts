@@ -5,18 +5,19 @@
 // stylesheet or a script reads is declared; the values no look may change;
 // and that every look holds the contrast its text and marks need, pair by
 // pair, as audited below.
-"use strict";
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { test } = require("./harness.js");
-const { PANEL_ROOT } = require("./fake-dom.js");
-const { stylesheet, cssRules, lookBlocks, tokensOf } = require("./css.js");
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "vitest";
+import { PANEL_ROOT } from "./fake-dom.ts";
+import { stylesheet, cssRules, lookBlocks, tokensOf } from "./css.ts";
+import { RoverBlocks } from "../src/blocks.ts";
+import { LookPicker } from "../src/look.ts";
 
 // The looks the options offer, in their order (js/look.js). The first is
 // the default, and its block is also :root's, so the page paints in it
 // before anything has set data-look.
-const LOOKS = require("../js/look.js").LookPicker.LOOKS.map((look) => look.id);
+const LOOKS = LookPicker.LOOKS.map((look) => look.id);
 const DEFAULT_SELECTOR = `:root,\n[data-look="${LOOKS[0]}"]`;
 
 /* --- the audit ----------------------------------------------------------- */
@@ -204,12 +205,11 @@ test("every token the stylesheets and scripts read is declared", () => {
       for (const [, name] of body.matchAll(/(--[\w-]+)\s*:/g)) into.add(name);
     }
   }
-  const blocks = fs.readFileSync(path.join(PANEL_ROOT, "js", "blocks.js"), "utf8");
+  const blocks = fs.readFileSync(path.join(PANEL_ROOT, "src", "blocks.ts"), "utf8");
   assert.match(blocks, /setProperty\(`--block-\$\{key\}`/, "blocks.js sets --block-<category> on the editor");
-  const { RoverBlocks } = require("../js/blocks.js");
   const editor = new Set(Object.keys(RoverBlocks.PALETTE).map((key) => `--block-${key}`));
-  const scripts = path.join(PANEL_ROOT, "js");
-  const scriptFiles = fs.readdirSync(scripts).filter((name) => name.endsWith(".js"));
+  const scripts = path.join(PANEL_ROOT, "src");
+  const scriptFiles = fs.readdirSync(scripts).filter((name) => name.endsWith(".ts"));
   const scripted = new Set(scriptFiles.flatMap((file) =>
     [...fs.readFileSync(path.join(scripts, file), "utf8").matchAll(/setProperty\(\s*["'`](--[\w-]+)["'`]/g)].map(([, name]) => name)));
 
@@ -222,7 +222,7 @@ test("every token the stylesheets and scripts read is declared", () => {
   for (const file of scriptFiles) {
     const text = fs.readFileSync(path.join(scripts, file), "utf8");
     for (const [, name] of [...text.matchAll(/var\(\s*(--[\w-]+)/g), ...text.matchAll(/["'](--[\w-]+)["']/g)]) {
-      if (!everywhere.has(name) && !scripted.has(name)) undeclared.push(`${name} in js/${file}`);
+      if (!everywhere.has(name) && !scripted.has(name)) undeclared.push(`${name} in src/${file}`);
     }
   }
   assert.ok(everywhere.has("--case") && everywhere.has("--sans"), "read the looks and panel.css's :root");
@@ -277,7 +277,6 @@ test("every look's Stop is #d23c37 with its word in #ffffff, and so is the stop 
     assert.equal(look.declared.get("--stop"), "#d23c37", `${look.id}'s --stop`);
     assert.equal(look.declared.get("--on-stop"), "#ffffff", `${look.id}'s --on-stop`);
   }
-  const { RoverBlocks } = require("../js/blocks.js");
   assert.equal(RoverBlocks.PALETTE.stop.toLowerCase(), "#d23c37", "blocks.js's stop block");
 });
 
@@ -285,7 +284,7 @@ test("every look's Stop is #d23c37 with its word in #ffffff, and so is the stop 
 // and where it cannot read the look, joystick.html's theme-color is the
 // default look's case, so the bar and the page agree.
 test("joystick.html's theme-color is the default look's --case", () => {
-  const html = fs.readFileSync(path.join(PANEL_ROOT, "joystick.html"), "utf8");
+  const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const meta = html.match(/<meta name="theme-color" content="([^"]+)">/);
   assert.ok(meta, "joystick.html has a theme-color");
   assert.equal(meta[1].toLowerCase(), lookBlocks()[0].declared.get("--case").toLowerCase());
@@ -335,7 +334,6 @@ test("no look draws a teal: its green, its tints and a clear way's body, as draw
       if (teal(rgb)) found.push(`${look.id}: ${what} at ${Math.round(hueOf(rgb))} degrees`);
     }
   }
-  const { RoverBlocks } = require("../js/blocks.js");
   for (const [category, value] of Object.entries(RoverBlocks.PALETTE)) {
     if (teal(rgba(value, category))) found.push(`the ${category} blocks, ${value}`);
   }
@@ -416,7 +414,6 @@ function ciede2000([L1, a1, b1], [L2, a2, b2]) {
 // before it came close to variables. Some other pairs were close before F7
 // (control and stop, sensors and logic, under deuteranopia) and are left.
 test("the motion blocks keep apart from every other category, for a red-green colour-blind eye too", () => {
-  const { RoverBlocks } = require("../js/blocks.js");
   const { motion, ...others } = RoverBlocks.PALETTE;
   const near = [];
   for (const [vision, matrix] of Object.entries(CVD)) {

@@ -27,7 +27,7 @@
  * Its only interface is the elements' own: everything else is the
  * operator's to open and close.
  */
-class Popover {
+export class Popover {
   static ITEM = '[role="menuitem"]';
   static #current = null; // the popup open now, if any
 

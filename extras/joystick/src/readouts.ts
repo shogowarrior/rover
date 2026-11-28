@@ -22,7 +22,9 @@
  *   motorsReady  what the rover last said of its motor shield: true, false,
  *                or null for nothing said over this link.
  */
-class Readouts {
+
+import { MODE_AUTONOMOUS } from "./protocol.ts";
+export class Readouts {
   #ui;
 
   #mode = null;

@@ -6,13 +6,11 @@
 //
 // Each test makes many small checks and reports every one that failed, not
 // only the first, so one run shows the whole of a regression.
-"use strict";
-const assert = require("node:assert/strict");
-const nodeTest = require("node:test");
-const harness = require("./harness.js");
-const { loadPage, all, flush, connectOpen } = require("./fake-dom.js");
-const { src, vectors, CODES, NAMES, FRAMES, telemetry } = require("./firmware.js");
-const { stylesheet, cssRules, outside } = require("./css.js");
+import assert from "node:assert/strict";
+import { afterAll, test as vitestTest } from "vitest";
+import { loadPage, all, flush, connectOpen } from "./fake-dom.ts";
+import { src, vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
+import { stylesheet, cssRules, outside } from "./css.ts";
 
 let failed = null; // the running test's failed checks
 let passes = 0;
@@ -21,13 +19,13 @@ function check(cond, what) {
   else failed.push(what);
 }
 function test(name, fn) {
-  harness.test(name, async () => {
+  vitestTest(name, async () => {
     failed = [];
     await fn();
     assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
   });
 }
-nodeTest.after(() => console.log(`rover.test.js: ${passes} checks passed`));
+afterAll(() => console.log(`rover.test.js: ${passes} checks passed`));
 
 /* --- helpers ------------------------------------------------------------- */
 

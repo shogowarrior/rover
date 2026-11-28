@@ -3,16 +3,17 @@
 // RoverTarget. panel.test.js checks the same pieces wired into the page.
 //
 //   node --test extras/joystick/test/
-"use strict";
-const assert = require("node:assert/strict");
-const { ProgramRunner, RoverTarget } = require("../js/program.js");
-const P = require("../js/protocol.js");
-const { abortableWait } = require("../js/support.js");
-const { flush } = require("./fake-dom.js");
+import assert from "node:assert/strict";
+import { ProgramRunner, RoverTarget } from "../src/program.ts";
+import * as P from "../src/protocol.ts";
+import { abortableWait } from "../src/support.ts";
+import { RoverBlocks } from "../src/blocks.ts";
+import { MOTIONS } from "../src/mecanum.ts";
+import { flush } from "./fake-dom.ts";
 // Every test has a time limit (harness.js says why). The tests also check
 // that a run has ended before awaiting how it ended, so most regressions
 // that leave a program waiting for good fail at once.
-const { test } = require("./harness.js");
+import { test, vi } from "vitest";
 
 /* --- a target with its own clock ------------------------------------------ */
 
@@ -770,9 +771,7 @@ test("RoverTarget: sleep is real time and rejects on abort", async () => {
 
 /* --- the examples (blocks.js) --------------------------------------------- */
 
-// blocks.js loads in Node for its data; Blockly itself never does here.
-const { RoverBlocks } = require("../js/blocks.js");
-const { MOTIONS } = require("../js/mecanum.js");
+// blocks.ts loads in Node for its data; Blockly itself never does here.
 
 // Every block in a saved workspace, depth first, with its statement chains.
 function blocksIn(state) {
@@ -1061,15 +1060,16 @@ test("sanitize: a comment's line breaks become plain \\n, and the rest of it is 
 
 // Blockly paints the workspace, the toolbox and the flyout from the theme's
 // plain values, so each look needs a theme built from its own tokens.
-// RoverBlocks.theme() reads them through look.js's lookToken(), given here
-// as the look's tokens; a stand-in Blockly keeps what defineTheme is given.
+// RoverBlocks.theme() reads them through look.ts's lookToken(), from the
+// page's computed style, given here as the look's tokens; a stand-in
+// Blockly keeps what defineTheme is given.
 test("theme: built from the look's tokens as they are at the call, under one name every time", () => {
   const Blockly = { Themes: { Classic: {} }, Theme: { defineTheme: (name, theme) => ({ name, ...theme }) } };
   const dark = { "--case": "#0b0d11", "--panel": "#14181d", "--raised": "#1c2128", "--readout": "#e8ecf1", "--dim": "#8a94a1", "--live": "#4db8a8", "--sans": "system-ui" };
   const light = { ...dark, "--case": "#f4f6f8", "--panel": "#ffffff", "--raised": "#e3e8ee", "--readout": "#0d1218", "--dim": "#4a5562", "--live": "#0a6f63" };
-  const was = Object.getOwnPropertyDescriptor(globalThis, "lookToken");
   let look = dark;
-  globalThis.lookToken = (name) => look[name];
+  vi.stubGlobal("document", { documentElement: {} });
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (name) => look[name] }));
   try {
     const first = RoverBlocks.theme(Blockly);
     look = light;
@@ -1086,7 +1086,6 @@ test("theme: built from the look's tokens as they are at the call, under one nam
     }
     assert.equal(second.blockStyles.stop_blocks.colourPrimary, RoverBlocks.PALETTE.stop, "the blocks keep their palette in every look");
   } finally {
-    if (was) Object.defineProperty(globalThis, "lookToken", was);
-    else delete globalThis.lookToken;
+    vi.unstubAllGlobals();
   }
 });

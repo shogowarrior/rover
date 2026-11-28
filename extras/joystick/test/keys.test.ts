@@ -3,14 +3,12 @@
 //
 // Each test makes many small checks and reports every one that failed, not
 // only the first, so one run shows the whole of a regression.
-"use strict";
-const fs = require("node:fs");
-const path = require("node:path");
-const assert = require("node:assert/strict");
-const nodeTest = require("node:test");
-const harness = require("./harness.js");
-const { loadPage, all, connectOpen } = require("./fake-dom.js");
-const { CODES, NAMES, telemetry } = require("./firmware.js");
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { afterAll, test as vitestTest } from "vitest";
+import { loadPage, all, connectOpen } from "./fake-dom.ts";
+import { CODES, NAMES, REPO, telemetry } from "./firmware.ts";
 
 let failed = null; // the running test's failed checks
 let passes = 0;
@@ -19,13 +17,13 @@ function check(cond, what) {
   else failed.push(what);
 }
 function test(name, fn) {
-  harness.test(name, async () => {
+  vitestTest(name, async () => {
     failed = [];
     await fn();
     assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
   });
 }
-nodeTest.after(() => console.log(`keys.test.js: ${passes} checks passed`));
+afterAll(() => console.log(`keys.test.js: ${passes} checks passed`));
 
 /* --- helpers ------------------------------------------------------------- */
 
@@ -67,7 +65,7 @@ const toDrive = (page) => page.fire(page.$("tabDrive"), "click");
 
 // drive.py's KEYS, as {key: move name}, read from the file itself.
 function drivePyKeys() {
-  const text = fs.readFileSync(path.join(__dirname, "..", "..", "..", "client", "drive.py"), "utf8");
+  const text = fs.readFileSync(path.join(REPO, "client", "drive.py"), "utf8");
   const table = text.match(/^KEYS = \{\n([\s\S]*?)^\}/m);
   assert.ok(table, "client/drive.py has a KEYS table");
   return Object.fromEntries([...table[1].matchAll(/^\s*"(.)": \((\w+),/gm)].map(([, key, move]) => [key, move]));
@@ -85,7 +83,7 @@ test("keys: the panel's keys are drive.py's, and Options lists every one", () =>
     else check(NAMES[drive[key]] === move, `${key}: the panel's ${NAMES[drive[key]]}, drive.py's ${move}`);
   }
   check(Object.keys(drive).every((key) => key in py), `a drive key drive.py lacks: ${Object.keys(drive)}`);
-  const text = fs.readFileSync(path.join(__dirname, "..", "..", "..", "client", "drive.py"), "utf8");
+  const text = fs.readFileSync(path.join(REPO, "client", "drive.py"), "utf8");
   const step = text.match(/speed = max\(0, speed - (\d+)\)/);
   check(step && Number(step[1]) === page.evalIn("Keyboard.SPEED_STEP"), `drive.py steps its speed by ${step && step[1]}`);
   check(page.evalIn("Keyboard.SLOWER").join() === "-,_" && page.evalIn("Keyboard.FASTER").join() === "+,=",

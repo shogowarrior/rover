@@ -56,7 +56,10 @@
  *   settings          what the rover last reported, or null.
  *   onChange(fn)      fn() whenever whyOff() may have changed.
  */
-class RoverSettings {
+
+import { AIM_MAX_DEG, SONAR_MODES, TELEMETRY_MS } from "./protocol.ts";
+import { Listeners, clamp, dom, labelSegment, pressSegment, reportFault, segment } from "./support.ts";
+export class RoverSettings {
   static CONFIRM_MS = 3 * TELEMETRY_MS;
   static AIM_SEND_MS = 100;
 

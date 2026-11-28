@@ -1,82 +1,106 @@
 /**
- * The control panel's composition root, like src/main.cpp: it builds every
- * part of the panel, wires them together by reference, and does nothing else.
+ * The control panel's composition root, like the firmware's src/main.cpp:
+ * it builds every part of the panel, wires them together by reference, and
+ * does nothing else. main.ts imports it; each module imports what it uses.
+ * The modules, the parts each one exports:
  *
- * Open joystick.html from disk (AGENTS.md says why). The page loads its
- * scripts as classic <script src> files, in order, because Chrome refuses
- * module scripts from file://. Classic scripts share one global scope: what
- * one file declares at top level is visible to every file after it, and a
- * second top-level declaration of the same name stops that whole second
- * file from loading. So each file declares at top level only what it offers
- * the others, and keeps the rest inside its class. The first two load in
- * <head>, the rest at the foot of <body>, after the vendored joy.js:
- *
- *   support.js       what the parts share: Listeners, memory, dom, segment,
+ *   support.ts       what the parts share: Listeners, memory, dom, segment,
  *                    pressSegment, labelSegment, clamp, radians, degrees,
  *                    abortableWait, isPrimaryPress, reportFault, fitSteps
- *   look.js          LookPicker, lookToken: the page's looks, the one in
+ *   look.ts          LookPicker, lookToken: the page's looks, the one in
  *                    force, and the Dark | Light toggle and theme tiles
  *                    that pick one
- *   protocol.js      the firmware's constants: move codes, scheme and mode names,
+ *   protocol.ts      the firmware's constants: move codes, scheme and mode names,
  *                    speed limits, the port, distances and timing
- *   mecanum.js       the motions, moveForStick() for the stick families, and
+ *   mecanum.ts       the motions, moveForStick() for the stick families, and
  *                    heldMotion() for a program's
- *   link.js          Link: the WebSocket, the link state, and the rover's
+ *   link.ts          Link: the WebSocket, the link state, and the rover's
  *                    frames by their key: telemetry, its log, its metrics,
  *                    its settings, a firmware update's replies
- *   scan.js          BEARINGS, ScanView: the scan fan, the sonar's aim, and
+ *   scan.ts          BEARINGS, ScanView: the scan fan, the sonar's aim, and
  *                    a drag on the fan that aims it
- *   readouts.js      Readouts: mode, move, phase or the check under way, chip
+ *   readouts.ts      Readouts: mode, move, phase or the check under way, chip
  *                    temperature, motor warning
- *   drive.js         Driver: the two sticks, rotate buttons, keys and speed, and
+ *   drive.ts         Driver: the two sticks, rotate buttons, keys and speed, and
  *                    what to send
- *   keys.js          Keyboard: client/drive.py's keys, driving through the Driver
- *   scheme.js        SchemeToggle: the control scheme, NORMAL or ADVANCED: the
+ *   keys.ts          Keyboard: client/drive.py's keys, driving through the Driver
+ *   scheme.ts        SchemeToggle: the control scheme, NORMAL or ADVANCED: the
  *                    rover's, or on the simulator target the simulator's
- *   autotoggle.js    AutoToggle: the Autonomous toggle, on while the target
+ *   autotoggle.ts    AutoToggle: the Autonomous toggle, on while the target
  *                    explores
- *   family.js        FamilySelector: the pivot stick's family, and both
+ *   family.ts        FamilySelector: the pivot stick's family, and both
  *                    sticks' labels
- *   tabs.js          Tabs: the Drive and Program tabs
- *   ask.js           AskDialog: the page's one way to ask the operator something
- *   popover.js       Popover: a button and the menu or panel it opens
- *   program.js       ProgramRunner, RoverTarget: running a block program on a
+ *   tabs.ts          Tabs: the Drive and Program tabs
+ *   ask.ts           AskDialog: the page's one way to ask the operator something
+ *   popover.ts       Popover: a button and the menu or panel it opens
+ *   program.ts       ProgramRunner, RoverTarget: running a block program on a
  *                    target
- *   blocks.js        RoverBlocks, BlockEditor: the rover's blocks, on Blockly
- *   targetswitch.js  TargetSwitch: the Rover | Simulator switch, what the page
+ *   blocks.ts        RoverBlocks, BlockEditor: the rover's blocks, on Blockly
+ *   targetswitch.ts  TargetSwitch: the Rover | Simulator switch, what the page
  *                    drives
- *   programtab.js    ProgramTab: the Program tab's toolbar, File menu, editor and
+ *   programtab.ts    ProgramTab: the Program tab's toolbar, File menu, editor and
  *                    console
- *   sim.js           RoverSim, Room, SimSonar, SimTarget: the simulator, which a
+ *   sim.ts           RoverSim, Room, SimSonar, SimTarget: the simulator, which a
  *                    program previews on and the Drive tab can drive
- *   simview.js       SimView: the simulator on screen, and its own controls
- *   md5.js           md5: the MD5 of bytes or text, as the rover writes one
- *   firmware.js      FirmwareUpdate: new firmware sent to the rover over the
+ *   simview.ts       SimView: the simulator on screen, and its own controls
+ *   md5.ts           md5: the MD5 of bytes or text, as the rover writes one
+ *   firmware.ts      FirmwareUpdate: new firmware sent to the rover over the
  *                    link, from the Options popover
- *   checks.js        Checks: the rover's checks, asked for and held through
+ *   checks.ts        Checks: the rover's checks, asked for and held through
  *                    the Driver, and when they are over
- *   roversettings.js RoverSettings: the rover's settings in the Options
+ *   roversettings.ts RoverSettings: the rover's settings in the Options
  *                    popover, and Run checks
- *   heldby.js        HeldBy: the line that says the pad or the USB console,
+ *   heldby.ts        HeldBy: the line that says the pad or the USB console,
  *                    ranked above WiFi, has control, while this panel's
  *                    presses are refused
- *   history.js       RoverHistory: the rover's log lines and samples, kept in
+ *   history.ts       RoverHistory: the rover's log lines and samples, kept in
  *                    memory, and Save's file
- *   graphs.js        RoverGraphs: the rover's graphs over the last 10 minutes
- *   roverlog.js      RoverLog: the drawer under the scan that shows the log
+ *   graphs.ts        RoverGraphs: the rover's graphs over the last 10 minutes
+ *   roverlog.ts      RoverLog: the drawer under the scan that shows the log
  *                    and the graphs
- *   app.js           this file, last
+ *   blockly.ts       loadBlockly(): Blockly and its JavaScript generator,
+ *                    loaded apart from the rest so driving never waits
+ *   vendor/joy.js    JoyStick: the stick, vendored unmodified
  *
  * Every part's on...(fn) returns a function that unsubscribes fn
- * (Listeners.add, support.js).
+ * (Listeners.add, support.ts).
  *
  * Below, each wiring concern is a block of its own. A new part is built and
  * wired in a new block, rather than by growing another.
  */
 
+import { AskDialog } from "./ask.ts";
+import { AutoToggle } from "./autotoggle.ts";
+import { BlockEditor, RoverBlocks } from "./blocks.ts";
+import { loadBlockly, type BlocklyApi } from "./blockly.ts";
+import { Checks } from "./checks.ts";
+import { Driver } from "./drive.ts";
+import { FamilySelector } from "./family.ts";
+import { FirmwareUpdate } from "./firmware.ts";
+import { RoverGraphs } from "./graphs.ts";
+import { HeldBy } from "./heldby.ts";
+import { RoverHistory } from "./history.ts";
+import { Keyboard } from "./keys.ts";
+import { Link } from "./link.ts";
+import { LookPicker } from "./look.ts";
+import { Popover } from "./popover.ts";
+import { ProgramRunner, RoverTarget } from "./program.ts";
+import { ProgramTab } from "./programtab.ts";
+import { MODE_AUTONOMOUS, MOVE_DURATION_MS, SCHEME_ADVANCED, STOP } from "./protocol.ts";
+import { Readouts } from "./readouts.ts";
+import { RoverLog } from "./roverlog.ts";
+import { RoverSettings } from "./roversettings.ts";
+import { BEARINGS, ScanView } from "./scan.ts";
+import { SchemeToggle } from "./scheme.ts";
+import { SimTarget } from "./sim.ts";
+import { SimView } from "./simview.ts";
+import { fitSteps, reportFault } from "./support.ts";
+import { Tabs } from "./tabs.ts";
+import { TargetSwitch } from "./targetswitch.ts";
+
 // A missing element is a page that no longer matches its scripts. Say which,
 // at load, rather than fail on the first press.
-function byId(id) {
+export function byId(id) {
   const element = document.getElementById(id);
   if (!element) throw new Error(`joystick.html has no #${id}`);
   return element;
@@ -84,7 +108,7 @@ function byId(id) {
 
 /* --- the parts ----------------------------------------------------------- */
 
-const link = new Link({
+export const link = new Link({
   body: document.body,
   host: byId("host"),
   connect: byId("connect"),
@@ -117,8 +141,8 @@ byId("changeAddress").addEventListener("click", () => {
 // alone went to an address typed since, unseen). Again whenever Link says
 // it again, the link's state changes (which shows or hides the card), or
 // the scan's card changes size.
-const connectCard = document.querySelector(".connectCard");
-function fitConnect() {
+export const connectCard = document.querySelector(".connectCard");
+export function fitConnect() {
   const go = byId("connectGo");
   go.textContent = go.dataset.full;
   connectCard.dataset.fit = "full";
@@ -131,9 +155,9 @@ link.onState(fitConnect);
 if (typeof ResizeObserver === "function") new ResizeObserver(fitConnect).observe(connectCard.parentNode);
 fitConnect();
 
-const scanView = new ScanView(byId("scan"));
+export const scanView = new ScanView(byId("scan"));
 
-const readouts = new Readouts({
+export const readouts = new Readouts({
   mode: byId("mode"),
   move: byId("move"),
   phaseCell: byId("phaseCell"),
@@ -147,7 +171,7 @@ const readouts = new Readouts({
 // target switch says Simulator, to the simulator in its place, so that
 // nothing the Drive tab does reaches the rover (the target's block, below,
 // sets which). The simulator takes each as the rover would (SimTarget).
-const driven = {
+export const driven = {
   simulator: null, // the simulator's Target while it is the one driven
   send(frame) {
     if (this.simulator) this.simulator.command(frame.move, frame.speed, frame.duration);
@@ -158,7 +182,7 @@ const driven = {
 // Built while the Drive tab is still showing, before the tabs restore the one
 // last chosen: joy.js sizes the stick from its container as it is built, and a
 // hidden container has no size.
-const driver = new Driver({
+export const driver = new Driver({
   link: driven,
   stick: byId("stick"),
   pivotStick: byId("pivotStick"),
@@ -237,8 +261,8 @@ byId("stop").addEventListener("click", () => {
 // its note saying it. A switch that did nothing read as broken (the
 // reviewers' round 2), and its title says so too while the link is down
 // (titleAuto(), the target's block).
-const AUTO_NEEDS_LINK = "Autonomous needs the rover connected: connect, then press it again.";
-const autoToggle = new AutoToggle({
+export const AUTO_NEEDS_LINK = "Autonomous needs the rover connected: connect, then press it again.";
+export const autoToggle = new AutoToggle({
   button: byId("auto"),
   driver,
   link,
@@ -276,7 +300,7 @@ new Keyboard({
 // over the link, and never a command, so it neither takes control nor stops
 // an exploring rover. On the simulator target it is the simulator's scheme
 // instead (the target's block, below).
-const schemeToggle = new SchemeToggle({
+export const schemeToggle = new SchemeToggle({
   link,
   group: byId("scheme"),
   choice: byId("schemeChoice"),
@@ -284,7 +308,7 @@ const schemeToggle = new SchemeToggle({
 });
 
 // The pivot stick's family, on under ADVANCED only.
-const familySelector = new FamilySelector({
+export const familySelector = new FamilySelector({
   choice: byId("familyChoice"),
   group: byId("family"),
   pad: byId("pivotPad"),
@@ -318,7 +342,7 @@ familySelector.onChange((family) => driver.setFamily(family));
 // for then (FamilySelector.awaitPress); a link that goes takes the requests
 // with it. The translate stick sends the same moves under either scheme, so
 // it drives on.
-const answerPresses = () => {
+export const answerPresses = () => {
   familySelector.awaitPress("move", false);
   familySelector.awaitPress("pivot", false);
 };
@@ -342,7 +366,7 @@ driver.onManualInput((stick) => {
 // Choosing a tab is not driving: the Tabs reach neither the Driver nor the
 // Link. Only leaving the Drive tab under a held stick sends anything (see the
 // Program tab's block, below).
-const tabs = new Tabs([byId("tabDrive"), byId("tabProgram")], { storageKey: "rover.tab" });
+export const tabs = new Tabs([byId("tabDrive"), byId("tabProgram")], { storageKey: "rover.tab" });
 
 /* --- program targets ----------------------------------------------------- */
 
@@ -350,8 +374,8 @@ const tabs = new Tabs([byId("tabDrive"), byId("tabProgram")], { storageKey: "rov
 // js/program.js. The rover is always here. The simulator's block, next, adds
 // it when its scripts loaded; the target switch, after that, offers whatever
 // is here. Programs run one at a time, through the runner.
-const targets = { rover: new RoverTarget(driver, link) };
-const runner = new ProgramRunner();
+export const targets = { rover: new RoverTarget(driver, link) };
+export const runner = new ProgramRunner();
 
 /* --- the simulator ------------------------------------------------------- */
 
@@ -366,7 +390,7 @@ const runner = new ProgramRunner();
 // From there the toggle shows and sets the simulator's own, so what it
 // passes on here is that (the target's block, next). If its scripts did not
 // load, the page offers the rover alone.
-let simView = null;
+export let simView = null;
 if (typeof SimTarget === "function" && typeof SimView === "function") {
   const simulator = new SimTarget({ bearings: BEARINGS });
   targets.simulator = simulator;
@@ -385,14 +409,14 @@ if (typeof SimTarget === "function" && typeof SimView === "function") {
 // left behind: a running program stops, and the held controls are let go,
 // with one STOP if this panel was driving. The switch was the Program
 // tab's once, and its choice is read from the key it had then.
-const targetSwitch = new TargetSwitch({
+export const targetSwitch = new TargetSwitch({
   group: byId("target"),
   targets,
   storageKey: "rover.target",
   formerKey: "rover.programTarget",
 });
-const autoButton = byId("auto");
-const autoTitle = autoButton.getAttribute("title");
+export const autoButton = byId("auto");
+export const autoTitle = autoButton.getAttribute("title");
 // On the simulator target the toggles are the simulator's, and the link
 // chip in the top's first cell still speaks for the rover: "Rover:" before
 // its word, or the rover's glyph where the cell is narrow, on that target
@@ -412,19 +436,19 @@ const autoTitle = autoButton.getAttribute("title");
 // down it proves nothing (the reviewers' round 2: a Stop over a silent
 // link cleared the one warning left once it dropped). Its popover says
 // each in words, and so does the chip's title, before the link's own.
-const chip = byId("linkChip");
-const chipFor = byId("chipFor");
-const linkAlert = byId("linkAlert");
-const roverAway = byId("roverAway");
+export const chip = byId("linkChip");
+export const chipFor = byId("chipFor");
+export const linkAlert = byId("linkAlert");
+export const roverAway = byId("roverAway");
 // The view's line over the simulator, while the rover explores: the
 // chip's glyph alone said it on a phone (the reviewers' round 2).
-const ROVER_AWAY = Object.freeze({
+export const ROVER_AWAY = Object.freeze({
   now: "The rover is exploring on its own. Stop stops it.",
   last: "Last seen exploring on its own. Reconnect, then Stop.",
 });
-const programTabPanel = byId("programTab");
-const programConnect = byId("programConnect");
-const ALERTS = Object.freeze({
+export const programTabPanel = byId("programTab");
+export const programConnect = byId("programConnect");
+export const ALERTS = Object.freeze({
   motors: {
     element: byId("alertMotors"),
     why: () => "No motors: the rover's motor shield did not answer when it booted, so the wheels cannot move. Check its wiring and power, then reset the rover with its wheels off the ground.",
@@ -436,8 +460,8 @@ const ALERTS = Object.freeze({
       : "Rover exploring, as last reported: the link to it has gone or gone quiet, so it may still be driving itself. Stop stops it once the link is back."),
   },
 });
-let roverExploring = false; // the rover's mode as last reported, kept when its link goes
-let modeHeard = false; // whether this link, up now, has reported it
+export let roverExploring = false; // the rover's mode as last reported, kept when its link goes
+export let modeHeard = false; // whether this link, up now, has reported it
 link.onTelemetry((data) => {
   if (typeof data.mode !== "string") return;
   roverExploring = data.mode === MODE_AUTONOMOUS;
@@ -446,11 +470,11 @@ link.onTelemetry((data) => {
 link.onState((state) => {
   if (state !== "up") modeHeard = false;
 });
-function viewShowsScan() {
+export function viewShowsScan() {
   if (driven.simulator) return false;
   return programTabPanel.hidden || programTabPanel.dataset.view !== "hidden";
 }
-function markAlert() {
+export function markAlert() {
   const reporting = link.state === "up" || link.state === "stale";
   const live = link.state === "up" && modeHeard;
   const on = Object.keys(ALERTS).filter((key) => (key === "motors"
@@ -483,7 +507,7 @@ function markAlert() {
 // style follows the target or the link (the view test). Again whenever the
 // alert is marked, which is as the link, the target, the tab or the view
 // changes.
-function offerConnect() {
+export function offerConnect() {
   programConnect.hidden = Boolean(driven.simulator) || link.state !== "down" || viewShowsScan();
 }
 link.onTelemetry(markAlert);
@@ -502,7 +526,7 @@ if (typeof MutationObserver === "function") {
 // its own, so Normal | Advanced work with no rover, and the Drive tab's
 // family follows it as it follows the rover's. The Autonomous toggle shows
 // the target's mode.
-function driveTarget(kind) {
+export function driveTarget(kind) {
   driven.simulator = kind === "simulator" ? targets.simulator : null;
   schemeToggle.bind(driven.simulator);
   autoToggle.bind(driven.simulator);
@@ -518,7 +542,7 @@ function driveTarget(kind) {
 // Autonomous says what it does on the target, and on the rover target
 // with no link that it needs one: a press then only opens the link's
 // popover (AutoToggle).
-function titleAuto() {
+export function titleAuto() {
   const unlinked = link.state === "down" || link.state === "connecting";
   autoButton.setAttribute("title", driven.simulator
     ? "Autonomous (T), on the simulator: on, the simulated rover takes the mode, but exploring is not simulated, so it stands still; off, it stops. The rover is left alone."
@@ -548,8 +572,8 @@ driver.onManualInput(() => {
 // simulator's (SimView.holdPlayback). On the Program tab it plays at the
 // operator's speed. Out of sight (the rover target, or the view hidden on
 // the Program tab) an idle view draws nothing (SimView).
-const driveTab = byId("driveTab");
-function holdSimPlayback() {
+export const driveTab = byId("driveTab");
+export function holdSimPlayback() {
   if (!simView) return;
   const driving = !driveTab.hidden && targetSwitch.kind === "simulator";
   simView.holdPlayback(driving
@@ -562,7 +586,7 @@ function holdSimPlayback() {
 // Programs run on the target the switch picks. A program reaches the rover
 // only through its Target, which drives it through the Driver like any held
 // control. Every question the tab asks is the page's one AskDialog.
-const ask = new AskDialog({
+export const ask = new AskDialog({
   dialog: byId("ask"),
   text: byId("askText"),
   yes: byId("askYes"),
@@ -573,8 +597,8 @@ const ask = new AskDialog({
 // upright, tall enough for its band over the editor. On a phone it starts
 // folded on either target (it squeezed the editor to a strip); the tab's
 // View toggle shows or hides it.
-const roomForView = typeof matchMedia === "function" && matchMedia("(min-width: 960px) and (min-height: 521px), (min-width: 720px) and (min-height: 900px)").matches;
-const programTab = new ProgramTab({
+export const roomForView = typeof matchMedia === "function" && matchMedia("(min-width: 960px) and (min-height: 521px), (min-width: 720px) and (min-height: 900px)").matches;
+export const programTab = new ProgramTab({
   runner,
   targetSwitch,
   examples: RoverBlocks.EXAMPLES,
@@ -632,8 +656,8 @@ schemeToggle.onChange((scheme) => programTab.setScheme(scheme));
 // Drive tab with nothing to say why (the review's laptops 6). A press of
 // any drive control takes over, as ever. Its own title, what the tab is,
 // comes back after.
-const programTabButton = byId("tabProgram");
-const programTabTitle = programTabButton.getAttribute("title");
+export const programTabButton = byId("tabProgram");
+export const programTabTitle = programTabButton.getAttribute("title");
 runner.onState((state, { kind }) => {
   if (state !== "idle" && kind === "rover") {
     programTabButton.dataset.running = "yes";
@@ -674,34 +698,36 @@ byId("viewToggle").addEventListener("click", markAlert);
 targetSwitch.onChange(holdSimPlayback);
 holdSimPlayback();
 
-// Blockly is deferred (joystick.html): once the page is parsed, it has run,
-// or failed to load. Only then is the editor built. Without Blockly the tab
-// says so in the editor's place, and driving goes on as ever.
-function startBlockEditor() {
-  if (typeof Blockly === "undefined" || typeof javascript === "undefined") {
-    programTab.editorUnavailable("The block editor could not load: it needs Blockly from cdn.jsdelivr.net.");
+// Blockly loads apart from the rest (src/blockly.ts), so driving never waits
+// for it: the block editor is built once it is in. Without it the tab says
+// so in the editor's place, and driving goes on as ever.
+export async function startBlockEditor() {
+  let blockly: BlocklyApi;
+  try {
+    blockly = await loadBlockly();
+  } catch {
+    programTab.editorUnavailable("The block editor could not load.");
     return;
   }
-  // Blockly's own questions (deleting every block, or a variable still in
-  // use) are asked as the panel's are: in the page's one dialog, Cancel
-  // focused, rather than in Blockly's, where OK has the focus and a
-  // reflexive Enter deletes.
-  Blockly.dialog.setConfirm((message, callback) => {
-    ask.ask({ title: "Delete blocks?", text: message, yes: "Delete" }).then(callback);
-  });
+  askBlocklyQuestionsHere(blockly.Blockly);
   try {
-    programTab.attachEditor(new BlockEditor(byId("programWorkspace"), {
-      Blockly,
-      generator: javascript.javascriptGenerator,
-      storageKey: "rover.program",
-    }));
+    programTab.attachEditor(new BlockEditor(byId("programWorkspace"), { ...blockly, storageKey: "rover.program" }));
   } catch (err) {
     reportFault(err);
     programTab.editorUnavailable(`The block editor failed to start: ${err.message}`);
   }
 }
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startBlockEditor);
-else startBlockEditor();
+
+// Blockly's own questions (deleting every block, or a variable still in
+// use) are asked as the panel's are: in the page's one dialog, Cancel
+// focused, rather than in Blockly's, where OK has the focus and a reflexive
+// Enter deletes.
+export function askBlocklyQuestionsHere(Blockly: BlocklyApi["Blockly"]) {
+  Blockly.dialog.setConfirm((message, callback) => {
+    ask.ask({ title: "Delete blocks?", text: message, yes: "Delete" }).then(callback);
+  });
+}
+startBlockEditor();
 
 /* --- the simulator's word, in the Program console ------------------------ */
 
@@ -732,7 +758,7 @@ if (targets.simulator) {
 // The page's colours, picked under the gear (look.js has already put the
 // remembered look on <html>), in a popover that is not modal (see
 // joystick.html).
-const lookPicker = new LookPicker({ flavours: byId("flavourChoice"), themes: byId("lookChoice") });
+export const lookPicker = new LookPicker({ flavours: byId("flavourChoice"), themes: byId("lookChoice") });
 new Popover(byId("options"), byId("optionsPanel"));
 
 // Whatever took the look's colours as plain values when it was built takes
@@ -753,7 +779,7 @@ lookPicker.onChange(() => {
 // The rover stands itself down for an update, and ends one that anything
 // drives it during: a program left running would only end the update, so
 // starting one ends the program.
-const firmwareUpdate = new FirmwareUpdate({
+export const firmwareUpdate = new FirmwareUpdate({
   link,
   ui: {
     build: byId("firmwareBuild"),
@@ -791,8 +817,8 @@ firmwareUpdate.onStart(() => driver.endChecks());
 // (Driver.runChecks()), so that every way a held move is let go of lets go
 // of them; the rover ends them within a second of the last RUN_CHECKS.
 // They need what the settings need (firmware with the one has the other).
-let roverSettings = null;
-const checks = new Checks({ driver, ask, whyOff: () => (roverSettings ? roverSettings.whyOff() : RoverSettings.WHY_OFF.down) });
+export let roverSettings = null;
+export const checks = new Checks({ driver, ask, whyOff: () => (roverSettings ? roverSettings.whyOff() : RoverSettings.WHY_OFF.down) });
 roverSettings = new RoverSettings({
   link,
   checks,
@@ -823,7 +849,7 @@ roverSettings.target(targetSwitch.kind);
 // A drag on the scan's fan aims the sonar there, as the Aim slider does:
 // a setting, never a command, and only while the settings can be changed.
 scanView.onAim((deg) => roverSettings.aimAt(deg));
-const aimable = () => scanView.aimable(roverSettings.whyOff() === "");
+export const aimable = () => scanView.aimable(roverSettings.whyOff() === "");
 roverSettings.onChange(aimable);
 aimable();
 
@@ -833,7 +859,7 @@ aimable();
 // priority the rover reports, and this panel presses a drive control, the
 // rover refuses the panel's moves (Stop aside), and a line at the view's
 // top says why nothing moves.
-const heldBy = new HeldBy({
+export const heldBy = new HeldBy({
   element: byId("heldBy"),
   who: byId("heldByWho"),
   driver,
@@ -853,12 +879,12 @@ heldBy.target(targetSwitch.kind);
 // second, kept for the last 10 minutes (its log, its last 500 lines), in
 // a drawer under the scan that Log opens: the lines, filtered by whose they
 // are, and graphs of how the rover runs; Save downloads all of it.
-const roverHistory = new RoverHistory();
+export const roverHistory = new RoverHistory();
 link.onLog((frame) => roverHistory.addLine(frame));
 link.onTelemetry((data) => roverHistory.addTelemetry(data));
 link.onMetrics((frame) => roverHistory.addMetrics(frame));
 link.onSettings((frame) => roverHistory.addSettings(frame));
-const roverGraphs = new RoverGraphs({ history: roverHistory, box: byId("graphs") });
+export const roverGraphs = new RoverGraphs({ history: roverHistory, box: byId("graphs") });
 new RoverLog({
   history: roverHistory,
   graphs: roverGraphs,
@@ -905,14 +931,14 @@ new RoverLog({
 // 320 px phone ("short"), where Advanced whole is 15 px short. At 12 px
 // on a 375 px phone and on a phone on its side, its words were a size
 // under the first cell's (the critic's round 1).
-const cellsRow = document.querySelector(".cells");
-const firstCell = document.querySelector(".hcell.drives");
-const secondCell = document.querySelector(".hcell.hands");
+export const cellsRow = document.querySelector(".cells");
+export const firstCell = document.querySelector(".hcell.drives");
+export const secondCell = document.querySelector(".hcell.hands");
 // Whether a box holds what it holds: nothing past its content box, the
 // last control laid out included. scrollWidth alone missed a chip that ran
 // into the cell's padding and touched its outline (the reviewers' round
 // 2), and the popovers it hangs are out of the flow, so not counted.
-function runsPast(box) {
+export function runsPast(box) {
   if (box.scrollWidth > box.clientWidth) return true;
   const style = getComputedStyle(box);
   const end = box.getBoundingClientRect().left + box.clientWidth + (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.paddingRight) || 0);
@@ -922,10 +948,10 @@ function runsPast(box) {
   const rect = last.getBoundingClientRect();
   return rect.left + rect.width > end + 0.5;
 }
-const runsOver = () => runsPast(firstCell) || runsPast(secondCell) || cellsRow.scrollWidth > cellsRow.clientWidth;
+export const runsOver = () => runsPast(firstCell) || runsPast(secondCell) || cellsRow.scrollWidth > cellsRow.clientWidth;
 // The second cell first: where the two share a row, the first takes what
 // the second leaves.
-function fitTheTop() {
+export function fitTheTop() {
   cellsRow.dataset.fitting = "yes";
   firstCell.dataset.fit = "lamp";
   fitSteps(secondCell, ["words", "tight", "snug", "small", "short"], runsOver);
@@ -942,7 +968,7 @@ function fitTheTop() {
 // and as an alert comes or goes. Before the last step every word fits its
 // slot, which is as wide as the longest.
 // Its own lookups, not the consts above: markAlert() calls it, earlier.
-function sayChipWord() {
+export function sayChipWord() {
   const word = byId("linkState");
   const cut = chip.parentNode.dataset.fit === "lamp" && word.getBoundingClientRect().width > word.parentNode.getBoundingClientRect().width + 0.5;
   if (cut) chip.dataset.word = "cut";
@@ -953,7 +979,7 @@ link.onSay(sayChipWord);
 // 3: from the cells' left, it read as the first control's), below the
 // cells: the chip's place in them, which only the fit above moves, since
 // nothing before it changes width.
-function placeLinkPanel() {
+export function placeLinkPanel() {
   const x = chip.getBoundingClientRect().left - cellsRow.getBoundingClientRect().left;
   byId("linkPanel").style.setProperty("--chip-x", `${Math.max(0, Math.round(x))}px`);
 }
@@ -970,13 +996,13 @@ fitTheTop();
 // own), before a value is cut short, as each frame changes what it says: without its caption, a bare
 // "STOP" read like a button (the critic's round 3). One line, one height,
 // whatever it holds.
-const readoutsLine = document.querySelector(".readouts");
+export const readoutsLine = document.querySelector(".readouts");
 // Its values shrink to fit, cut short: the line overflows where one is. A
 // cell put out of sight (the chip's, past the first step) is 1 px wide, its
 // value not cut short but not shown: counted as cut, every line that let
 // the chip go let the captions go too.
-const cutShort = (line) => [...line.querySelectorAll("output")].some((value) => value.parentNode.getBoundingClientRect().width > 1 && value.scrollWidth > value.clientWidth);
-const fitReadouts = () => fitSteps(readoutsLine, ["words", "nochip", "small", "nophase", "bare"], cutShort);
+export const cutShort = (line) => [...line.querySelectorAll("output")].some((value) => value.parentNode.getBoundingClientRect().width > 1 && value.scrollWidth > value.clientWidth);
+export const fitReadouts = () => fitSteps(readoutsLine, ["words", "nochip", "small", "nophase", "bare"], cutShort);
 if (typeof ResizeObserver === "function") new ResizeObserver(fitReadouts).observe(readoutsLine);
 if (typeof MutationObserver === "function") {
   new MutationObserver(fitReadouts).observe(readoutsLine, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });

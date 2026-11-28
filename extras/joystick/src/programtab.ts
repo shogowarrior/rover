@@ -69,7 +69,11 @@
  * Nothing here sends to the rover: a program reaches it only through the
  * runner and the rover's Target.
  */
-class ProgramTab {
+
+import { Popover } from "./popover.ts";
+import { SCHEME_ADVANCED, SCHEME_NORMAL } from "./protocol.ts";
+import { dom, reportFault } from "./support.ts";
+export class ProgramTab {
   static RUN_LABELS = Object.freeze({ rover: "Run on rover", simulator: "Preview" });
   // Where the toolbar is narrow (program.css): Run gives way, never Stop
   // program, which alone read "Stop" beside the top's red Stop (the

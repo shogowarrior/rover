@@ -11,26 +11,25 @@
  * No DOM here: this file also loads in Node, for the tests.
  */
 
+import { MOVE_BACKWARD, MOVE_DIAGONAL135, MOVE_DIAGONAL225, MOVE_DIAGONAL315, MOVE_DIAGONAL45, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT, PIVOT_LEFT_BACKWARD, PIVOT_LEFT_FORWARD, PIVOT_RIGHT_BACKWARD, PIVOT_RIGHT_FORWARD, PIVOT_SIDEWAYS_BACKWARD_LEFT, PIVOT_SIDEWAYS_BACKWARD_RIGHT, PIVOT_SIDEWAYS_FORWARD_LEFT, PIVOT_SIDEWAYS_FORWARD_RIGHT, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE, SPEED_MAX } from "./protocol.ts";
+import { clamp, degrees } from "./support.ts";
+
 // In the page, support.js and protocol.js have already declared clamp() and
 // the move codes, and classic scripts share one scope. Node has no page:
 // there each is loaded onto the global object, where this file's bare names
 // find them, before anything below reads one.
-if (typeof module !== "undefined") {
-  if (typeof clamp === "undefined") Object.assign(globalThis, require("./support.js"));
-  if (typeof MOVE_FORWARD === "undefined") Object.assign(globalThis, require("./protocol.js"));
-}
 
 // Which family of motions a stick deflection selects: kinematics::StickFamily,
 // spelt as test/vectors/stick_moves.json spells it. TRANSLATE is the NORMAL
 // scheme's only family; the ADVANCED scheme adds the two pivot families.
-const FAMILY_TRANSLATE = "TRANSLATE";
-const FAMILY_PIVOT = "PIVOT";
-const FAMILY_PIVOT_SIDEWAYS = "PIVOT_SIDEWAYS";
-const FAMILIES = Object.freeze([FAMILY_TRANSLATE, FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS]);
+export const FAMILY_TRANSLATE = "TRANSLATE";
+export const FAMILY_PIVOT = "PIVOT";
+export const FAMILY_PIVOT_SIDEWAYS = "PIVOT_SIDEWAYS";
+export const FAMILIES = Object.freeze([FAMILY_TRANSLATE, FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS]);
 
 // Stick deflection angle in degrees, in [0, 360): 0 is right, 90 is up
 // (forward). yUp is positive when the stick is pushed away from the driver.
-function stickAngleDeg(x, yUp) {
+export function stickAngleDeg(x, yUp) {
   let angle = degrees(Math.atan2(yUp, x));
   if (angle < 0) angle += 360;
   return angle;
@@ -38,7 +37,7 @@ function stickAngleDeg(x, yUp) {
 
 // The move a deflected stick asks for. The caller rejects a centred stick
 // first: this always returns a motion.
-function moveForStick(x, yUp, family) {
+export function moveForStick(x, yUp, family) {
   // A pivot family has four motions, one per quadrant. Axis-aligned pushes
   // (x or yUp exactly 0) count as right and forward.
   const right = x >= 0;
@@ -84,7 +83,7 @@ function moveForStick(x, yUp, family) {
 //             which docs/mecanum.md warns are not bench-verified: how far one
 //             really swings depends on how the rollers slip and grip on the
 //             floor, which the simulator's ideal wheels leave out.
-const MOTIONS = Object.freeze([
+export const MOTIONS = Object.freeze([
   { move: MOVE_FORWARD, name: "MOVE_FORWARD", label: "Forward", short: "Fwd", glyph: "↑", family: FAMILY_TRANSLATE, advanced: false },
   { move: MOVE_BACKWARD, name: "MOVE_BACKWARD", label: "Backward", short: "Back", glyph: "↓", family: FAMILY_TRANSLATE, advanced: false },
   { move: MOVE_RIGHT, name: "MOVE_RIGHT", label: "Strafe right", short: "Right", glyph: "→", family: FAMILY_TRANSLATE, advanced: false },
@@ -107,30 +106,23 @@ const MOTIONS = Object.freeze([
 
 // The MOTIONS entry for a move code, or undefined for STOP,
 // RESUME_AUTONOMOUS and anything that is not a code.
-function motionFor(move) {
+export function motionFor(move) {
   return MOTIONS.find((motion) => motion.move === move);
 }
 
 // The MOTIONS entry for a move code's name (MOVE_FORWARD), as telemetry and
 // a block program spell it, or undefined for anything that is not a motion.
-function motionNamed(name) {
+export function motionNamed(name) {
   return MOTIONS.find((motion) => motion.name === name);
 }
 
 // The {move, speed} a program holds: a motion code, and a finite speed rounded
 // and kept within 0..SPEED_MAX. Anything else is a RangeError naming the
 // caller (the Driver's program(), the simulator's hold()).
-function heldMotion(caller, move, speed) {
+export function heldMotion(caller, move, speed) {
   if (!motionFor(move)) throw new RangeError(`${caller} takes a motion code, 1 to 18, not ${move}`);
   if (typeof speed !== "number" || !Number.isFinite(speed)) {
     throw new RangeError(`${caller} takes a speed, 0 to ${SPEED_MAX}, not ${speed}`);
   }
   return { move, speed: clamp(Math.round(speed), 0, SPEED_MAX) };
-}
-
-if (typeof module !== "undefined") {
-  module.exports = {
-    FAMILY_TRANSLATE, FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, FAMILIES,
-    moveForStick, MOTIONS, motionFor, motionNamed, heldMotion,
-  };
 }

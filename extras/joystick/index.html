@@ -12,11 +12,20 @@
   <link rel="stylesheet" href="css/program.css">
   <link rel="stylesheet" href="css/sim.css">
   <link rel="stylesheet" href="css/rover.css">
-  <!-- Here rather than with the other scripts: look.js puts the remembered
-       look on <html> as it runs, so the page is drawn in it from the first
-       paint, and it needs support.js's memory. -->
-  <script src="js/support.js"></script>
-  <script src="js/look.js"></script>
+  <!-- The remembered look on <html>, and the browser's bar in its case
+       colour, before the first paint: the module at the foot runs only once
+       the page is parsed. A classic script, which Vite leaves as it is; the
+       key is LookPicker.STORAGE_KEY, and LookPicker.restore() (src/look.ts)
+       checks the look again when the module runs, putting the default in
+       place of an id no look has. -->
+  <script>
+    try {
+      const look = localStorage.getItem("rover.look");
+      if (look) document.documentElement.setAttribute("data-look", look);
+      const colour = getComputedStyle(document.documentElement).getPropertyValue("--case").trim();
+      if (colour) document.querySelector('meta[name="theme-color"]').setAttribute("content", colour);
+    } catch {}
+  </script>
 </head>
 
 <body data-link="down">
@@ -505,8 +514,7 @@
           <p class="programHint" id="programHint" hidden>Drag blocks in from the toolbox, or start from an example in the File menu.</p>
           <div class="programOffline" id="programOffline" hidden>
             <strong>The block editor could not load.</strong>
-            <span>It loads Blockly from cdn.jsdelivr.net, so it needs the internet the first time.
-              Driving works without it.</span>
+            <span>Driving works without it.</span>
           </div>
         </div>
 
@@ -551,57 +559,8 @@
     </div>
   </dialog>
 
-  <!-- Classic scripts, run in this order and sharing one global scope:
-       Chrome refuses module scripts from file://, where this page is opened.
-       See js/app.js. -->
-  <script src="joy.js"></script>
-  <script src="js/protocol.js"></script>
-  <script src="js/mecanum.js"></script>
-
-  <script src="js/link.js"></script>
-  <script src="js/scan.js"></script>
-  <script src="js/readouts.js"></script>
-  <script src="js/drive.js"></script>
-  <script src="js/keys.js"></script>
-  <script src="js/scheme.js"></script>
-  <script src="js/autotoggle.js"></script>
-  <script src="js/family.js"></script>
-  <script src="js/tabs.js"></script>
-  <script src="js/ask.js"></script>
-  <script src="js/popover.js"></script>
-
-  <!-- The Program tab. Blockly is the page's one remote script, pinned and
-       checked against its hash. It is deferred: it runs after the page has
-       been parsed, so a slow or unreachable CDN never holds up driving, and
-       app.js builds the block editor only once it has run (or failed). -->
-  <script src="https://cdn.jsdelivr.net/npm/blockly@13.3.0/blockly.min.js" integrity="sha384-4Kv1r1k2t1Nx4aCrz2guWZY/uABIpOYzbdP6jumYusRZ0friDYW9iV1A06ULXjQm" crossorigin="anonymous" defer></script>
-  <script src="js/program.js"></script>
-  <script src="js/blocks.js"></script>
-  <script src="js/targetswitch.js"></script>
-  <script src="js/programtab.js"></script>
-
-  <!-- The simulator: a program's preview, and what the Drive tab's controls
-       drive on the Simulator target, drawn on whichever tab shows and sent
-       nowhere. Without these two, the target switch offers only the rover,
-       and hides. -->
-  <script src="js/sim.js"></script>
-  <script src="js/simview.js"></script>
-
-  <!-- A firmware update over the link, in the Options popover. -->
-  <script src="js/md5.js"></script>
-  <script src="js/firmware.js"></script>
-
-  <!-- The rover's settings and checks, in the Options popover; who has
-       control; its log and graphs, under the scan. -->
-  <script src="js/checks.js"></script>
-  <script src="js/roversettings.js"></script>
-  <script src="js/heldby.js"></script>
-  <script src="js/history.js"></script>
-  <script src="js/graphs.js"></script>
-  <script src="js/roverlog.js"></script>
-
-  <!-- The composition root, after every part it builds. -->
-  <script src="js/app.js"></script>
+  <!-- Every script the panel runs, built into the page (src/main.ts). -->
+  <script type="module" src="./src/main.ts"></script>
 </body>
 
 </html>

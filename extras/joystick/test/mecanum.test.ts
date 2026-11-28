@@ -2,11 +2,10 @@
 // test/vectors/stick_moves.json, the file test/test_kinematics checks
 // kinematics::moveForStick against, and the motion table against
 // src/MoveCodes.h.
-"use strict";
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const mecanum = require("../js/mecanum.js");
-const { vectors, CODES, NAMES } = require("./firmware.js");
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import * as mecanum from "../src/mecanum.ts";
+import { vectors, CODES, NAMES } from "./firmware.ts";
 
 const VECTORS = vectors("stick_moves.json");
 

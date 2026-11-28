@@ -24,7 +24,9 @@
  * Choosing is all it does. What a switch must stop (a program running on the
  * target left behind, and every held control) is app.js's to wire.
  */
-class TargetSwitch {
+
+import { Listeners, labelSegment, memory, pressSegment, segment } from "./support.ts";
+export class TargetSwitch {
   static LABELS = Object.freeze({ rover: "Rover", simulator: "Simulator" });
   // Where its cell is narrow (panel.css): the word it shows instead.
   static SHORT = Object.freeze({ simulator: "Sim" });
