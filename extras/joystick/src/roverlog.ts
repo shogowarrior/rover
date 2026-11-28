@@ -42,11 +42,11 @@
 import type { RoverGraphs } from "./graphs.ts";
 import { RoverHistory } from "./history.ts";
 import type { Stamped } from "./history.ts";
-import type { LogFrame } from "./protocol.ts";
+import type { LogFrame, Source } from "./protocol.ts";
 import { dom, labelSegment, pressSegment, segment } from "./support.ts";
 
 // The drawer's elements, by name (see the header).
-export interface RoverLogUi {
+interface RoverLogUi {
   toggle: HTMLElement;
   badge: HTMLElement;
   drawer: HTMLElement;
@@ -60,7 +60,7 @@ export interface RoverLogUi {
   graphs: HTMLElement;
 }
 
-export interface RoverLogOptions {
+interface RoverLogOptions {
   history: RoverHistory;
   graphs: RoverGraphs;
   ui: RoverLogUi;
@@ -74,8 +74,9 @@ export class RoverLog {
     Object.freeze({ value: "WIFI", word: "WiFi", hint: "WiFi's lines alone: this panel's, and any other WiFi client's." }),
     Object.freeze({ value: "ROVER", word: "Rover", hint: "The rover's own lines alone: boot, checks, sensors, exploring." }),
   ]);
-  // Who each line is, as the drawer names them.
-  static SOURCES: Readonly<Record<string, string>> = Object.freeze({ USB: "USB", PAD: "Pad", WIFI: "WiFi", ROVER: "Rover" });
+  // Who each line is, as the drawer names them, looked up by a line's
+  // "src", which may name one these do not.
+  static SOURCES: Readonly<Partial<Record<string, string>>> = Object.freeze({ USB: "USB", PAD: "Pad", WIFI: "WiFi", ROVER: "Rover" } satisfies Record<Source, string>);
   static PANES = Object.freeze([
     Object.freeze({ value: "lines", word: "Log", hint: "The rover's log." }),
     Object.freeze({ value: "graphs", word: "Graphs", hint: "The rover's loop rate, free heap, WiFi signal, chip temperature and front distance, over the last 10 minutes." }),

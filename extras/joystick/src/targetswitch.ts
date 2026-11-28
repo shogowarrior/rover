@@ -25,6 +25,7 @@
  * target left behind, and every held control) is app.ts's to wire.
  */
 
+import type { TargetKind } from "./program.ts";
 import { Listeners, labelSegment, memory, pressSegment, segment } from "./support.ts";
 
 // Target is what the page's registry holds for each kind (program.ts's
@@ -37,13 +38,15 @@ export interface TargetSwitchOptions<Target> {
 }
 
 export class TargetSwitch<Target> {
-  static LABELS: Readonly<Record<string, string>> = Object.freeze({ rover: "Rover", simulator: "Simulator" });
+  // Keyed by the kinds the page registers; a kind these do not name shows
+  // its kind as its word.
+  static LABELS: Readonly<Partial<Record<string, string>>> = Object.freeze({ rover: "Rover", simulator: "Simulator" } satisfies Record<TargetKind, string>);
   // Where its cell is narrow (panel.css): the word it shows instead.
-  static SHORT: Readonly<Record<string, string>> = Object.freeze({ simulator: "Sim" });
-  static HINTS: Readonly<Record<string, string>> = Object.freeze({
+  static SHORT: Readonly<Partial<Record<string, string>>> = Object.freeze({ simulator: "Sim" } satisfies Partial<Record<TargetKind, string>>);
+  static HINTS: Readonly<Partial<Record<string, string>>> = Object.freeze({
     rover: "Rover: the controls drive the rover, and programs run on it.",
     simulator: "Simulator: the controls drive a simulated rover, and programs preview on it. Nothing goes to the rover but Stop.",
-  });
+  } satisfies Record<TargetKind, string>);
 
   #targets: Record<string, Target>;
   #storageKey: string;
@@ -60,9 +63,9 @@ export class TargetSwitch<Target> {
     this.#kind = remembered !== null && kinds.includes(remembered) ? remembered : kinds[0];
     for (const kind of kinds) {
       const button = labelSegment(segment(group, () => this.#choose(kind)), {
-        word: TargetSwitch.LABELS[kind] || kind,
-        short: TargetSwitch.SHORT[kind] || null,
-        hint: TargetSwitch.HINTS[kind] || "",
+        word: TargetSwitch.LABELS[kind] ?? kind,
+        short: TargetSwitch.SHORT[kind] ?? null,
+        hint: TargetSwitch.HINTS[kind] ?? "",
       });
       this.#segments.set(kind, button);
     }

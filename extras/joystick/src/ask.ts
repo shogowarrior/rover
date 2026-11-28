@@ -26,7 +26,7 @@
  * once; and the desktop app's browser pane dismisses native dialogs unseen,
  * so a question asked there was answered no before anyone read it.
  */
-export interface AskDialogOptions {
+interface AskDialogOptions {
   dialog: HTMLDialogElement;
   text: HTMLElement;
   yes: HTMLButtonElement;

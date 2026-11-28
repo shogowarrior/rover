@@ -73,7 +73,7 @@
 import type { AskDialog } from "./ask.ts";
 import type { BlockEditor, RoverExample } from "./blocks.ts";
 import { Popover } from "./popover.ts";
-import type { ProgramRunner, RunState, RunStateDetail, Target } from "./program.ts";
+import type { ProgramRunner, RunEnd, RunState, RunStateDetail, Target, TargetKind } from "./program.ts";
 import { SCHEME_ADVANCED, SCHEME_NORMAL } from "./protocol.ts";
 import { dom, reportFault } from "./support.ts";
 
@@ -132,7 +132,7 @@ interface ConsoleStatus extends ConsoleLine {
 interface ProgramTabTitles {
   menu: string;
   example: string;
-  run: Readonly<Record<string, string>>;
+  run: Readonly<Partial<Record<string, string>>>;
   running: string;
   view: { shown: string; hidden: string };
   import: string;
@@ -145,11 +145,13 @@ interface ProgramTabTitles {
 }
 
 export class ProgramTab {
-  static RUN_LABELS: Readonly<Record<string, string>> = Object.freeze({ rover: "Run on rover", simulator: "Preview" });
+  // Keyed by the kinds the page registers; the switch's kind is a string,
+  // and one these do not name falls back to words of its own.
+  static RUN_LABELS: Readonly<Partial<Record<string, string>>> = Object.freeze({ rover: "Run on rover", simulator: "Preview" } satisfies Record<TargetKind, string>);
   // Where the toolbar is narrow (program.css): Run gives way, never Stop
   // program, which alone read "Stop" beside the top's red Stop (the
   // review's phones 6). Run's title names the target either way.
-  static RUN_SHORT: Readonly<Record<string, string>> = Object.freeze({ rover: "Run", simulator: "Preview" });
+  static RUN_SHORT: Readonly<Partial<Record<string, string>>> = Object.freeze({ rover: "Run", simulator: "Preview" } satisfies Record<TargetKind, string>);
   // An empty editor: the console's line says only that, the reason Run is
   // off; the advice is the editor's own placeholder, said once (the
   // critic's round 2: the same advice three times). Run's title says both.
@@ -161,7 +163,7 @@ export class ProgramTab {
   static TITLES: Readonly<ProgramTabTitles> = Object.freeze({
     menu: "The examples, Import, Export and Clear",
     example: "Load this example into the editor",
-    run: { rover: "Run the program on the rover", simulator: "Preview the program on the simulator" },
+    run: { rover: "Run the program on the rover", simulator: "Preview the program on the simulator" } satisfies Record<TargetKind, string>,
     running: "A program is running: Stop program ends it",
     view: {
       shown: "View: hide the scan, or the simulated room, and give the editor its room",
@@ -362,13 +364,15 @@ export class ProgramTab {
 
   #onRunnerState(state: RunState, { kind, outcome, reason, own }: RunStateDetail): void {
     if (state === "idle" && outcome) {
-      const outcomes: Record<string, ConsoleLine> = {
+      // A refused run never started, so the runner never reports one
+      // here; should it, the console says nothing of it.
+      const outcomes: Partial<Record<RunEnd["outcome"], ConsoleLine>> = {
         done: { tone: "done", text: `Done on the ${kind}.` },
         // The operator's own Stop program: what they asked for, no warning.
         stopped: own ? { tone: "ended", text: "Stopped." } : { tone: "stopped", text: `Stopped: ${reason}` },
         failed: { tone: "failed", text: `Error: ${reason}` },
       };
-      this.#outcome = outcomes[outcome];
+      this.#outcome = outcomes[outcome] ?? null;
     } else {
       this.#outcome = null;
     }
@@ -461,10 +465,10 @@ export class ProgramTab {
     const editor = this.#editor;
 
     const empty = Boolean(editor && editor.empty);
-    ui.runLabel.textContent = ProgramTab.RUN_LABELS[kind] || `Run on ${kind}`;
-    if (ui.runShort) ui.runShort.textContent = ProgramTab.RUN_SHORT[kind] || "Run";
+    ui.runLabel.textContent = ProgramTab.RUN_LABELS[kind] ?? `Run on ${kind}`;
+    if (ui.runShort) ui.runShort.textContent = ProgramTab.RUN_SHORT[kind] ?? "Run";
     ui.run.disabled = !editor || empty || !idle || !readiness.ok;
-    ui.run.title = !editor ? this.#editorWhy : !idle ? ProgramTab.TITLES.running : !readiness.ok ? readiness.why : empty ? ProgramTab.EMPTY_TITLE : ProgramTab.TITLES.run[kind] || "";
+    ui.run.title = !editor ? this.#editorWhy : !idle ? ProgramTab.TITLES.running : !readiness.ok ? readiness.why : empty ? ProgramTab.EMPTY_TITLE : ProgramTab.TITLES.run[kind] ?? "";
     ui.stop.disabled = state !== "running";
 
     // Without an editor no item can act, so neither can the menu. With one,

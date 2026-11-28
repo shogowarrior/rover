@@ -82,8 +82,8 @@ export interface KeyboardOptions {
 
 export class Keyboard {
   // The drive keys, as drive.py's KEYS has them (test/keys.test.ts reads
-  // that file to check).
-  static DRIVE: Readonly<Record<string, number>> = Object.freeze({
+  // that file to check), looked up by whatever key was pressed.
+  static DRIVE: Readonly<Partial<Record<string, number>>> = Object.freeze({
     w: MOVE_FORWARD,
     s: MOVE_BACKWARD,
     a: MOVE_LEFT,
@@ -127,6 +127,7 @@ export class Keyboard {
     }
     if (event.defaultPrevented || event.isComposing || !this.#ours(event)) return;
     const key = String(event.key).toLowerCase();
+    const move = Keyboard.DRIVE[key];
     if (key === " ") {
       event.preventDefault();
       if (!event.repeat) stop.click();
@@ -134,8 +135,8 @@ export class Keyboard {
       if (!event.repeat) auto.click();
     } else if (driveTab.hidden) {
       // Nothing more off the Drive tab.
-    } else if (key in Keyboard.DRIVE) {
-      if (!event.repeat) driver.holdKey(Keyboard.#where(event), Keyboard.DRIVE[key]);
+    } else if (move !== undefined) {
+      if (!event.repeat) driver.holdKey(Keyboard.#where(event), move);
     } else if (Keyboard.SLOWER.includes(key) || Keyboard.FASTER.includes(key)) {
       const step = Keyboard.FASTER.includes(key) ? Keyboard.SPEED_STEP : -Keyboard.SPEED_STEP;
       const before = speed.value;

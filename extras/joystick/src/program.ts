@@ -4,35 +4,16 @@
  *
  * A program is an async function of one argument, api (see #api below), and
  * that is all it can reach. The Program tab's blocks compile to one
- * (blocks.ts); the tests write them by hand. Nothing here knows about Blockly,
- * the DOM, the Driver or the Link, so this file also loads in Node.
+ * (blocks.ts); the tests write them by hand.
  *
  * A Target is what a program drives: the rover, or the simulator a preview
- * runs on (sim.ts). Both have this shape:
+ * runs on (sim.ts). The Target interface below says what each must do.
  *
- *   kind               "rover" or "simulator".
- *   ready()            {ok, why, brief}: whether a program may start on it
- *                      now, and if not, why not, in words for the operator;
- *                      brief, where given, says it in a few words, for the
- *                      Program tab's one-line console on a phone.
- *   hold(move, speed)  drive this motion until it is changed or released. move
- *                      is a motion code from protocol.ts, speed 0..SPEED_MAX.
- *   release()          stop what the program is driving, and nothing else.
- *   stop()             the "stop" block: stop, even a rover that is exploring.
- *   explore()          the "start exploring" block.
- *   telemetry()        {data, fresh}: the latest telemetry object, with the
- *                      rover's own keys (src/Protocol.cpp writes them), or
- *                      null; fresh is false once the source cannot be trusted.
- *   onTelemetry(fn)    fn(data) on each new frame: every 500 ms of the target's
- *                      own time.
- *   onLost(fn)         fn(reason) when the target can no longer be trusted to
- *                      follow the program.
- *   sleep(ms, signal)  a Promise that resolves after ms of the target's own
- *                      time, and rejects when the AbortSignal aborts.
- *   Every on...(fn) returns a function that unsubscribes fn.
- *
- * It imports only what it reads (mecanum.ts, protocol.ts, support.ts), none of
- * which needs a page, so in Node it loads as a module like any other.
+ * Nothing here touches Blockly or the DOM, and RoverTarget reaches the
+ * Driver and the Link only through the two narrow interfaces it declares,
+ * so this file also loads in Node. What it runs comes from mecanum.ts,
+ * protocol.ts and support.ts alone, none of which needs a page; link.ts
+ * gives it only a type, which the build erases.
  */
 
 import { motionFor } from "./mecanum.ts";
@@ -42,24 +23,47 @@ import type { LinkState } from "./link.ts";
 import type { Telemetry } from "./protocol.ts";
 
 // Whether a program may start on a target now; brief, where given, says why
-// not in a few words.
+// not in a few words, for the Program tab's one-line console on a phone.
 export interface TargetReady {
   ok: boolean;
   why: string;
   brief?: string;
 }
 
-// What a program drives (the header above): the rover, or the simulator.
+// The kinds of Target the page registers (app.ts's targets), which the
+// target switch and the Program tab name. A Target's kind stays a string:
+// a registry may hold another, which the switch and the tab then name by
+// its kind alone.
+export type TargetKind = "rover" | "simulator";
+
+// What a program drives: the rover, or the simulator. Every on...(fn)
+// returns a function that unsubscribes fn.
 export interface Target {
+  // "rover" or "simulator".
   readonly kind: string;
+  // Whether a program may start on it now, and if not, why not, in words
+  // for the operator.
   ready(): TargetReady;
+  // Drive this motion until it is changed or released: move is a motion
+  // code from protocol.ts, speed 0..SPEED_MAX.
   hold(move: number, speed: number): void;
+  // Stop what the program is driving, and nothing else.
   release(): void;
+  // The "stop" block: stop, even a rover that is exploring.
   stop(): void;
+  // The "start exploring" block.
   explore(): void;
+  // The latest telemetry, with the rover's own keys (src/Protocol.cpp
+  // writes them), or null; fresh is false once the source cannot be
+  // trusted.
   telemetry(): { data: Telemetry | null; fresh: boolean };
+  // fn(data) on each new frame: every 500 ms of the target's own time.
   onTelemetry(fn: (data: Telemetry) => void): () => void;
+  // fn(reason) when the target can no longer be trusted to follow the
+  // program.
   onLost(fn: (reason: string) => void): () => void;
+  // Resolves after ms of the target's own time, and rejects when signal
+  // aborts.
   sleep(ms: number, signal?: AbortSignal | null): Promise<void>;
 }
 
@@ -605,8 +609,11 @@ export interface RoverTargetLink {
 }
 
 export class RoverTarget implements Target {
-  // The Driver's stand-down reasons, as the console says them.
-  static LOST: Readonly<Record<string, string>> = Object.freeze({
+  // The Driver's stand-down reasons, as the console says them. A reason
+  // reaches RoverTarget as a string (RoverTargetDriver), and one not named
+  // here ("target" and "tab", which never meet a program running on the
+  // rover) is said in words of its own.
+  static LOST: Readonly<Partial<Record<string, string>>> = Object.freeze({
     blur: "the panel's window lost focus.",
     hidden: "the page was hidden.",
     pagehide: "the page was closed.",
@@ -618,7 +625,7 @@ export class RoverTarget implements Target {
     checks: "the rover's checks were started.",
   });
 
-  static NOT_READY: Readonly<Record<string, string>> = Object.freeze({
+  static NOT_READY: Readonly<Record<Exclude<LinkState, "up">, string>> = Object.freeze({
     down: "Connect to the rover to run a program on it.",
     connecting: "Waiting for the rover to answer.",
     stale: "The rover has stopped sending telemetry.",
@@ -627,7 +634,7 @@ export class RoverTarget implements Target {
   // The same in a few words, for the console's one line: whole, a phone
   // cut "Connect to the rover..." to "Connect t..." beside its Connect
   // button (the review's phones 0). Run's title keeps the whole reason.
-  static NOT_READY_BRIEF: Readonly<Record<string, string>> = Object.freeze({
+  static NOT_READY_BRIEF: Readonly<Record<Exclude<LinkState, "up">, string>> = Object.freeze({
     down: "Not connected.",
     connecting: "Connecting…",
     stale: "No telemetry.",
@@ -653,7 +660,7 @@ export class RoverTarget implements Target {
     });
 
     driver.onStandDown((reason) => {
-      this.#lostListeners.emit(RoverTarget.LOST[reason] || `the panel stood down (${reason}).`);
+      this.#lostListeners.emit(RoverTarget.LOST[reason] ?? `the panel stood down (${reason}).`);
     });
     // Stop and Autonomous raise this just before their own stand-down, whose
     // reason says more. Waiting one microtask lets that reason be the one the
@@ -671,8 +678,9 @@ export class RoverTarget implements Target {
   ready(): TargetReady {
     const state = this.#link.state;
     if (state === "up") return { ok: true, why: "" };
-    const key = String(state);
-    return { ok: false, why: RoverTarget.NOT_READY[key] || "The rover is not connected.", brief: RoverTarget.NOT_READY_BRIEF[key] || "Not connected." };
+    // A Link that has not yet said a state (null) is not connected either.
+    if (state === null) return { ok: false, why: "The rover is not connected.", brief: "Not connected." };
+    return { ok: false, why: RoverTarget.NOT_READY[state], brief: RoverTarget.NOT_READY_BRIEF[state] };
   }
 
   hold(move: number, speed: number): void {

@@ -44,9 +44,9 @@ export interface Stamped<Frame> {
   frame: Frame;
 }
 
-export type SampleKind = "telemetry" | "metrics";
+type SampleKind = "telemetry" | "metrics";
 
-export interface HistoryOptions {
+interface HistoryOptions {
   clock?: () => number;
 }
 

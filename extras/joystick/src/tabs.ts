@@ -22,9 +22,9 @@
  * element it started on.
  */
 
-import { Listeners, memory } from "./support.ts";
+import { Listeners, byId, memory } from "./support.ts";
 
-export interface TabsOptions {
+interface TabsOptions {
   storageKey: string;
 }
 
@@ -84,6 +84,8 @@ export class Tabs {
   }
 
   static #panelOf(tab: HTMLElement): HTMLElement {
-    return document.getElementById(tab.getAttribute("aria-controls") as string) as HTMLElement;
+    const id = tab.getAttribute("aria-controls");
+    if (id === null) throw new Error(`tab #${tab.id} names no panel (aria-controls)`);
+    return byId(id);
   }
 }

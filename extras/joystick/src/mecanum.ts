@@ -14,10 +14,6 @@
 import { MOVE_BACKWARD, MOVE_DIAGONAL135, MOVE_DIAGONAL225, MOVE_DIAGONAL315, MOVE_DIAGONAL45, MOVE_FORWARD, MOVE_LEFT, MOVE_RIGHT, PIVOT_LEFT_BACKWARD, PIVOT_LEFT_FORWARD, PIVOT_RIGHT_BACKWARD, PIVOT_RIGHT_FORWARD, PIVOT_SIDEWAYS_BACKWARD_LEFT, PIVOT_SIDEWAYS_BACKWARD_RIGHT, PIVOT_SIDEWAYS_FORWARD_LEFT, PIVOT_SIDEWAYS_FORWARD_RIGHT, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE, SPEED_MAX } from "./protocol.ts";
 import { clamp, degrees } from "./support.ts";
 
-// clamp() and the move codes are support.ts's and protocol.ts's, imported
-// above: the panel is modules, in the page and in Node alike, and this
-// file's names find nothing it does not import.
-
 // Which family of motions a stick deflection selects: kinematics::StickFamily,
 // spelt as test/vectors/stick_moves.json spells it. TRANSLATE is the NORMAL
 // scheme's only family; the ADVANCED scheme adds the two pivot families.
@@ -29,7 +25,7 @@ export const FAMILIES: readonly Family[] = Object.freeze([FAMILY_TRANSLATE, FAMI
 
 // Stick deflection angle in degrees, in [0, 360): 0 is right, 90 is up
 // (forward). yUp is positive when the stick is pushed away from the driver.
-export function stickAngleDeg(x: number, yUp: number): number {
+function stickAngleDeg(x: number, yUp: number): number {
   let angle = degrees(Math.atan2(yUp, x));
   if (angle < 0) angle += 360;
   return angle;

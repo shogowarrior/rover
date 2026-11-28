@@ -60,7 +60,7 @@
 import type { Checks } from "./checks.ts";
 import type { Link, LinkState } from "./link.ts";
 import { AIM_MAX_DEG, SONAR_MODES, TELEMETRY_MS } from "./protocol.ts";
-import type { SettingsFrame, Source, Telemetry } from "./protocol.ts";
+import type { PadState, SettingsFrame, Source, Telemetry } from "./protocol.ts";
 import { Listeners, clamp, dom, labelSegment, pressSegment, reportFault, segment } from "./support.ts";
 import type { Timer } from "./support.ts";
 
@@ -139,13 +139,15 @@ export class RoverSettings {
     PAD: "the PS3 pad",
     WIFI: "this panel, and any other WiFi client",
   });
-  // The pad, as telemetry reports it; ABSENT for a build without one.
-  static PAD_SAYS: Readonly<Record<string, string>> = Object.freeze({
+  // The pad, as telemetry reports it under "pad", which may name a state
+  // these do not: that says nothing.
+  static PAD_SAYS: Readonly<Partial<Record<string, string>>> = Object.freeze({
     CONNECTED: "Connected.",
     WAITING: "Waiting for the pad to connect.",
     OFF: "Off: it does not drive; Cross still stops.",
-    ABSENT: "This build has no pad.",
-  });
+  } satisfies Record<PadState, string>);
+  // A build without a pad, whose telemetry has no "pad".
+  static PAD_ABSENT = "This build has no pad.";
 
   static WHY_OFF = Object.freeze({
     simulator: "The simulator is the target: these are the rover's settings. Switch to Rover to change them.",
@@ -170,7 +172,7 @@ export class RoverSettings {
   #state: LinkState | null = null; // the link's
   #pending: { [F in Field]?: Pending<ShownSettings[F]> } = {}; // field -> { value, timer }
   #aimWanted: number | null = null; // the aim to send next, or null
-  #aimTimer: Timer | null = null;
+  #aimTimer: Timer | undefined = undefined;
   #aimSentAt = -Infinity;
   #listeners = new Listeners();
 
@@ -273,7 +275,7 @@ export class RoverSettings {
   aimAt(deg: number): boolean {
     if (this.whyOff() || !Number.isFinite(deg)) return false;
     this.#aimWanted = Math.round(clamp(deg, -AIM_MAX_DEG, AIM_MAX_DEG));
-    if (this.#aimTimer === null) {
+    if (this.#aimTimer === undefined) {
       const wait = RoverSettings.AIM_SEND_MS - (performance.now() - this.#aimSentAt);
       if (wait <= 0) {
         this.#sendAim();
@@ -319,7 +321,7 @@ export class RoverSettings {
   // It renders whether it sends or not: the slider, left alone while the
   // aim waited, then shows the aim now pending, or the rover's.
   #sendAim(): void {
-    this.#aimTimer = null;
+    this.#aimTimer = undefined;
     const aim = this.#aimWanted;
     this.#aimWanted = null;
     if (aim === null || this.whyOff()) return;
@@ -371,8 +373,8 @@ export class RoverSettings {
 
   #settleAll(): void {
     for (const field of Object.keys(this.#pending) as Field[]) this.#settle(field);
-    clearTimeout(this.#aimTimer ?? undefined);
-    this.#aimTimer = null;
+    clearTimeout(this.#aimTimer);
+    this.#aimTimer = undefined;
     this.#aimWanted = null;
   }
 
@@ -427,7 +429,7 @@ export class RoverSettings {
     // marked so. While an aim waits to go, the slider is left where the
     // thumb has it, and its words say that aim.
     const aimPending = this.#pending.aim;
-    const waiting = this.#aimWanted !== null || this.#aimTimer !== null;
+    const waiting = this.#aimWanted !== null || this.#aimTimer !== undefined;
     const aiming = shown !== null && (shown.sonar === "AIM" || (this.#pending.sonar && this.#pending.sonar.value === "AIM"));
     ui.aimRow.hidden = !aiming;
     const aim = this.#aimWanted !== null ? this.#aimWanted : aimPending ? aimPending.value : shown ? shown.aim : 0;
@@ -440,8 +442,8 @@ export class RoverSettings {
     else delete ui.aimRow.dataset.pending;
 
     ui.padState.textContent = this.#pad === undefined
-      ? RoverSettings.PAD_SAYS.ABSENT
-      : this.#pad === null ? "" : RoverSettings.PAD_SAYS[this.#pad] || "";
+      ? RoverSettings.PAD_ABSENT
+      : this.#pad === null ? "" : RoverSettings.PAD_SAYS[this.#pad] ?? "";
 
     // The order asked for while it is pending, dashed: an arrow moves a row
     // from that order (#move), so it names what it moves.

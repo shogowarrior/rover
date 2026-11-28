@@ -33,7 +33,7 @@
  *   holder            the controller the line names, or null while hidden.
  */
 
-import type { Telemetry } from "./protocol.ts";
+import type { Source, Telemetry } from "./protocol.ts";
 import { CONTROL_HOLD_MS, SOURCES } from "./protocol.ts";
 import type { Timer } from "./support.ts";
 
@@ -52,7 +52,9 @@ export interface HeldByOptions {
 }
 
 export class HeldBy {
-  static NAMES: Readonly<Record<string, string>> = Object.freeze({ PAD: "The pad", USB: "The USB console" });
+  // The controllers that can rank above WiFi, looked up by telemetry's
+  // "control", which may name any.
+  static NAMES: Readonly<Partial<Record<string, string>>> = Object.freeze({ PAD: "The pad", USB: "The USB console" } satisfies Record<Exclude<Source, "WIFI" | "ROVER">, string>);
 
   #element: HTMLElement;
   #who: HTMLElement;
@@ -62,7 +64,7 @@ export class HeldBy {
   #live = false;
   #target = "rover";
   #activeAt = -Infinity; // when this panel last drove or was pressed
-  #timer: Timer | null = null;
+  #timer: Timer | undefined = undefined;
 
   constructor({ element, who, driver, priority }: HeldByOptions) {
     this.#element = element;
@@ -97,8 +99,8 @@ export class HeldBy {
   }
 
   #say(): void {
-    clearTimeout(this.#timer ?? undefined);
-    this.#timer = null;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
     const name = this.#control !== null && this.#aboveWifi(this.#control) ? HeldBy.NAMES[this.#control] : undefined;
     const now = performance.now();
     if (this.#driver.driving !== null || this.#driver.checking) this.#activeAt = now;

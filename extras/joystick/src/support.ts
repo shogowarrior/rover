@@ -158,7 +158,7 @@ export function pressSegment<K>(buttons: Iterable<readonly [K, Element]>, presse
   for (const [key, button] of buttons) button.setAttribute("aria-pressed", String(key === pressed));
 }
 
-export interface SegmentLabel {
+interface SegmentLabel {
   word: string;
   short?: string | null;
   hint: string;
