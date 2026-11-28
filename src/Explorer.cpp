@@ -233,7 +233,7 @@ Explorer::Motion Explorer::decide(uint32_t now) {
   }
   // Committed before the backoff: the turn after it reads the direction.
   const int direction = commitTurnDirection();
-  if (distanceCm(FRONT) < params.minTurnClearCm && episode.reverseBudgetMs > 0) {
+  if (nearestAheadCm() < params.minTurnClearCm && episode.reverseBudgetMs > 0) {
     return startBackoff(now, "too close to turn");
   }
   return turnOrSidestep(now, direction, 0, true, "the path is blocked");
@@ -612,6 +612,13 @@ bool Explorer::pathBlocked(float limitCm) const {
   return false;
 }
 
+// The nearest reading at the same points: what a turn's first step meets.
+float Explorer::nearestAheadCm() const {
+  float nearest = kinematics::DISTANCE_FAR_CM;
+  for (int point = pointOf(LEFT) + 1; point < pointOf(RIGHT); point++) nearest = fminf(nearest, scan.cm[point]);
+  return nearest;
+}
+
 float Explorer::lateralCm(Bearing bearing) const {
   return lateralOf(angleOf(bearing), distanceCm(bearing));
 }
@@ -632,16 +639,26 @@ int Explorer::commitTurnDirection() {
   return episode.committedDirection;
 }
 
-// +1 to turn left, -1 to turn right: whichever side has more open space, by
-// the mean of every point's reading that side of straight ahead. Distances
-// are capped so one far reading cannot outvote a nearer wall.
+// +1 to turn left, -1 to turn right. Toward the side whose nearest opening
+// (a reading beyond goCm, what the turn waits to see ahead) is nearer
+// straight ahead, so the turn is shorter, however open the other side is
+// further round. Where both open as near, or neither opens, toward the side
+// more open on average, each reading capped so that one far echo cannot
+// outvote a nearer wall.
 int Explorer::chooseTurnDirection() {
   const float cap = params.turnCompareCapCm;
   const int front = pointOf(FRONT);  // also how many points lie each side
+  int leftOpening = front + 1;       // points out from the front; past the sweep: none
+  int rightOpening = front + 1;
   float leftMinusRight = 0;
   for (int i = 1; i <= front; i++) {
-    leftMinusRight += fminf(scan.cm[front - i], cap) - fminf(scan.cm[front + i], cap);
+    const float left = scan.cm[front - i];
+    const float right = scan.cm[front + i];
+    if (leftOpening > front && left > params.goCm) leftOpening = i;
+    if (rightOpening > front && right > params.goCm) rightOpening = i;
+    leftMinusRight += fminf(left, cap) - fminf(right, cap);
   }
+  if (leftOpening != rightOpening) return leftOpening < rightOpening ? +1 : -1;
   const float meanDifference = leftMinusRight / front;
   if (fabsf(meanDifference) < params.turnTieCm) return alternateDirection();
   return meanDifference > 0 ? +1 : -1;

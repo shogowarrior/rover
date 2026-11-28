@@ -591,15 +591,31 @@ void test_turns_toward_the_more_open_side(void) {
   TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, right.firstMotion());
 }
 
-// Choosing a side, each reading counts for at most turnCompareCapCm.
-// Uncapped, one far echo on the left (400 cm) would outweigh a wall 20 cm
-// away at front-left, and turn the rover toward that wall, away from a right
-// side open for a metre.
-void test_one_far_reading_cannot_outvote_a_nearer_wall(void) {
+// The side whose nearest opening (a reading beyond goCm) is nearer straight
+// ahead wins, however open the other side is further round: the turn to a
+// clear front is shorter. Here the left opens wide from 50 degrees round, but
+// only past a wall 20 cm off at 35; the right opens at 35. By the mean of
+// their readings, the left would win.
+void test_turns_toward_the_nearer_opening(void) {
   Harness h;
   h.scanner.setArc(60, 120, 30.0f);    // blocked ahead
-  h.scanner.setArc(0, 28, 400.0f);     // left: far
-  h.scanner.setArc(29, 59, 20.0f);     // front-left: a wall, at 35 and 53 degrees
+  h.scanner.setArc(0, 40, 400.0f);     // left, from 50 degrees round: far
+  h.scanner.setArc(41, 59, 20.0f);     // front-left: a wall
+  h.scanner.setArc(121, 180, 100.0f);  // the right: open
+  h.run(3000);
+  TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, h.firstMotion());
+}
+
+// Where both sides open as near (at 35 degrees, here), each reading counts
+// for at most turnCompareCapCm. Uncapped, one far echo on the left (400 cm
+// at 70) would outweigh a box 20 cm off at 53, and turn the rover toward it,
+// away from a right side open for a metre.
+void test_one_far_reading_cannot_outvote_a_nearer_wall(void) {
+  Harness h;
+  h.scanner.setArc(60, 120, 30.0f);    // blocked ahead, +-18 degrees too
+  h.scanner.setArc(0, 28, 400.0f);     // +70: far
+  h.scanner.setArc(29, 40, 20.0f);     // +53: a box
+  h.scanner.setArc(41, 59, 50.0f);     // +35: open, just
   h.scanner.setArc(121, 180, 100.0f);  // the right: open
   h.run(3000);
   TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, h.firstMotion());
@@ -947,6 +963,27 @@ void test_reverses_only_over_ground_just_driven(void) {
   for (const Explorer::Motion& m : driven.motions) {
     if (m.move == MOVE_BACKWARD) TEST_ASSERT_TRUE(m.durationMs <= ExploreParams().backoffMaxMs);
   }
+}
+
+// Too close to rotate is read at every point ahead, not the front alone: a
+// leg that comes within 5 cm at 18 degrees, where the weave does not look, is
+// backed away from before the rover turns.
+void test_too_close_to_turn_is_read_at_every_point_ahead(void) {
+  Harness h;
+  h.closing(25.0f);  // really driving: the reverse has ground to go over
+  bool appeared = false;
+  h.onMotion = [&](const Explorer::Motion& m) {
+    if (m.move == MOVE_FORWARD && !appeared) {
+      appeared = true;
+      h.scanner.setArc(68, 76, 5.0f);
+    }
+  };
+  h.run(6000);
+  TEST_ASSERT_TRUE(appeared);
+  const int firstReverse = h.indexOf(MOVE_BACKWARD);
+  const int firstRotation = h.indexWhere(isRotation);
+  TEST_ASSERT_TRUE(firstReverse > 0);
+  TEST_ASSERT_TRUE(firstRotation < 0 || firstReverse < firstRotation);
 }
 
 // Reversing is only ever over ground just driven. A turn changes the heading,
@@ -1529,6 +1566,7 @@ int main(int, char**) {
   RUN_TEST(test_wall_ahead_turns_until_clear_then_drives_on);
   RUN_TEST(test_turn_needs_the_front_clear_beyond_go_twice_in_a_row);
   RUN_TEST(test_turns_toward_the_more_open_side);
+  RUN_TEST(test_turns_toward_the_nearer_opening);
   RUN_TEST(test_one_far_reading_cannot_outvote_a_nearer_wall);
   RUN_TEST(test_turn_choice_reads_the_points_between_the_bearings);
   RUN_TEST(test_turn_direction_is_kept_until_the_way_is_clear);
@@ -1548,6 +1586,7 @@ int main(int, char**) {
   RUN_TEST(test_second_contradiction_switches_sidestepping_off);
   // reversing
   RUN_TEST(test_reverses_only_over_ground_just_driven);
+  RUN_TEST(test_too_close_to_turn_is_read_at_every_point_ahead);
   RUN_TEST(test_no_reverse_after_a_turn);
   RUN_TEST(test_no_reverse_after_a_sidestep);
   RUN_TEST(test_held_from_the_start_does_not_reverse);

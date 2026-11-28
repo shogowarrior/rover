@@ -3,7 +3,7 @@
   "log": [
     {"log": "Boot after a power-on or EN reset, in manual mode", "seq": 4294967294, "t": 312, "src": "ROVER"},
     {"log": "Motor shield: no answer on I2C at 0x60; no wheel will turn", "seq": 4294967295, "t": 330, "src": "ROVER", "warn": true},
-    {"log": "Sweep (cm): L 120, FL 80, F -, FR 60, R 150", "seq": 0, "t": 61234, "src": "ROVER"},
+    {"log": "Sweep (cm): L 120 95 FL 80 - F - 70 FR 60 31 R 150", "seq": 0, "t": 61234, "src": "ROVER"},
     {"log": "Link: ignored a message that is not JSON from client 2 \"quoted\" \\ back", "seq": 1, "t": 4294967295, "src": "WIFI", "warn": true},
     {"log": "PAD has control: MOVE_FORWARD", "seq": 2, "t": 62000, "src": "PAD"},
     {"log": "Refused MOVE_LEFT: PAD has control", "seq": 3, "t": 62100, "src": "USB", "warn": true}

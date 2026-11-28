@@ -23,7 +23,7 @@ struct ExploreParams {
   // is the chassis width plus pathMarginCm, wherever a bearing sees into it.
   float stopCm = tuning::EXPLORE_STOP_CM;
   float goCm = tuning::EXPLORE_GO_CM;
-  float minTurnClearCm = 8;      // closer than this ahead: back off before rotating
+  float minTurnClearCm = 8;      // closer than this at any point ahead: back off before rotating
   float halfWidthCm = 8;         // half the 160 mm chassis
   float pathMarginCm = 4;        // clearance kept each side of the rover's path
   float sideMarginCm = 4;        // a flank within halfWidth + this: veer away
@@ -290,6 +290,7 @@ class Explorer {
   // Reading the scan.
   bool inPath(int angleDeg, float cm, float limitCm) const;
   bool pathBlocked(float limitCm) const;
+  float nearestAheadCm() const;
   float lateralCm(Bearing bearing) const;
   bool roomToRotate() const;
   int commitTurnDirection();
