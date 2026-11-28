@@ -3938,6 +3938,17 @@ test("program: without Blockly the tab says so, Run stays off, and driving works
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
+test("program: a Blockly that loads but cannot start leaves the tab saying so, with the fault reported", async () => {
+  // Anything thrown while the editor is set up, asking Blockly's questions
+  // in the page's dialog among it, is the editor failing to start: the tab
+  // says so in the editor's place rather than loading for good.
+  const page = loadPage({ stored: { "rover.tab": "tabProgram" }, blockly: "broken" });
+  await flush();
+  check(!page.$("programOffline").hidden, "the editor's place says there is none");
+  check(/failed to start/.test(page.$("programState").textContent), `state: ${page.$("programState").textContent}`);
+  check(page.errors.length === 1, `the fault reported once: ${page.errors}`);
+});
+
 test("program: the editor refits as its box changes size, not only as the tab is shown", () => {
   // Blockly refits itself only to a window's resize. On a wide screen the
   // editor's box also changes as the view folds, or as the console under it
@@ -6847,7 +6858,7 @@ test("look: a remembered look is on <html> from the start; an unknown one, or st
   const page = loadPage({ stored: { "rover.look": "blueprint-dark" }, looks: TEST_LOOKS });
   check(worn(page) === "blueprint-dark", `wears ${worn(page)}`);
   check(checkedTheme(page) === "blueprint" && pressedFlavour(page) === "Dark", `its tile checked, its flavour pressed: ${checkedTheme(page)}, ${pressedFlavour(page)}`);
-  check(page.headThemeColor === "#0b1a33" && themeColor(page) === "#0b1a33", `the browser's bar in its --case from <head>: ${page.headThemeColor}, then ${themeColor(page)}`);
+  check(page.firstPaintThemeColor === "#0b1a33" && themeColor(page) === "#0b1a33", `the browser's bar in its --case from the first paint: ${page.firstPaintThemeColor}, then ${themeColor(page)}`);
   check(page.joyParameters.internalFillColor === "#3fc9b8", `the knob in its --live: ${page.joyParameters.internalFillColor}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 
@@ -7016,7 +7027,7 @@ test("look: with no look to read, the panel still loads, and Stop still stops", 
   const blank = tokensOf(lookBlocks()[0]).map((name) => `${name}: ;`).join(" ");
   const { page, ws } = connected(telemetry(), { looks: `[data-look="console-dark"] { ${blank} }` }); // exploring
   check(page.errors.length === 0, `errors ${page.errors}`);
-  check(page.headThemeColor === DEFAULT_CASE && themeColor(page) === DEFAULT_CASE, `the browser's bar as index.html gives it: ${page.headThemeColor}, ${themeColor(page)}`);
+  check(page.firstPaintThemeColor === DEFAULT_CASE && themeColor(page) === DEFAULT_CASE, `the browser's bar as index.html gives it: ${page.firstPaintThemeColor}, ${themeColor(page)}`);
   const knob = page.joyParameters;
   check(!("internalFillColor" in knob) && !("internalStrokeColor" in knob) && !("externalStrokeColor" in knob), `joy.js's own colours: ${JSON.stringify(knob)}`);
   page.fire(page.$("stop"), "click");

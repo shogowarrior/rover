@@ -512,9 +512,10 @@ function makeWebSocketClass(clock: Clock, sockets: FakeSocket[]) {
 // throttled display: a pane out of view, where timers still run on time.
 // looks: CSS in css/looks.css's shape, read after it, for a test that needs
 // looks of its own: colours it can tell apart whatever the file holds.
-// blockly: "loading" (the block editor never comes, as over a slow link) or
-// "fails" (it failed to load, which the page learns once its promises
-// settle: await flush()).
+// blockly: "loading" (the block editor never comes, as over a slow link),
+// "fails" (it failed to load) or "broken" (it loaded, but nothing the panel
+// calls on it is there), the last two learnt once the page's promises
+// settle: await flush().
 export interface PageOptions {
   touch?: boolean;
   storage?: "ok" | "null" | "throws";
@@ -523,7 +524,7 @@ export interface PageOptions {
   frames?: boolean;
   frameMs?: number;
   looks?: string;
-  blockly?: "loading" | "fails";
+  blockly?: "loading" | "fails" | "broken";
 }
 
 // A page, and what a test drives it by.
@@ -536,7 +537,7 @@ export interface Page {
   // The page's element of that id; a test that names one the page lacks
   // fails there, saying which.
   $(id: string | null): Node_;
-  headThemeColor: string | null;
+  firstPaintThemeColor: string | null;
   // Each stick's canvas, its JoyStick and the parameters it was built
   // with; a test that reads one the page has not built fails there.
   readonly canvas: Canvas;
@@ -604,7 +605,7 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
       disconnect() {}
     };
   }
-  ctx.__blocklyFails = blockly === "fails";
+  ctx.__blockly = blockly;
   vm.createContext(ctx);
   if (storage === "throws") {
     // As Chrome/Firefox with site data blocked: merely reading the global throws.
@@ -613,8 +614,9 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   }
 
   scripts.forEach((code, i) => vm.runInContext(code, ctx, { filename: `index.html, inline script ${i + 1}` }));
-  // The browser's bar as the scripts in <head> leave it: the first paint's.
-  const headThemeColor = doc.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null;
+  // The browser's bar as index.html's inline scripts leave it, before the
+  // panel's module runs: the first paint's.
+  const firstPaintThemeColor = doc.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null;
   panel().runInContext(ctx);
   const built = <T>(value: T | undefined, what: string): T => {
     if (value === undefined) throw new Error(`the page has not built ${what}`);
@@ -633,7 +635,7 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     return element;
   };
   const page: Page = {
-    doc, win, clock, sockets, store, $, headThemeColor,
+    doc, win, clock, sockets, store, $, firstPaintThemeColor,
     // The translate stick's, and the pivot stick's: each the newest
     // JoyStick built in its box, and the parameters it was built with, its
     // colours among them (joy-spy.ts).

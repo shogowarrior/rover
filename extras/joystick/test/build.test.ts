@@ -7,18 +7,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { afterAll, beforeAll, test } from "vitest";
 import { RoverBlocks } from "../src/blocks.ts";
+import { PANEL_ROOT } from "./harness.ts";
 
-const PANEL = fileURLToPath(new URL("..", import.meta.url));
 let out = "";
 let html = "";
 
 beforeAll(async () => {
   out = fs.mkdtempSync(path.join(os.tmpdir(), "rover-dist-"));
-  await build({ root: PANEL, configFile: path.join(PANEL, "vite.config.ts"), logLevel: "warn", build: { outDir: out, emptyOutDir: true } });
+  await build({ root: PANEL_ROOT, configFile: path.join(PANEL_ROOT, "vite.config.ts"), logLevel: "warn", build: { outDir: out, emptyOutDir: true } });
   html = fs.readFileSync(path.join(out, "index.html"), "utf8");
 });
 afterAll(() => fs.rmSync(out, { recursive: true, force: true }));
@@ -59,7 +58,7 @@ test("the built page leaves out Vite's module preload polyfill, which a page wit
 });
 
 test("Blockly's icons sit beside the built page, where RoverBlocks.MEDIA points Blockly", () => {
-  const wanted = fs.readdirSync(path.join(PANEL, "node_modules", "blockly", "media")).filter((name) => /\.(svg|cur|gif|png)$/.test(name));
+  const wanted = fs.readdirSync(path.join(PANEL_ROOT, "node_modules", "blockly", "media")).filter((name) => /\.(svg|cur|gif|png)$/.test(name));
   assert.ok(wanted.includes("sprites.svg"), "Blockly's media folder as this test knows it");
   assert.deepEqual(fs.readdirSync(path.join(out, RoverBlocks.MEDIA)).sort(), wanted.sort());
 });
