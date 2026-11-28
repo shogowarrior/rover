@@ -36,6 +36,16 @@ struct ExploreParams {
   int sweepOuterDeg = 70;
   int sweepInnerDeg = 35;
   int weaveDeg = 25;
+  // Exploring's sweep pings no two points further apart than this: the five
+  // bearings, and between each two neighbours as many more as it takes, so
+  // 18 gives a point every 17.5 degrees, nine in all. The HC-SR04 hears in a
+  // cone about 15 degrees wide, so bearings 35 degrees apart left wedges
+  // unheard between them, where a chair leg could stand in the rover's
+  // path; a step much finer than the cone hears the same things twice (and
+  // Explorer::MAX_SWEEP_PARTS caps it). Each point costs a servo settle, mostly
+  // servoBaseMs, so nine points take about 40% longer than five. Manual
+  // mode's sweep keeps to the five bearings, the ones telemetry reports.
+  int sweepStepDeg = 18;
   // servo degrees = 90 + servoDegPerBearing x angle. -1 means servo 20
   // points left and 160 right, as the scanner is mounted today. If a hand at
   // the rover's left moves "distanceRight" on the panel, make this +1.
@@ -56,7 +66,7 @@ struct ExploreParams {
   int maxTurnSteps = 30;         // more than a full circle at any plausible rate
   float turnCompareCapCm = 150;  // choosing a side: farther reads as this, so one
                                  //   far echo cannot outvote a nearer wall
-  float turnTieCm = 5;           // sides within this of each other: alternate
+  float turnTieCm = 2.5f;        // sides' mean readings within this: alternate
   int commitReleaseMs = 1500;    // a cruise this long forgets the turn direction
   int backoffMaxMs = 300;
   int sidestepMs = 250;
@@ -82,13 +92,20 @@ class Explorer {
   // Where manual mode points the sonar (survey()). Exploring always sweeps
   // its own way. Protocol.cpp names them for the wire.
   enum SonarMode {
-    SONAR_SWEEP,  // back and forth over the five bearings, as exploring does
+    SONAR_SWEEP,  // back and forth over the five bearings (exploring adds the points between)
     SONAR_FRONT,  // straight ahead, all the time
     SONAR_AIM,    // at an angle a client or the pad chose
   };
 
-  // The five sweep bearings, left to right.
+  // The five sweep bearings, left to right: the readings telemetry reports.
   enum Bearing { LEFT, FRONT_LEFT, FRONT, FRONT_RIGHT, RIGHT, BEARING_COUNT };
+
+  // Exploring's sweep splits the gap between two neighbouring bearings into
+  // at most this many parts, whatever sweepStepDeg asks: a 35-degree gap in
+  // three is 12 degrees apart, finer than the beam tells apart, and every
+  // reading of the finest sweep still fits the log's line.
+  static constexpr int MAX_SWEEP_PARTS = 3;
+  static constexpr int MAX_SWEEP_POINTS = (BEARING_COUNT - 1) * MAX_SWEEP_PARTS + 1;
 
   // What the explorer wants the wheels to do. Nothing when !requested.
   struct Motion {
@@ -133,7 +150,7 @@ class Explorer {
   // True once every bearing has been measured at least once.
   bool hasScan() const;
   // Latest distance at a bearing, normalised (no echo = DISTANCE_FAR_CM).
-  float distanceCm(Bearing bearing) const { return scan.cm[bearing]; }
+  float distanceCm(Bearing bearing) const { return scan.cm[pointOf(bearing)]; }
 
   // The rover-frame angle a sweep bearing measures: degrees, positive left.
   int angleOf(Bearing bearing) const;
@@ -157,12 +174,13 @@ class Explorer {
     bool hasPinged = false;
   };
 
-  // The latest reading at each bearing. Survives reset(), so the telemetry
-  // never goes blank on a mode change.
+  // The latest reading at each point of exploring's sweep, left to right
+  // (pointAngle()), the bearings among them (pointOf()). Survives reset(),
+  // so the telemetry never goes blank on a mode change.
   struct Scan {
-    float cm[BEARING_COUNT];
-    bool measured[BEARING_COUNT];
-    int step = 0;
+    float cm[MAX_SWEEP_POINTS];
+    bool measured[MAX_SWEEP_POINTS];
+    int point = 0;             // the one the servo is aimed at
     bool leftToRight = false;  // flipped before every sweep
     bool heardEcho = false;    // anything at all, this sweep
   };
@@ -242,8 +260,9 @@ class Explorer {
   Motion rotateStep(uint32_t now);
   Motion endCruise(uint32_t now);
 
-  // Per-phase steps.
-  Motion stepSweep(uint32_t now, bool decideWhenDone);
+  // Per-phase steps. Exploring sweeps every point and decides at the end;
+  // manual mode's survey() sweeps only the bearings, and sweeps again.
+  Motion stepSweep(uint32_t now, bool exploring);
   Motion stepCruise(uint32_t now);
   Motion stepTurn(uint32_t now, bool motorsIdle);
   // A backoff, a sidestep or a rotation step is over: the wheels have stopped
@@ -255,8 +274,15 @@ class Explorer {
   void aim(uint32_t now, int angleDeg);
   bool readyToPing(uint32_t now) const;
   float ping(uint32_t now);
-  void record(Bearing bearing, float rawCm);
-  Bearing sweepBearing(int step) const;
+  void record(int point, float rawCm);
+  // The sweep's points, left to right: each bearing, and sweepParts - 1 more
+  // in each gap between two of them.
+  int pointOf(Bearing bearing) const { return bearing * sweepParts; }
+  int lastPoint() const { return pointOf(RIGHT); }
+  int pointAngle(int point) const;
+  // The point a sweep measures after `point`, or -1 once it is done: the next
+  // one, or with `everyPoint` false the next bearing.
+  int nextSweepPoint(int point, bool everyPoint) const;
   // The sweep bearing at `angleDeg`, if one is: false between them.
   bool bearingAt(int angleDeg, Bearing& bearing) const;
   void logSweep(uint32_t now);
@@ -279,6 +305,7 @@ class Explorer {
   RangeScanner& scanner;
   EventLog& log;
   const ExploreParams params;
+  const int sweepParts;  // each gap between bearings, in exploring's sweep (sweepStepDeg)
 
   Phase currentPhase = SWEEP;
   uint32_t phaseUntil = 0;

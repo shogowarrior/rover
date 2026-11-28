@@ -1,5 +1,7 @@
 #include <unity.h>
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <functional>
@@ -10,6 +12,7 @@
 #include "../support/Loop.h"
 #include "EventLog.h"
 #include "Explorer.h"
+#include "Kinematics.h"
 #include "Timing.h"
 
 // Autonomy, tested against a scripted world. FakeScanner holds a distance for
@@ -65,6 +68,12 @@ struct Harness {
 
   void run(uint32_t ms) {
     advance(now, ms, 5, [this](uint32_t) { step(); });
+  }
+
+  // As run(), stopping once done() holds; says whether it did.
+  template <typename Done>
+  bool runUntil(uint32_t ms, Done done) {
+    return advanceUntil(now, ms, 5, [this](uint32_t) { step(); }, done);
   }
 
   // One pass of the loop, at `now`.
@@ -219,35 +228,35 @@ void blockedBesideLeftWall(FakeScanner& scanner, float frontCm = 30.0f) {
 }
 
 // A corridor 26 cm wide: walls 13 cm to each side, seen at 13 / sin(angle)
-// from every bearing that can see them (70 and 35 degrees in a sweep, 25 in
-// the weave). Outside the 12 cm path, so the rover drives along it, but
-// inside the 16 cm the corners need to rotate. The far end, servo 70 to 110,
-// is left for the test to set.
+// from every angle more than 20 degrees off straight ahead (22.7 cm at 35
+// degrees, 13.8 at 70). Outside the 12 cm path, so the rover drives along
+// it, but inside the 16 cm the corners need to rotate. The far end, servo 70
+// to 110, is left for the test to set.
 void narrowCorridor(FakeScanner& scanner) {
-  scanner.setArc(0, 40, 13.8f);     // 70 degrees left
-  scanner.setArc(41, 60, 22.7f);    // 35
-  scanner.setArc(61, 69, 30.8f);    // 25
-  scanner.setArc(111, 119, 30.8f);  // and the same to the right
-  scanner.setArc(120, 139, 22.7f);
-  scanner.setArc(140, 180, 13.8f);
+  for (int servo = 0; servo <= hardware::SERVO_MAX_DEG; servo++) {
+    const int offAhead = abs(servo - hardware::SERVO_CENTRE_DEG);
+    if (offAhead > 20) scanner.range[servo] = 13.0f / sinf(offAhead * kinematics::PI_F / 180.0f);
+  }
 }
 
 }  // namespace
 
 // --- sweeping ----------------------------------------------------------------
 
-void test_first_sweep_measures_every_bearing_before_moving(void) {
+// Exploring sweeps a point every 17.5 degrees: the five bearings and one
+// between each two, at +-18 and +-53 degrees (servo 72, 108, 37, 143).
+void test_first_sweep_measures_every_point_before_moving(void) {
   Harness h;
   h.run(3000);
-  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 5);
-  const int expected[5] = {LEFT_DEG, FRONT_LEFT_DEG, FRONT_DEG, FRONT_RIGHT_DEG, RIGHT_DEG};
-  for (int i = 0; i < 5; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
+  const int expected[9] = {LEFT_DEG, 37, FRONT_LEFT_DEG, 72, FRONT_DEG, 108, FRONT_RIGHT_DEG, 143, RIGHT_DEG};
+  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 9);
+  for (int i = 0; i < 9; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
   TEST_ASSERT_TRUE(h.explorer.hasScan());
 
-  // Nothing but STOP is requested before the fifth reading.
-  const uint32_t fifthPing = h.scanner.pingTimes[4];
+  // Nothing but STOP is requested before the ninth reading.
+  const uint32_t lastPing = h.scanner.pingTimes[8];
   for (size_t i = 0; i < h.motions.size(); i++) {
-    if (h.motionTimes[i] < fifthPing) TEST_ASSERT_EQUAL_INT(STOP, h.motions[i].move);
+    if (h.motionTimes[i] < lastPing) TEST_ASSERT_EQUAL_INT(STOP, h.motions[i].move);
   }
 }
 
@@ -288,6 +297,42 @@ void test_pings_are_spaced_for_the_echo_to_die_away(void) {
   for (size_t i = 1; i < h.scanner.pingTimes.size(); i++) {
     TEST_ASSERT_TRUE(h.scanner.pingTimes[i] - h.scanner.pingTimes[i - 1] >= static_cast<uint32_t>(params.pingIntervalMs));
   }
+}
+
+// Rays 35 degrees apart cost 150 ms each (a 35-degree swing); 17.5 apart,
+// about 105 (mostly servoBaseMs), so nine points take under half as long
+// again as five. And however fine sweepStepDeg asks, MAX_SWEEP_PARTS holds
+// a sweep to thirteen points and under 1.2 s.
+void test_finer_sweep_stays_short(void) {
+  struct Sweep {
+    int stepDeg;
+    size_t points;
+    uint32_t ms;  // from its first ping to its last
+  };
+  Sweep sweeps[3] = {{35, 5, 0}, {ExploreParams().sweepStepDeg, 9, 0}, {1, Explorer::MAX_SWEEP_POINTS, 0}};
+  for (Sweep& sweep : sweeps) {
+    ExploreParams params;
+    params.sweepStepDeg = sweep.stepDeg;
+    Harness h(params);
+    TEST_ASSERT_TRUE(h.runUntil(3000, [&h] { return h.firstMotion() != STOP; }));
+    TEST_ASSERT_EQUAL_UINT(sweep.points, h.scanner.pingAngles.size());
+    TEST_ASSERT_EQUAL_INT(RIGHT_DEG, h.scanner.pingAngles.back());
+    sweep.ms = h.scanner.pingTimes.back() - h.scanner.pingTimes.front();
+  }
+  TEST_ASSERT_TRUE(sweeps[1].ms * 2 < sweeps[0].ms * 3);
+  TEST_ASSERT_TRUE(sweeps[2].ms < 1200);
+}
+
+// Manual mode's sweep keeps to the five bearings, the only readings
+// telemetry reports. Taking over a sweep exploring left aimed between two
+// of them, it starts a sweep of its own, from the end.
+void test_manual_sweep_keeps_to_the_bearings(void) {
+  Harness h;
+  h.runUntil(1000, [&h] { return h.scanner.pings == 1; });  // exploring pinged +70, aimed at +53
+  advance(h.now, 2000, 5, [&h](uint32_t now) { h.explorer.survey(now, Explorer::SONAR_SWEEP, 0); });
+  const int expected[7] = {LEFT_DEG, RIGHT_DEG, FRONT_RIGHT_DEG, FRONT_DEG, FRONT_LEFT_DEG, LEFT_DEG, LEFT_DEG};
+  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 7);
+  for (int i = 0; i < 7; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
 }
 
 // --- cruising ----------------------------------------------------------------
@@ -375,6 +420,31 @@ void test_obstacle_in_the_path_at_a_diagonal_blocks_the_cruise(void) {
   }
 }
 
+// A thin leg between two bearings: at 18 degrees, 30 cm off, it is 9 cm to
+// the side, in the path; at 53 degrees, 14 cm off, 11 cm to the side and
+// 8 cm ahead, by a front corner. The five bearings alone hear past both and
+// drive into them.
+void test_obstacle_between_the_bearings_blocks_the_cruise(void) {
+  struct Leg {
+    int fromServo, toServo;
+    float cm;
+  };
+  const Leg legs[2] = {{68, 76, 30.0f}, {34, 40, 14.0f}};
+  for (const Leg& leg : legs) {
+    Harness fine;
+    fine.scanner.setArc(leg.fromServo, leg.toServo, leg.cm);
+    fine.run(3000);
+    TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, fine.firstMotion());
+
+    ExploreParams bearingsOnly;
+    bearingsOnly.sweepStepDeg = 35;
+    Harness coarse(bearingsOnly);
+    coarse.scanner.setArc(leg.fromServo, leg.toServo, leg.cm);
+    coarse.run(3000);
+    TEST_ASSERT_EQUAL_INT(MOVE_FORWARD, coarse.firstMotion());
+  }
+}
+
 // An obstacle does not vanish as the rover closes on it: a near echo turning
 // into silence is a deflection off an angled surface, not open space.
 void test_vanishing_near_echo_ends_the_cruise(void) {
@@ -451,7 +521,7 @@ void test_sensor_dying_mid_cruise_stops_within_a_weave(void) {
     if (renewals < 0) h.scanner.setAll(-1.0f);  // dies as the cruise starts
     renewals++;
   };
-  h.run(30000);
+  TEST_ASSERT_TRUE(h.runUntil(30000, [&h] { return h.explorer.phase() == Explorer::HALTED; }));
   TEST_ASSERT_EQUAL_INT(ExploreParams().silentCruiseLooks - 1, renewals);
   TEST_ASSERT_EQUAL_STRING("sensor silent", h.explorer.haltReason());
 }
@@ -521,18 +591,47 @@ void test_turns_toward_the_more_open_side(void) {
   TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, right.firstMotion());
 }
 
-// Choosing a side, each reading counts for at most turnCompareCapCm. Summed
-// uncapped, one far echo on the left (400 cm) would outweigh a wall 20 cm
+// Choosing a side, each reading counts for at most turnCompareCapCm.
+// Uncapped, one far echo on the left (400 cm) would outweigh a wall 20 cm
 // away at front-left, and turn the rover toward that wall, away from a right
 // side open for a metre.
 void test_one_far_reading_cannot_outvote_a_nearer_wall(void) {
   Harness h;
   h.scanner.setArc(60, 120, 30.0f);    // blocked ahead
-  h.scanner.setArc(0, 40, 400.0f);     // left: far
-  h.scanner.setArc(41, 59, 20.0f);     // front-left: a wall
+  h.scanner.setArc(0, 28, 400.0f);     // left: far
+  h.scanner.setArc(29, 59, 20.0f);     // front-left: a wall, at 35 and 53 degrees
   h.scanner.setArc(121, 180, 100.0f);  // the right: open
   h.run(3000);
   TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, h.firstMotion());
+}
+
+// Choosing a side reads every point each side of straight ahead. Here the
+// bearings favour the left (120 cm at 35 and 70 degrees, against 100), but
+// a box at +53 degrees, 20 cm off, and 150 cm at -53, make the right the
+// more open side, and the rover turns that way.
+void test_turn_choice_reads_the_points_between_the_bearings(void) {
+  struct World {
+    static void set(FakeScanner& scanner) {
+      scanner.setArc(60, 120, 30.0f);   // blocked ahead, +-18 degrees too
+      scanner.setArc(0, 28, 120.0f);    // +70
+      scanner.setArc(29, 40, 20.0f);    // +53: a box
+      scanner.setArc(41, 59, 120.0f);   // +35
+      scanner.setArc(121, 139, 100.0f); // -35
+      scanner.setArc(140, 151, 150.0f); // -53
+      scanner.setArc(152, 180, 100.0f); // -70
+    }
+  };
+  Harness fine;
+  World::set(fine.scanner);
+  fine.run(3000);
+  TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, fine.firstMotion());
+
+  ExploreParams bearingsOnly;
+  bearingsOnly.sweepStepDeg = 35;
+  Harness coarse(bearingsOnly);
+  World::set(coarse.scanner);
+  coarse.run(3000);
+  TEST_ASSERT_EQUAL_INT(ROTATE_COUNTERCLOCKWISE, coarse.firstMotion());
 }
 
 // Re-choosing the direction on every look makes a rover dither in a corner:
@@ -1342,8 +1441,20 @@ void test_each_decision_is_logged_with_what_it_rests_on(void) {
   Harness h;
   h.scanner.setArc(LEFT_DEG, LEFT_DEG, -1.0f);
   h.run(1500);
-  TEST_ASSERT_TRUE(logged(h.log, "Sweep (cm): L -, FL 200, F 200, FR 200, R 200"));
+  TEST_ASSERT_TRUE(logged(h.log, "Sweep (cm): L - 200 FL 200 200 F 200 200 FR 200 200 R 200"));
   TEST_ASSERT_TRUE(logged(h.log, "Cruise: the path is clear"));
+}
+
+// The finest sweep (a step of 0 asks for it), every reading three digits:
+// still one whole line.
+void test_finest_sweep_logs_every_reading(void) {
+  ExploreParams finest;
+  finest.sweepStepDeg = 0;
+  Harness h(finest);
+  h.scanner.setAll(123.0f);
+  h.run(2000);
+  TEST_ASSERT_TRUE(logged(h.log,
+                          "Sweep (cm): L 123 123 123 FL 123 123 123 F 123 123 123 FR 123 123 123 R 123"));
 }
 
 void test_a_blocked_path_logs_the_turn_and_why(void) {
@@ -1397,16 +1508,19 @@ void test_phase_names(void) {
 int main(int, char**) {
   UNITY_BEGIN();
   // sweeping
-  RUN_TEST(test_first_sweep_measures_every_bearing_before_moving);
+  RUN_TEST(test_first_sweep_measures_every_point_before_moving);
   RUN_TEST(test_consecutive_sweeps_alternate_direction);
   RUN_TEST(test_servo_settles_in_proportion_to_its_travel);
   RUN_TEST(test_pings_are_spaced_for_the_echo_to_die_away);
+  RUN_TEST(test_finer_sweep_stays_short);
+  RUN_TEST(test_manual_sweep_keeps_to_the_bearings);
   // cruising
   RUN_TEST(test_open_space_cruises_forward_on_a_short_lease);
   RUN_TEST(test_obstacle_appearing_mid_cruise_stops_the_rover);
   RUN_TEST(test_cruise_continues_between_the_stop_and_go_thresholds);
   RUN_TEST(test_corridor_is_entered_not_backed_out_of);
   RUN_TEST(test_obstacle_in_the_path_at_a_diagonal_blocks_the_cruise);
+  RUN_TEST(test_obstacle_between_the_bearings_blocks_the_cruise);
   RUN_TEST(test_vanishing_near_echo_ends_the_cruise);
   RUN_TEST(test_stuck_below_the_beam_backs_off_and_turns_away);
   RUN_TEST(test_front_reading_that_grows_is_not_stuck);
@@ -1416,6 +1530,7 @@ int main(int, char**) {
   RUN_TEST(test_turn_needs_the_front_clear_beyond_go_twice_in_a_row);
   RUN_TEST(test_turns_toward_the_more_open_side);
   RUN_TEST(test_one_far_reading_cannot_outvote_a_nearer_wall);
+  RUN_TEST(test_turn_choice_reads_the_points_between_the_bearings);
   RUN_TEST(test_turn_direction_is_kept_until_the_way_is_clear);
   RUN_TEST(test_long_cruise_forgets_the_turn_direction);
   RUN_TEST(test_repeated_stucks_turn_further_the_same_way);
@@ -1458,6 +1573,7 @@ int main(int, char**) {
   RUN_TEST(test_pings_and_silent_pings_are_counted);
   // the log
   RUN_TEST(test_each_decision_is_logged_with_what_it_rests_on);
+  RUN_TEST(test_finest_sweep_logs_every_reading);
   RUN_TEST(test_a_blocked_path_logs_the_turn_and_why);
   RUN_TEST(test_a_silent_sensor_halts_with_a_warning);
   RUN_TEST(test_surveying_logs_nothing);

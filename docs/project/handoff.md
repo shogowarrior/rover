@@ -438,6 +438,20 @@ the log by controller and graphs, aims the sonar from the fan, and says
 when another controller has control. Nothing of F9 has
 run on a board: bench-checklist.md, sections 6 and 11.
 
+On 2026-11-28 the owner asked whether a finer sonar scan would be better,
+for other simple improvements, and for the panel to move to TypeScript and
+Vite. Two threads took it side by side: "Move the panel to TypeScript and
+Vite" the panel, and "Scan the sonar more finely" (branch
+`claude/project-thread-pxxlhx`) the firmware, F10 in features.md. Exploring
+now sweeps nine points, every 17.5 degrees, where it swept five: the path
+check reads every point but the two flank bearings, and the choice of which
+way to turn reads every point each side. A sweep takes about 1 s where it
+took 0.7 s. Nothing on the wire changed: telemetry's five distances, the
+panel, its simulator and manual mode's sweep are as they were. A coarse
+sweep followed by a fine one around the best gap was weighed and left for
+the IMU (features.md, F10, says why), and F10 lists the rover-side ideas it
+did not build.
+
 ## Current work
 
 The owner's panel and controls requests of 2026-10-03. [features.md](../features.md)
@@ -471,7 +485,8 @@ F3j's layout: every control in two cells at the top, and two panes under
 them, the view beside both tabs and the open tab. F9, from 2026-11-16, is
 done: manual at every boot, the sonar's modes, the log and metrics, the
 checks, the pad's spare buttons, the serial console, the priority, and the
-settings kept on the rover.
+settings kept on the rover. F10, from 2026-11-28, is done: a finer sweep
+when exploring.
 
 **One thread at a time,** each on one item or a few related ones: each item
 builds on the one before, and every thread edits this file and features.md.
@@ -510,6 +525,10 @@ and the next thread's task names that branch.
   USB, then bench-checklist.md, sections 6 (the pad's new buttons, pad
   control off) and 11 (the serial console, the priority, settings lasting
   through a reset, the checks, recording with `client/ws.py`).
+- F10's check for the owner, which needs the rover: bench-checklist.md,
+  section 3, step 4 (nine stops a sweep, a bottle at 18 degrees heard
+  between `FL` and `F`, a sweep's time). F10's "Ideas, not built" in
+  features.md wait for the owner to pick from.
 - F5's and F7's checks for the owner, which need a real screen:
   features.md, F5 and F7, list them, and what each left as it was
   (Blockly's focus colours, its faint zoom and trash icons; Console Dark

@@ -353,20 +353,28 @@ against (its comment says what that cost).
 
 ## How autonomy works
 
-`Explorer` is a non-blocking state machine stepped once per loop. It measures
-five bearings: +70, +35, 0, -35 and -70 degrees from straight ahead (positive
-is left), reported as left, front-left, front, front-right and right. It cruises
-only when nothing *in the rover's path* is within `EXPLORE_GO_CM` (40 cm), and
+`Explorer` is a non-blocking state machine stepped once per loop. It sweeps
+nine points, every 17.5 degrees from +70 to -70 degrees from straight ahead
+(positive is left). Five of them are the bearings telemetry reports: +70, +35,
+0, -35 and -70, as left, front-left, front, front-right and right. The four
+between them (+-18, +-53) close the wedges the sonar's 15-degree cone left
+unheard between bearings 35 degrees apart, for about 40% more time a sweep:
+each servo step's settle is mostly a fixed 60 ms (`sweepStepDeg` in
+`ExploreParams`, at most three parts a gap). Manual mode's sweep keeps to the
+five bearings. It cruises only when nothing *in the rover's path* is within
+`EXPLORE_GO_CM` (40 cm), read at every point but the two flank bearings, and
 ends a cruise when something in it comes within `EXPLORE_STOP_CM` (25 cm); the
 gap between the two is hysteresis. Testing the path rather than each ray is what
-lets it enter a corridor whose walls are near at the sides but not ahead. It
-drives at `EXPLORE_SPEED` (64).
+lets it enter a corridor whose walls are near at the sides but not ahead. The
+flanks (room to rotate, veering, sidestepping) are read at the +-70 bearings,
+which see a wall beside the rover almost square on. It drives at
+`EXPLORE_SPEED` (64).
 
 | Phase | What happens |
 |-------|--------------|
-| `SWEEP` | Stand still and measure all five bearings, sweeping back and forth |
+| `SWEEP` | Stand still and measure every point, sweeping back and forth, and log them (`Sweep (cm): L 120 95 FL 88 - F 45 ...`: each bearing's reading after its name, the points between unnamed) |
 | `CRUISE` | Drive forward on a 400 ms lease that only a clear ping renews, the servo weaving 0, +25, 0, -25 degrees. Ends on an obstacle in the path, a near echo that vanishes (deflected, not gone), a front echo that has not changed by 3 cm either way in 1 s (stuck below the beam: back off, then turn well clear), four looks in a row that hear nothing (a sensor dying mid-cruise), or after 2.5 s |
-| `TURN` | Rotate toward the more open side in short steps, measuring after each, and keep that direction until the front is clear twice. Also one step away from what a weave look stopped on, and a small wander after a cruise that ran its 2.5 s; these optional turns are skipped where rotating would swing a corner into a wall |
+| `TURN` | Rotate toward the more open side (by the mean of every point's reading that side, each capped at 150 cm) in short steps, measuring after each, and keep that direction until the front is clear twice. Also one step away from what a weave look stopped on, and a small wander after a cruise that ran its 2.5 s; these optional turns are skipped where rotating would swing a corner into a wall |
 | `BACKOFF` | Reverse briefly, and only over ground just driven forward: nothing watches behind. After a stuck cruise, only the driving before it got stuck counts. At a dead end too narrow to rotate in, back out the way it came, a step at a time with a sweep after each, until the flanks have room or that ground runs out, and only then turn: turning there swings the corners into the walls. A way ahead that looks clear again meanwhile does not send it back in, and a sweep that hears nothing only makes it look again |
 | `SIDESTEP` | Strafe away from a flank too close to rotate beside, when the other side has room: instead of a turn, or when the path is clear but one flank is close. At most two in a row. The strafe direction is learned, since the wiring is unverified |
 | `HALTED` | Stopped: `boxed in` when more than a full circle of turning, counted since the rover last drove clear, finds no way out (it then resumes only when the way opens by itself); or `sensor silent` after three sweeps in a row hear nothing. Retries every 5 s; `RESUME_AUTONOMOUS` restarts it at once |

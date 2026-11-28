@@ -35,11 +35,21 @@ Explorer::Motion stopMotion() { return motion(STOP, 0); }
 
 Explorer::Motion noMotion() { return Explorer::Motion(); }
 
+// How many parts exploring's sweep splits each gap between two neighbouring
+// bearings into, so that no two of its points are more than sweepStepDeg
+// apart. A step of 0 or less asks for the finest.
+int sweepPartsFor(const ExploreParams& p) {
+  const int outerGap = p.sweepOuterDeg - p.sweepInnerDeg;
+  const int widestGap = outerGap > p.sweepInnerDeg ? outerGap : p.sweepInnerDeg;
+  const int parts = p.sweepStepDeg > 0 ? (widestGap + p.sweepStepDeg - 1) / p.sweepStepDeg : Explorer::MAX_SWEEP_PARTS;
+  return kinematics::clampInt(parts, 1, Explorer::MAX_SWEEP_PARTS);
+}
+
 }  // namespace
 
 Explorer::Explorer(RangeScanner& scanner, EventLog& log, const ExploreParams& params)
-    : scanner(scanner), log(log), params(params) {
-  for (int i = 0; i < BEARING_COUNT; i++) {
+    : scanner(scanner), log(log), params(params), sweepParts(sweepPartsFor(params)) {
+  for (int i = 0; i < MAX_SWEEP_POINTS; i++) {
     scan.cm[i] = kinematics::DISTANCE_FAR_CM;
     scan.measured[i] = false;
   }
@@ -81,8 +91,9 @@ void Explorer::survey(uint32_t now, SonarMode mode, int aimDeg) {
     lookAt(now, mode == SONAR_FRONT ? 0 : aimDeg);
     return;
   }
-  // From a held look too: its ping was not at the sweep's next bearing.
-  if (currentPhase != SWEEP) startSweep(now);
+  // From a held look too, whose ping was not at the sweep's next bearing,
+  // and from a sweep exploring left between two bearings.
+  if (currentPhase != SWEEP || scan.point % sweepParts != 0) startSweep(now);
   stepSweep(now, false);
 }
 
@@ -101,7 +112,7 @@ const char* Explorer::phaseName() const {
 
 bool Explorer::hasScan() const {
   for (int i = 0; i < BEARING_COUNT; i++) {
-    if (!scan.measured[i]) return false;
+    if (!scan.measured[pointOf(static_cast<Bearing>(i))]) return false;
   }
   return true;
 }
@@ -115,23 +126,25 @@ Explorer::Motion Explorer::startSweep(uint32_t now) {
   // Back and forth rather than always left to right: the servo never has to
   // swing across the whole arc before the first reading of a sweep.
   scan.leftToRight = !scan.leftToRight;
-  scan.step = 0;
+  scan.point = scan.leftToRight ? 0 : lastPoint();
   scan.heardEcho = false;
-  aim(now, angleOf(sweepBearing(0)));
+  aim(now, pointAngle(scan.point));
   return stopMotion();
 }
 
-Explorer::Motion Explorer::stepSweep(uint32_t now, bool decideWhenDone) {
+Explorer::Motion Explorer::stepSweep(uint32_t now, bool exploring) {
   if (!readyToPing(now)) return noMotion();
 
-  record(sweepBearing(scan.step), ping(now));
-  if (++scan.step < BEARING_COUNT) {
-    aim(now, angleOf(sweepBearing(scan.step)));
+  record(scan.point, ping(now));
+  const int next = nextSweepPoint(scan.point, exploring);
+  if (next >= 0) {
+    scan.point = next;
+    aim(now, pointAngle(next));
     return noMotion();
   }
 
   episode.silentSweeps = scan.heardEcho ? 0 : episode.silentSweeps + 1;
-  if (!decideWhenDone) {
+  if (!exploring) {
     startSweep(now);
     return noMotion();
   }
@@ -220,7 +233,7 @@ Explorer::Motion Explorer::decide(uint32_t now) {
   }
   // Committed before the backoff: the turn after it reads the direction.
   const int direction = commitTurnDirection();
-  if (scan.cm[FRONT] < params.minTurnClearCm && episode.reverseBudgetMs > 0) {
+  if (distanceCm(FRONT) < params.minTurnClearCm && episode.reverseBudgetMs > 0) {
     return startBackoff(now, "too close to turn");
   }
   return turnOrSidestep(now, direction, 0, true, "the path is blocked");
@@ -237,7 +250,7 @@ Explorer::Motion Explorer::startCruise(uint32_t now) {
   cruise.start = now;
   aim(now, 0);
 
-  const float front = scan.cm[FRONT];
+  const float front = distanceCm(FRONT);
   if (isEcho(front)) {
     cruise.sawFront(front, now);
     cruise.restartStuckWindow(front, now);
@@ -266,7 +279,7 @@ Explorer::Motion Explorer::stepCruise(uint32_t now) {
   }
 
   if (angle == 0) {
-    scan.cm[FRONT] = cm;
+    scan.cm[pointOf(FRONT)] = cm;
     // An obstacle does not vanish as the rover closes on it. A near echo
     // that turns into silence was deflected away, not left behind.
     if (!isEcho(cm) && echoVanished(now)) {
@@ -377,7 +390,7 @@ Explorer::Motion Explorer::stepTurn(uint32_t now, bool motorsIdle) {
   if (!readyToPing(now)) return noMotion();
 
   const float front = kinematics::normalizeDistance(ping(now));
-  scan.cm[FRONT] = front;
+  scan.cm[pointOf(FRONT)] = front;
 
   if (turn.steps < turn.minSteps) return rotateStep(now);
   if (!turn.untilClear) return startSweep(now);
@@ -430,7 +443,7 @@ void Explorer::checkSidestepWentAway(uint32_t now) {
   check.pending = false;
   const Bearing other = check.from == LEFT ? RIGHT : LEFT;
   // Only real echoes say anything about where the rover went.
-  if (!isEcho(scan.cm[check.from]) || !isEcho(scan.cm[other])) return;
+  if (!isEcho(distanceCm(check.from)) || !isEcho(distanceCm(other))) return;
 
   const float fromChange = lateralCm(check.from) - check.fromBefore;
   const float otherChange = lateralCm(other) - check.otherBefore;
@@ -491,7 +504,7 @@ void Explorer::lookAt(uint32_t now, int angleDeg) {
   if (!readyToPing(now)) return;
   const float raw = ping(now);
   Bearing bearing;
-  if (bearingAt(angleDeg, bearing)) record(bearing, raw);
+  if (bearingAt(angleDeg, bearing)) record(pointOf(bearing), raw);
 }
 
 bool Explorer::readyToPing(uint32_t now) const {
@@ -511,14 +524,27 @@ float Explorer::ping(uint32_t now) {
   return raw;
 }
 
-void Explorer::record(Bearing bearing, float rawCm) {
-  scan.cm[bearing] = kinematics::normalizeDistance(rawCm);
-  scan.measured[bearing] = true;
+void Explorer::record(int point, float rawCm) {
+  scan.cm[point] = kinematics::normalizeDistance(rawCm);
+  scan.measured[point] = true;
   if (rawCm >= 0.0f) scan.heardEcho = true;
 }
 
-Explorer::Bearing Explorer::sweepBearing(int step) const {
-  return static_cast<Bearing>(scan.leftToRight ? step : BEARING_COUNT - 1 - step);
+int Explorer::pointAngle(int point) const {
+  const int gap = point / sweepParts;
+  const int part = point % sweepParts;
+  const int from = angleOf(static_cast<Bearing>(gap));
+  if (part == 0) return from;
+  const int to = angleOf(static_cast<Bearing>(gap + 1));
+  // Rounded half away from zero, so the two sides mirror each other: 17.5
+  // and -17.5 degrees are 18 and -18.
+  return static_cast<int>(lroundf(from + (to - from) * part / static_cast<float>(sweepParts)));
+}
+
+int Explorer::nextSweepPoint(int point, bool everyPoint) const {
+  const int stride = everyPoint ? 1 : sweepParts;
+  const int next = point + (scan.leftToRight ? stride : -stride);
+  return next >= 0 && next <= lastPoint() ? next : -1;
 }
 
 int Explorer::angleOf(Bearing bearing) const {
@@ -542,18 +568,25 @@ bool Explorer::bearingAt(int angleDeg, Bearing& bearing) const {
   return false;
 }
 
-// The readings a decision is made on, left to right: "-" for no echo.
+// The readings a decision is made on, left to right, each bearing's after its
+// name and the points between unnamed: "-" for no echo.
 void Explorer::logSweep(uint32_t now) {
-  char cm[BEARING_COUNT][8];
-  for (int i = 0; i < BEARING_COUNT; i++) {
-    if (isEcho(scan.cm[i])) {
-      snprintf(cm[i], sizeof(cm[i]), "%.0f", scan.cm[i]);
+  static const char* const NAMES[BEARING_COUNT] = {"L", "FL", "F", "FR", "R"};
+  // An echo is under DISTANCE_FAR_CM, so three digits: the finest sweep's
+  // line is the words, the names and " 999" for every point.
+  static_assert(sizeof("Sweep (cm):") - 1 + sizeof(" L FL F FR R") - 1 + 4 * MAX_SWEEP_POINTS < EventLog::TEXT_MAX,
+                "every reading of the finest sweep fits one log line");
+  char line[EventLog::TEXT_MAX];
+  int used = snprintf(line, sizeof(line), "Sweep (cm):");
+  for (int point = 0; point <= lastPoint(); point++) {
+    if (point % sweepParts == 0) used += snprintf(line + used, sizeof(line) - used, " %s", NAMES[point / sweepParts]);
+    if (isEcho(scan.cm[point])) {
+      used += snprintf(line + used, sizeof(line) - used, " %.0f", scan.cm[point]);
     } else {
-      snprintf(cm[i], sizeof(cm[i]), "-");
+      used += snprintf(line + used, sizeof(line) - used, " -");
     }
   }
-  log.add(now, EventLog::INFO, "Sweep (cm): L %s, FL %s, F %s, FR %s, R %s", cm[LEFT], cm[FRONT_LEFT],
-          cm[FRONT], cm[FRONT_RIGHT], cm[RIGHT]);
+  log.add(now, EventLog::INFO, "%s", line);
 }
 
 // ---------------------------------------------------------------------------
@@ -569,14 +602,18 @@ bool Explorer::inPath(int angleDeg, float cm, float limitCm) const {
   return lateral <= params.halfWidthCm + params.pathMarginCm && forward <= limitCm;
 }
 
+// The path is read at every point of the sweep but the two flank bearings,
+// which see a corridor's walls beside the rover: those are for veering,
+// sidestepping and room to rotate.
 bool Explorer::pathBlocked(float limitCm) const {
-  return scan.cm[FRONT] <= limitCm ||
-         inPath(angleOf(FRONT_LEFT), scan.cm[FRONT_LEFT], limitCm) ||
-         inPath(angleOf(FRONT_RIGHT), scan.cm[FRONT_RIGHT], limitCm);
+  for (int point = pointOf(LEFT) + 1; point < pointOf(RIGHT); point++) {
+    if (inPath(pointAngle(point), scan.cm[point], limitCm)) return true;
+  }
+  return false;
 }
 
 float Explorer::lateralCm(Bearing bearing) const {
-  return lateralOf(angleOf(bearing), scan.cm[bearing]);
+  return lateralOf(angleOf(bearing), distanceCm(bearing));
 }
 
 // Room to rotate in place: both flanks clear of the corners' swing, or one
@@ -595,14 +632,19 @@ int Explorer::commitTurnDirection() {
   return episode.committedDirection;
 }
 
-// +1 to turn left, -1 to turn right: whichever side has more open space.
-// Distances are capped so one far reading cannot outvote a nearer wall.
+// +1 to turn left, -1 to turn right: whichever side has more open space, by
+// the mean of every point's reading that side of straight ahead. Distances
+// are capped so one far reading cannot outvote a nearer wall.
 int Explorer::chooseTurnDirection() {
   const float cap = params.turnCompareCapCm;
-  const float left = fminf(scan.cm[LEFT], cap) + fminf(scan.cm[FRONT_LEFT], cap);
-  const float right = fminf(scan.cm[RIGHT], cap) + fminf(scan.cm[FRONT_RIGHT], cap);
-  if (fabsf(left - right) < params.turnTieCm) return alternateDirection();
-  return left > right ? +1 : -1;
+  const int front = pointOf(FRONT);  // also how many points lie each side
+  float leftMinusRight = 0;
+  for (int i = 1; i <= front; i++) {
+    leftMinusRight += fminf(scan.cm[front - i], cap) - fminf(scan.cm[front + i], cap);
+  }
+  const float meanDifference = leftMinusRight / front;
+  if (fabsf(meanDifference) < params.turnTieCm) return alternateDirection();
+  return meanDifference > 0 ? +1 : -1;
 }
 
 // Front clear but converging on a wall at one side: step away from it. A flank

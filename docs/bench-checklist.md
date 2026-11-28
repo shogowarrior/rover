@@ -123,8 +123,9 @@ Write what you see in mecanum.md.
 
 ## 3. Scanner left and right (on the stand)
 
-In manual mode the rover holds still but keeps sweeping its five bearings, so
-the distances stay live.
+Set the sonar to Sweep first (the panel's Options, Rover): the default,
+Front, holds it straight ahead after one sweep. In manual mode the rover then
+holds still but keeps sweeping its five bearings, so the distances stay live.
 
 1. Hold a book or a flat hand about 15 cm from the sensor, level with it, at
    the rover's **left**. Within two seconds the `L` reading on `drive.py`'s
@@ -135,6 +136,18 @@ the distances stay live.
    ([src/Explorer.h](../src/Explorer.h)). Leaving it mirrored makes the rover
    turn toward the nearer wall instead of away from it.
 3. Hold the book 30 cm straight ahead: `F` should drop to about 30.
+4. **Exploring's finer sweep**, with the wheels clear of the stand: press
+   Autonomous (the wheels will turn; Stop ends it) and watch the servo stop
+   at nine points a sweep, not five. The panel's Log shows a line for each
+   sweep, such as `Sweep (cm): L 120 95 FL 88 - F 45 70 FR 80 31 R 30`: each
+   bearing's reading after its name, the points between unnamed. Stand a
+   bottle about 30 cm away, a little left of straight ahead (about 18
+   degrees, between the `F` and `FL` wedges): the number between `FL` and
+   `F` should drop to about 30, and the next line should say the rover turns
+   because the path is blocked, not "Cruise: the path is clear". A sweep
+   takes about a second. If neighbouring readings of a still scene jump
+   about, the servo is still moving when it pings: raise `servoBaseMs` in
+   `ExploreParams` ([src/Explorer.h](../src/Explorer.h)).
 
 ## 4. Echo levels and the GPIO12 hazard
 
