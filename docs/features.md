@@ -2425,7 +2425,9 @@ reviewed on its own and nothing is lost on the way:
   (`dist/blockly-media/`). The page fetches nothing: the Program tab works
   offline. Blockly starts after the rest, so driving never waits for it.
   `dist/` is not in git, so the operator builds it again after every
-  update. `npm run dev` serves it on `localhost:8766` as it is edited.
+  update; Options, Firmware, says which commit the page was built from
+  ("This panel"), so a page built before a pull can be told apart.
+  `npm run dev` serves it on `localhost:8766` as it is edited.
 - The tests run under Vitest against the same fake DOM, which now runs the
   page's modules built into one script, and are type-checked too
   (`test/tsconfig.json`); `npm run typecheck` checks both.

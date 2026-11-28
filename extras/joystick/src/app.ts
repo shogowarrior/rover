@@ -62,6 +62,8 @@
  *   blockly.ts       loadBlockly(): Blockly and its JavaScript generator,
  *                    loaded apart from the rest so driving never waits
  *   vendor/joy.js    JoyStick: the stick, vendored unmodified
+ *   env.d.ts         __PANEL_BUILD__: the commit the build says the page
+ *                    was built from (vite.config.ts)
  *
  * Every part's on...(fn) returns a function that unsubscribes fn
  * (Listeners.add, support.ts).
@@ -792,6 +794,9 @@ export const firmwareUpdate = new FirmwareUpdate({
 });
 link.onTelemetry((data) => firmwareUpdate.show(data));
 link.onState((state) => firmwareUpdate.linkState(state));
+// Beside it, the commit this page was built from (vite.config.ts): a page
+// built before the last pull is told apart only by this.
+byId("panelBuild").textContent = __PANEL_BUILD__;
 link.onOta((message) => firmwareUpdate.reply(message));
 firmwareUpdate.onStart(() => {
   if (runner.target === targets.rover) runner.abort("the rover's firmware is being updated.");

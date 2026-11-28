@@ -10,6 +10,7 @@ import path from "node:path";
 import { build } from "vite";
 import { afterAll, beforeAll, test } from "vitest";
 import { RoverBlocks } from "../src/blocks.ts";
+import { panelBuild } from "../vite.config.ts";
 import { PANEL_ROOT } from "./harness.ts";
 
 let out = "";
@@ -61,4 +62,8 @@ test("Blockly's icons sit beside the built page, where RoverBlocks.MEDIA points 
   const wanted = fs.readdirSync(path.join(PANEL_ROOT, "node_modules", "blockly", "media")).filter((name) => /\.(svg|cur|gif|png)$/.test(name));
   assert.ok(wanted.includes("sprites.svg"), "Blockly's media folder as this test knows it");
   assert.deepEqual(fs.readdirSync(path.join(out, RoverBlocks.MEDIA)).sort(), wanted.sort());
+});
+
+test("the built page says the commit it was built from, for Options to show", () => {
+  assert.ok(html.includes(panelBuild()), `the build's stamp, ${panelBuild()}`);
 });

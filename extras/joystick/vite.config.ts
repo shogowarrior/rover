@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { viteStaticCopy } from "vite-plugin-static-copy";
@@ -14,6 +16,23 @@ export function vendoredJoy(): Plugin {
   };
 }
 
+// The commit the page is built from, and its date, which Options shows
+// beside the build the rover runs: dist/ is not in git, so a page built
+// before a pull stays as it was, and this is how the operator tells. "with
+// changes" where the panel's files differ from that commit. PANEL_BUILD in
+// the environment says it instead, for a build made from a copy outside
+// git (the try-it artifact's).
+export function panelBuild(): string {
+  if (process.env.PANEL_BUILD) return process.env.PANEL_BUILD;
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8" }).trim();
+  try {
+    const changed = git("status", "--porcelain", "--", ".") !== "";
+    return `${git("log", "-1", "--format=%h, %cs")}${changed ? ", with changes" : ""}`;
+  } catch {
+    return "not built from git";
+  }
+}
+
 // Where Blockly finds the icons its zoom controls, trash can and fields draw:
 // beside the page, so they load offline and from disk. RoverBlocks.MEDIA
 // points Blockly here, and test/build.test.ts checks the two agree.
@@ -25,6 +44,7 @@ const BLOCKLY_MEDIA = "blockly-media";
 // beside it.
 export default defineConfig({
   base: "./",
+  define: { __PANEL_BUILD__: JSON.stringify(panelBuild()) },
   plugins: [
     vendoredJoy(),
     viteSingleFile({ removeViteModuleLoader: true }),

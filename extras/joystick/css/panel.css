@@ -3180,7 +3180,8 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   margin: 0;
 }
 
-#optionsPanel #firmwareBuild {
+#optionsPanel #firmwareBuild,
+#optionsPanel #panelBuild {
   font-family: var(--mono);
   font-size: var(--t-sm);
 }

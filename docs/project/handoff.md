@@ -461,7 +461,8 @@ by Vitest, the owner's printer dashboard's toolchain, with every feature
 and test kept: `extras/joystick/src/*.ts`, wired by `app.ts`; `npm run
 build` writes one file, `dist/index.html`, Blockly inside, which opens from
 disk and fetches nothing, so the Program tab works offline now (rebuild it
-after every update: `dist/` is not in git); the tests run the page's
+after every update: `dist/` is not in git, and Options, Firmware, says
+which commit the page was built from); the tests run the page's
 modules, built into one script, against the same fake DOM, check the
 shipped build itself (`test/build.test.ts`), and are type-checked too. CI
 has a panel job, the protocol check reads the

@@ -11,6 +11,10 @@ import { afterAll, test as vitestTest } from "vitest";
 export const PANEL_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const REPO = path.join(PANEL_ROOT, "..", "..");
 
+// The commit and date the page tests' build says it was built from, in
+// place of the real build's from git (vite.config.ts, panelBuild()).
+export const PANEL_BUILD_FOR_TESTS = "1a2b3c4, 2026-11-28";
+
 // A test file's check() and test(). Each test makes many small checks and
 // reports every one that failed, not only the first, so one run shows the
 // whole of a regression; the file logs how many passed once its tests are

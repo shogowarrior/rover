@@ -480,7 +480,9 @@ beside it, to `dist/blockly-media/`. Blockly starts apart from the rest, once
 the page is up (a dynamic import, `src/blockly.ts`: inlined in the built
 page, but run only then), so driving never waits for it or depends on it.
 `dist/` is not in git: build it again after every update, or the page kept
-there runs an old copy of the protocol. `npm run dev` serves the page on
+there runs an old copy of the protocol; Options, Firmware, says which commit
+the page was built from ("This panel", `__PANEL_BUILD__`, which
+`vite.config.ts` writes from git). `npm run dev` serves the page on
 `http://localhost:8766` as it is edited. `index.html` is the page; an inline
 script in its `<head>` puts the remembered look on before the first paint,
 and another, first in `<body>` because the build puts the stylesheets at the
@@ -1150,7 +1152,8 @@ calibration block of `sim.ts` with how to measure each.
 ## Firmware updates over the link
 
 The panel's Options (the gear) has a Firmware section after Keys: the
-build the rover runs, Choose for a `firmware.bin`, an OTA password field,
+build the rover runs, the commit the panel itself was built from, Choose
+for a `firmware.bin`, an OTA password field,
 Update and Cancel, a progress bar and a status line, which says why Update
 is off while it is ("Connect to the rover first.") and an update's result
 until the next file is chosen. It is the panel's own

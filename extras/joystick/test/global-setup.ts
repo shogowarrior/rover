@@ -8,7 +8,7 @@ import path from "node:path";
 import { build, type Rolldown } from "vite";
 import type { TestProject } from "vitest/node";
 import { vendoredJoy } from "../vite.config.ts";
-import { PANEL_ROOT } from "./harness.ts";
+import { PANEL_BUILD_FOR_TESTS, PANEL_ROOT } from "./harness.ts";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -25,6 +25,9 @@ export default async function setup(project: TestProject) {
     configFile: false,
     logLevel: "warn",
     plugins: [vendoredJoy()],
+    // What the real build writes from git (panelBuild()), fixed here so a
+    // test can look for it.
+    define: { __PANEL_BUILD__: JSON.stringify(PANEL_BUILD_FOR_TESTS) },
     resolve: {
       alias: [
         { find: /^\.\/vendor\/joy\.js$/, replacement: ours("joy-spy.ts") },

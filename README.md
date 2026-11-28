@@ -60,7 +60,8 @@ default install path, `~/.platformio/penv/bin/pio`.
 5. **Drive it.** Build the panel (Node 22.12 or later), and build it again
    after every update of this repository: `dist/` is not in git, so an old
    build stays where it is, and its copy of the protocol may no longer
-   match the firmware:
+   match the firmware (the gear's Options, Firmware, says which commit the
+   page was built from):
    ```
    cd extras/joystick && npm ci && npm run build
    ```

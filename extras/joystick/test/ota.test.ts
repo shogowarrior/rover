@@ -9,8 +9,9 @@ import crypto from "node:crypto";
 // Time-limited: a file is read and a program run through promises, which a
 // regression could leave unsettled (vitest.config.ts).
 import { test } from "vitest";
-import { loadPage, all, flush, connectOpen, title, type Page, type FakeSocket } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, title, attribute, type Page, type FakeSocket } from "./fake-dom.ts";
 import { telemetry } from "./firmware.ts";
+import { PANEL_BUILD_FOR_TESTS } from "./harness.ts";
 import { md5 } from "../src/md5.ts";
 
 const hex = (bytes: crypto.BinaryLike) => crypto.createHash("md5").update(bytes).digest("hex");
@@ -280,6 +281,17 @@ test("Update stays off, saying why, until the link is up, the rover reports its 
   assert.ok(off("Connect to the rover first."), status(page).textContent);
   assert.equal(ws.sent.length, 0, `sent ${ws.sent}`);
   assert.deepEqual(page.errors, []);
+});
+
+test("Options says which commit this page was built from, beside the rover's build, link or no link", () => {
+  // dist/ is not in git, so a page built before a pull stays as it was:
+  // this line is how the operator tells (vite.config.ts, panelBuild()).
+  const page = loadPage();
+  assert.equal(page.$("panelBuild").textContent, PANEL_BUILD_FOR_TESTS);
+  assert.match(attribute(page.$("panelBuild").parentNode!, "title"), /Build the panel again after every update/);
+  const ws = connectOpen(page);
+  ws.serverMsg(telemetry({ firmware: "0123456789abcdef0123456789abcdef" }));
+  assert.equal(page.$("panelBuild").textContent, PANEL_BUILD_FOR_TESTS, "the rover's build changes nothing of the panel's");
 });
 
 test("choosing: Choose opens the picker; only an ESP32 app image is offered, with its size and build", async () => {
