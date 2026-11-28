@@ -453,6 +453,22 @@ sweep followed by a fine one around the best gap was weighed and left for
 the IMU (features.md, F10, says why), and F10 lists the rover-side ideas it
 did not build.
 
+The panel's half is F11, in three pull requests from branch
+`claude/project-thread-nksxce`, each merged before the next starts. The
+first moves the panel to strict TypeScript modules built by Vite and tested
+by Vitest, the owner's printer dashboard's toolchain, with every feature
+and test kept: `extras/joystick/src/*.ts`, wired by `app.ts`; `npm run
+build` writes one file, `dist/index.html`, Blockly inside, which opens from
+disk and fetches nothing, so the Program tab works offline now; the tests
+run the page as Vite builds it, against the same fake DOM, and are
+type-checked too. CI has a panel job, the protocol check reads the
+TypeScript, the build hook runs the panel's tests with Vitest, and the
+desktop pane's preview runs `npm run dev`. A thread working on the panel
+runs `npm ci` in `extras/joystick` first. The second brings an installable
+PWA (served from `localhost`: features.md, F11, says why) and libraries in
+place of the panel's own code where one does the job better; the third,
+simple UI improvements, the control stack among them.
+
 ## Current work
 
 The owner's panel and controls requests of 2026-10-03. [features.md](../features.md)
@@ -487,7 +503,9 @@ them, the view beside both tabs and the open tab. F9, from 2026-11-16, is
 done: manual at every boot, the sonar's modes, the log and metrics, the
 checks, the pad's spare buttons, the serial console, the priority, and the
 settings kept on the rover. F10, from 2026-11-28, is done: a finer sweep
-when exploring.
+when exploring. F11, from the same message, is under way: the panel in
+TypeScript on Vite (its first pull request), then an installable PWA and
+libraries, then UI improvements.
 
 **One thread at a time,** each on one item or a few related ones: each item
 builds on the one before, and every thread edits this file and features.md.
@@ -526,6 +544,12 @@ and the next thread's task names that branch.
   USB, then bench-checklist.md, sections 6 (the pad's new buttons, pad
   control off) and 11 (the serial console, the priority, settings lasting
   through a reset, the checks, recording with `client/ws.py`).
+- F11's next two pull requests, from the same thread: the PWA and the
+  library swaps, then the UI improvements (features.md, F11, "Plan").
+- F11's check for the owner, which needs a real browser: build the panel
+  (`npm ci && npm run build` in `extras/joystick`), open `dist/index.html`
+  from disk in Chrome, Safari and Firefox, and check that the Program tab's
+  block editor loads with no internet, its icons drawn.
 - F10's check for the owner, which needs the rover: bench-checklist.md,
   section 3, step 4 (nine stops a sweep, a bottle at 18 degrees heard
   between `FL` and `F`, a sweep's time). F10's "Ideas, not built" in

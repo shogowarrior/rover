@@ -120,7 +120,7 @@ export class RoverSettings {
   static AIM_SEND_MS = 100;
 
   static SONAR: readonly SegmentOption<string>[] = Object.freeze([
-    Object.freeze({ value: SONAR_MODES[0], word: "Sweep", hint: "Sweep: in manual mode the sonar sweeps all five bearings, as it does exploring." }),
+    Object.freeze({ value: SONAR_MODES[0], word: "Sweep", hint: "Sweep: in manual mode the sonar keeps sweeping its five bearings." }),
     Object.freeze({ value: SONAR_MODES[1], word: "Front", hint: "Front: in manual mode the sonar looks straight ahead, and reads it more often." }),
     Object.freeze({ value: SONAR_MODES[2], word: "Aim", hint: "Aim: in manual mode the sonar holds the angle you set, here or by dragging on the scan." }),
   ]);

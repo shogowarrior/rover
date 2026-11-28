@@ -19,7 +19,10 @@ comments of 2026-11-05 again and replaces the layout F3 to F3j built: two
 cells at the top and two panes under them. F3's entries stay as the
 history of how the panel got there. The owner's question of 2026-11-28,
 whether a finer sonar sweep would be better, is
-[F10](#f10-a-finer-sweep-when-exploring), done.
+[F10](#f10-a-finer-sweep-when-exploring), done; its panel half, the panel
+in TypeScript on well-kept libraries, an installable PWA, and simple UI
+improvements, is [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements),
+under way.
 [project/handoff.md](project/handoff.md) says where the
 project stands and how a thread starts; this file is the goal's detail.
 
@@ -249,7 +252,7 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
 | think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
-| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | The thread moving the panel to TypeScript and Vite |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the PWA and libraries, then the UI improvements, next |
 | i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
 | and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
 
@@ -347,8 +350,10 @@ on.
   ([F8](#f8-two-cells-at-the-top-two-panes-below)); on the simulator
   target it shows and sets the simulator's own scheme and sends nothing.
 - Every new way to lose control comes with its failsafe in the same change.
-- Classic scripts from `file://`, no modules or packages; each new class is
-  named in `app.ts`'s header.
+- The page opens from disk (`dist/index.html`, one file, built by Vite) and
+  fetches nothing; strict TypeScript modules in `extras/joystick/src/`, each
+  new one named in `app.ts`'s header ([F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements);
+  until then, classic scripts from `file://`, no modules or packages).
 - Never delete a feature; consolidate rather than copy (shared helpers, one
   template for production and tests).
 
@@ -2377,6 +2382,68 @@ belong to its own thread.
 6. The pad's rumble while something is near ahead (F4 deferred rumble).
 7. With the IMU: turn by heading to the centre of the widest gap, and scan
    its edges finely first.
+
+## F11. The panel in TypeScript, a PWA, and UI improvements
+
+**Asked.** On 2026-11-28 (verbatim above): "think about other improvements,
+features ( not necessarily complicated) but UI ones too or to modify control
+UI stack etc. BTW, make sure the artifact and eventually the PWA is optmized
+and use good code like TS, JS and not just python. [...] we can use those UI
+items instead of our own to reduce custom codebase and feature which are far
+more better in these libs."
+
+**Before.** The panel was 30 classic scripts loaded in order from
+`extras/joystick/js/`, sharing one global scope, with no build, no packages
+and no types; Blockly came from a CDN at run time, so the Program tab needed
+the internet. Its 367 tests ran under `node --test`.
+
+**Plan.** Three pull requests, each merged before the next, so that each is
+reviewed on its own and nothing is lost on the way:
+
+1. **TypeScript, Vite and Vitest (PR 1, this one).** The same panel, every
+   feature and test kept, as strict TypeScript modules built by Vite, the
+   owner's printer dashboard's toolchain (Vite 8, Vitest 5, TypeScript 5.9,
+   pinned exactly).
+2. **An installable PWA, and libraries in place of custom code.** A manifest,
+   icons and a service worker (vite-plugin-pwa), and well-kept libraries
+   wherever one does a part's job better than the panel's own code does.
+3. **Simple UI improvements,** the control stack among them.
+
+**Done in PR 1.**
+
+- `extras/joystick/src/*.ts`: the modules, each exporting what it defined,
+  wired by `app.ts`, which `main.ts` loads. Strict TypeScript (`tsc` reports
+  nothing, `allowJs` off); `protocol.ts` holds the shapes of what goes over
+  the link (`Telemetry`, the settings, log and metrics frames, an update's
+  replies, a command). No behaviour changed: where a type needed the code
+  reshaped, it runs as before.
+- `npm run build` writes one file, `dist/index.html`, with every module, the
+  stylesheets and Blockly inside (vite-plugin-singlefile), which opens from
+  disk as the panel always did, and Blockly's icons beside it
+  (`dist/blockly-media/`). The page fetches nothing: the Program tab works
+  offline. Blockly loads after the rest, so driving never waits for it.
+  `npm run dev` serves it on `localhost:8766` as it is edited.
+- The tests run under Vitest against the same fake DOM, which now runs the
+  page as Vite builds it, and are type-checked too (`test/tsconfig.json`);
+  `npm run typecheck` checks both.
+- CI has a panel job (install, type check, tests, build);
+  `tools/check_protocol.py` reads the panel's TypeScript; the build hook runs
+  the panel's tests with Vitest; the desktop pane's preview runs Vite.
+- What a classic page needed and a module does not is gone: app.ts's checks
+  for a simulator script left out of the page.
+
+**Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
+UI. Moving the panel to a framework would throw away a layout, its measured
+steps and its hundreds of tested behaviours, for the same page. Typed
+modules on Vite keep all of it, and let PR 2 bring in libraries part by
+part.
+
+**Why the PWA serves from this computer.** An installed PWA must come from
+https or localhost. A page served over https may not open the rover's
+`ws://` link (mixed content), and the rover takes browser pages only from a
+file, this computer or the local network (`protocol::originAllowed()`). So
+PR 2's PWA installs from `localhost`, served by this computer; the file
+from disk stays the way that needs nothing running.
 
 ## Menu or explicit: every control
 

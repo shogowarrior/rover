@@ -251,12 +251,12 @@ the design and the rules it keeps.
 ```
 ~/.platformio/penv/bin/pio test -e native     # unit tests on the host, no board needed
 python3 tools/check_protocol.py               # the clients agree with the firmware
-node --test extras/joystick/test/             # the browser panel and its simulator, in Node
+npm test --prefix extras/joystick            # the browser panel and its simulator, in Node (npm ci there first)
 python3 -m unittest discover -s client -p 'test_*.py'  # ws.py's recorder and exporter
 ```
 
-CI runs all four, parses the Python scripts in `client/` and every panel
-script, and builds every board environment on each pull request and each
+CI runs all four, parses the Python scripts in `client/`, type-checks and
+builds the panel, and builds every board environment on each pull request and each
 push to `main`. What no test can know (which motor is on which terminal,
 which way the servo turns) is covered by
 [docs/bench-checklist.md](docs/bench-checklist.md).
