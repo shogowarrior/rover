@@ -26,7 +26,7 @@
 import type { Telemetry } from "./protocol.ts";
 import { MODE_AUTONOMOUS } from "./protocol.ts";
 
-export interface ReadoutsElements {
+interface ReadoutsElements {
   mode: HTMLElement;
   move: HTMLElement;
   phaseCell: HTMLElement;

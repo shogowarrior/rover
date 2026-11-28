@@ -1,11 +1,13 @@
 /**
  * The rover's blocks for Google Blockly, and the editor that holds them.
  *
- * Blockly loads apart from the rest of the panel (blockly.ts), so it can be
- * missing: a chunk that fails to load. Driving never depends on it, and
- * nothing in this file touches it as the file loads: a BlockEditor installs
- * the blocks when app.ts builds one, which it does only once Blockly is there. RoverBlocks.TYPES, EXAMPLES, sanitize() and
- * tooltip() need no Blockly, and load in Node for the tests.
+ * Blockly starts apart from the rest of the panel (blockly.ts), once the
+ * page is up, so it can be missing: it can fail to load or to start.
+ * Driving never depends on it, and nothing in this file touches it as the
+ * file loads: a BlockEditor installs the blocks when app.ts builds one,
+ * which it does only once Blockly is there. RoverBlocks.TYPES, EXAMPLES,
+ * sanitize() and tooltip() need no Blockly at run time, so they work, and
+ * the tests run them, where it never started.
  *
  * A block's code only ever awaits methods of `api`, the one argument the
  * compiled program is given by ProgramRunner (program.ts). Every statement is
@@ -31,17 +33,7 @@ import { Listeners, memory } from "./support.ts";
 import type { Timer } from "./support.ts";
 
 type BlockInfo = utils.toolbox.BlockInfo;
-
-// A toolbox category as the rover writes it: Blockly reads cssConfig as it
-// does cssconfig.
-interface RoverCategory {
-  kind: string;
-  name: string;
-  categorystyle: string;
-  cssConfig?: { row: string };
-  contents?: BlockInfo[];
-  custom?: string;
-}
+type CategoryInfo = utils.toolbox.CategoryInfo;
 type ToolboxInfo = utils.toolbox.ToolboxInfo;
 type BlocklyLib = BlocklyApi["Blockly"];
 type CodeGenerator = BlocklyApi["generator"];
@@ -49,18 +41,18 @@ type Precedence = BlocklyApi["Order"];
 
 // A workspace as Blockly.serialization saves it: JSON, whose shape
 // sanitize() checks before any load.
-export type WorkspaceState = Record<string, unknown>;
+type WorkspaceState = Record<string, unknown>;
 
 // A rover program compiled: an async function of the one argument it is
 // given, api (ProgramRunner's).
-export type CompiledProgram = (api: unknown) => Promise<void>;
+type CompiledProgram = (api: unknown) => Promise<void>;
 
 // A serialised block, as far as the examples write one.
 interface BlockState {
   type: string;
   fields?: Record<string, unknown>;
-  inputs?: Record<string, Link>;
-  next?: Link;
+  inputs?: Record<string, ConnectionState>;
+  next?: ConnectionState;
   extraState?: unknown;
 }
 
@@ -70,8 +62,8 @@ interface ShadowState {
   fields: Record<string, unknown>;
 }
 
-// What a connection holds.
-interface Link {
+// What a connection holds, as Blockly.serialization names it.
+interface ConnectionState {
   block?: BlockState | null;
   shadow?: BlockState;
 }
@@ -94,7 +86,7 @@ interface Fit extends View {
   width: number;
 }
 
-export interface BlockEditorOptions extends BlocklyApi {
+interface BlockEditorOptions extends BlocklyApi {
   storageKey: string;
 }
 
@@ -251,13 +243,18 @@ export class RoverBlocks {
   static toolbox(): ToolboxInfo {
     const number = RoverBlocks.#number;
     const block = (type: string, extra: Partial<BlockInfo> = {}): BlockInfo => ({ kind: "block", type, ...extra });
-    const category = (name: string, key: string, contents: { contents: BlockInfo[] } | { custom: string }): RoverCategory => ({
+    // Blockly's types make id, colour and hidden required, though each may
+    // be undefined: the rover sets none of them.
+    const category = (name: string, key: string, contents: { contents: BlockInfo[] } | { custom: string }): CategoryInfo => ({
       kind: "category",
       name,
+      id: undefined,
       categorystyle: `${key}_category`,
+      colour: undefined,
       // A pill with a dot of the category's colour (program.css): the class
       // says which, as Blockly paints the row's own colour inline.
-      cssConfig: { row: `blocklyToolboxCategory roverCategory roverCategory-${key}` },
+      cssconfig: { row: `blocklyToolboxCategory roverCategory roverCategory-${key}` },
+      hidden: undefined,
       ...contents,
     });
 
@@ -313,7 +310,7 @@ export class RoverBlocks {
           block("text_join"),
         ] }),
       ],
-    } as ToolboxInfo;
+    };
   }
 
   /* --- the blocks -------------------------------------------------------- */
@@ -808,7 +805,7 @@ export class BlockEditor {
   // null otherwise. A width of 0: to fit once the editor has one.
   #fit: Fit | null = null;
   #startScale = 0.85;
-  #saveTimer: Timer | null = null;
+  #saveTimer: Timer | undefined = undefined;
   #scheme: string | null = null;
   #warned = new WeakMap<Block, string | null>(); // block -> the scheme warning it carries, or null
   #changeListeners = new Listeners();
@@ -1067,7 +1064,7 @@ export class BlockEditor {
   }
 
   #scheduleSave(): void {
-    clearTimeout(this.#saveTimer ?? undefined);
+    clearTimeout(this.#saveTimer);
     this.#saveTimer = setTimeout(() => {
       memory.remember(this.#storageKey, JSON.stringify(this.save()));
     }, BlockEditor.SAVE_DELAY_MS);

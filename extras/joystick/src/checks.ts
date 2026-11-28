@@ -81,7 +81,7 @@ export class Checks {
   #whyOff: () => string;
   #running: string | null = null; // the check telemetry reports, or null
   #heard = false; // a frame has shown a check since the press
-  #unseenTimer: Timer | null = null; // gives up on checks no frame has shown
+  #unseenTimer: Timer | undefined = undefined; // gives up on checks no frame has shown
   #listeners = new Listeners();
 
   constructor({ driver, ask, whyOff }: ChecksOptions) {
@@ -114,7 +114,7 @@ export class Checks {
     if (this.whyNot()) return false;
     if (!(await this.#ask.ask(Checks.QUESTION)) || this.whyNot()) return false;
     this.#heard = false;
-    clearTimeout(this.#unseenTimer ?? undefined);
+    clearTimeout(this.#unseenTimer);
     this.#unseenTimer = setTimeout(() => {
       if (!this.#heard) this.#letGo();
     }, Checks.CONFIRM_MS);
@@ -135,8 +135,8 @@ export class Checks {
   }
 
   #letGo(): void {
-    clearTimeout(this.#unseenTimer ?? undefined);
-    this.#unseenTimer = null;
+    clearTimeout(this.#unseenTimer);
+    this.#unseenTimer = undefined;
     if (!this.#driver.checking) return;
     this.#driver.endChecks();
     this.#listeners.emit();

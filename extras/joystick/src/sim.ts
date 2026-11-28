@@ -41,20 +41,17 @@ export interface Point {
 
 // Where the chassis is: its centre, and its heading in radians
 // counter-clockwise from +x.
-export interface Pose extends Point {
+interface Pose extends Point {
   heading: number;
 }
 
 // Forward speed, leftward speed (m/s) and counter-clockwise turn rate
 // (rad/s), in the rover's frame.
-export interface Twist {
+interface Twist {
   vx: number;
   vy: number;
   w: number;
 }
-
-// What this file reads comes from support.ts, protocol.ts and mecanum.ts, as
-// modules, so it loads the same in the page and in Node.
 
 /* --- calibration ---------------------------------------------------------- */
 
@@ -84,7 +81,7 @@ export const SIM_DEADBAND_PWM = 0;
 // floor by hand, and compare the effort with pushing it while the wheels are
 // lifted. (No row of today's wheel table needs a released wheel to turn, so
 // for now it changes nothing; see RoverSim.twistForWheels.)
-export const SIM_RELEASED_DRAG = 0.25;
+const SIM_RELEASED_DRAG = 0.25;
 
 // The chassis plate (docs/BOM.md: 255 x 160 mm, the kit's own figure), which
 // is also the footprint the simulator keeps out of walls, and the wheels set
@@ -107,13 +104,13 @@ export const SIM_SONAR = Object.freeze({ rangeCm: 400, maxIncidenceDeg: 60 });
 
 /* --- the chassis ---------------------------------------------------------- */
 
-export interface RoverSimOptions {
+interface RoverSimOptions {
   pose?: Pose;
   releasedDrag?: number;
 }
 
 // A new contact: the obstacle's name, and roughly where it was met.
-export interface Bump {
+interface Bump {
   obstacle: string;
   at: Point;
 }
@@ -432,7 +429,7 @@ export class RoverSim {
 // Walls and boxes, in metres from the room's lower-left corner. Every
 // obstacle is a chain of segments: a wall is one, a box is a closed loop of
 // four. Each has a name for "bumped into ...", with its article.
-export interface Obstacle {
+interface Obstacle {
   name: string;
   points: readonly Point[];
   closed: boolean;
@@ -440,7 +437,7 @@ export interface Obstacle {
 }
 
 // Drawn but not an obstacle.
-export interface Outline {
+interface Outline {
   name: string;
   x: number;
   y: number;
@@ -448,7 +445,7 @@ export interface Outline {
   h: number;
 }
 
-export interface RoomOptions {
+interface RoomOptions {
   name: string;
   width: number;
   height: number;
@@ -458,7 +455,7 @@ export interface RoomOptions {
 }
 
 // A box's centre and size in metres, and its turn in degrees.
-export interface BoxShape {
+interface BoxShape {
   x: number;
   y: number;
   w: number;
@@ -466,13 +463,13 @@ export interface BoxShape {
   deg?: number;
 }
 
-export interface RoomPreset {
+interface RoomPreset {
   label: string;
   build: () => Room;
 }
 
 // Where a ray first meets a surface.
-export interface RayHit {
+interface RayHit {
   distance: number;
   incidence: number;
   obstacle: string;
@@ -758,20 +755,20 @@ export class Room {
 // builds it (#resetWorld), and there is no first aim from nowhere to time.
 // One of the scan's bearings: the telemetry key its distance goes under, and
 // where it points in degrees, positive to the rover's left.
-export interface SimBearing {
+interface SimBearing {
   key: BearingKey;
   bearing: number;
 }
 
 // A bearing's last reading: in cm, when it was taken, and from where.
-export interface SonarReading {
+interface SonarReading {
   cm: number;
   at: number;
   from: Pose;
 }
 
 // A bearing with its last reading, or null, for drawing.
-export interface BearingReading extends SimBearing {
+interface BearingReading extends SimBearing {
   reading: SonarReading | null;
 }
 
@@ -807,15 +804,7 @@ export class SimSonar {
   #readyAt = 0;
   #lastPingAt!: number; // when the last ping was; settle() sets it first
 
-  // Array.isArray alone narrows a readonly list to any[].
-  static #enough(bearings: readonly SimBearing[] | undefined): bearings is readonly SimBearing[] {
-    return Array.isArray(bearings) && bearings.length >= 2;
-  }
-
-  constructor(bearings: readonly SimBearing[] | undefined) {
-    if (!SimSonar.#enough(bearings)) {
-      throw new TypeError("SimSonar needs the scan bearings (BEARINGS in scan.js)");
-    }
+  constructor(bearings: readonly SimBearing[]) {
     this.#bearings = bearings;
     this.#readings = bearings.map(() => null);
   }
@@ -958,7 +947,7 @@ export class SimSonar {
  *                      when something starts that does
  *   state              a snapshot for drawing
  */
-export interface SimTargetOptions {
+interface SimTargetOptions {
   bearings: readonly SimBearing[];
   room?: string;
   releasedDrag?: number;
@@ -1119,9 +1108,7 @@ export class SimTarget {
   #wakeListeners = new Listeners();
   #modeListeners = new Listeners<[Mode]>();
 
-  // Built with no options it fails in SimSonar, which says what it needs.
-  constructor(options: SimTargetOptions);
-  constructor({ bearings, room = "living", releasedDrag = SIM_RELEASED_DRAG, scheme = SCHEME_NORMAL }: Partial<SimTargetOptions> = {}) {
+  constructor({ bearings, room = "living", releasedDrag = SIM_RELEASED_DRAG, scheme = SCHEME_NORMAL }: SimTargetOptions) {
     this.#sonar = new SimSonar(bearings);
     this.#sim = new RoverSim({ releasedDrag });
     this.#scheme = scheme;

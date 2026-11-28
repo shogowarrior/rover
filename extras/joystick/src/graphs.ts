@@ -29,39 +29,41 @@
  */
 
 import { RoverHistory } from "./history.ts";
-import type { Stamped } from "./history.ts";
 import { FAR_CM } from "./protocol.ts";
 import type { Metrics, Telemetry } from "./protocol.ts";
 import { dom } from "./support.ts";
 
-export interface GraphsOptions {
+interface GraphsOptions {
   history: RoverHistory;
   box: HTMLElement;
   clock?: () => number;
 }
 
-// What a chart shows, and where it reads it: from the metrics frames or from
-// telemetry. A reading that is not a finite number is a gap.
-interface SeriesBase {
+// What a series read from one sample, and when the sample came. A reading
+// that is not a finite number is a gap.
+interface Reading {
+  at: number;
+  value: number | null | undefined;
+}
+
+// What a chart shows, how often its samples come (every, in ms), and how it
+// reads them from what history keeps: the metrics frames or telemetry.
+interface Series {
   key: string;
   every: number;
   name: string;
   about: string;
   unit: string;
+  readings: (history: RoverHistory) => Reading[];
   say: (v: number) => string;
 }
 
-interface MetricsSeries extends SeriesBase {
-  from: "metrics";
-  read: (m: Metrics) => number | null | undefined;
-}
-
-interface TelemetrySeries extends SeriesBase {
-  from: "telemetry";
-  read: (t: Telemetry) => number | null | undefined;
-}
-
-type Series = MetricsSeries | TelemetrySeries;
+// A series' readings from each metrics frame kept, and from each telemetry
+// frame kept.
+const fromMetrics = (read: (m: Metrics) => number | null | undefined) => (history: RoverHistory): Reading[] =>
+  history.metrics.map(({ at, frame }) => ({ at, value: read(frame.metrics) }));
+const fromTelemetry = (read: (t: Telemetry) => number | null | undefined) => (history: RoverHistory): Reading[] =>
+  history.telemetry.map(({ at, frame }) => ({ at, value: read(frame) }));
 
 interface Chart {
   series: Series;
@@ -83,24 +85,24 @@ export class RoverGraphs {
 
   static SERIES: readonly Series[] = Object.freeze<Series[]>([
     Object.freeze<Series>({
-      key: "loopHz", from: "metrics", every: 2000, name: "Loop", about: "The rover's loop rate", unit: "Hz",
-      read: (m) => m.loopHz, say: (v) => `${Math.round(v)} Hz`,
+      key: "loopHz", every: 2000, name: "Loop", about: "The rover's loop rate", unit: "Hz",
+      readings: fromMetrics((m) => m.loopHz), say: (v) => `${Math.round(v)} Hz`,
     }),
     Object.freeze<Series>({
-      key: "heap", from: "metrics", every: 2000, name: "Free heap", about: "The rover's free heap", unit: "KB",
-      read: (m) => (m.heap === undefined ? undefined : m.heap / 1024), say: (v) => `${Math.round(v)} KB`,
+      key: "heap", every: 2000, name: "Free heap", about: "The rover's free heap", unit: "KB",
+      readings: fromMetrics((m) => (m.heap === undefined ? undefined : m.heap / 1024)), say: (v) => `${Math.round(v)} KB`,
     }),
     Object.freeze<Series>({
-      key: "rssi", from: "metrics", every: 2000, name: "WiFi", about: "The rover's WiFi signal", unit: "dBm",
-      read: (m) => m.rssi, say: (v) => `${Math.round(v)} dBm`,
+      key: "rssi", every: 2000, name: "WiFi", about: "The rover's WiFi signal", unit: "dBm",
+      readings: fromMetrics((m) => m.rssi), say: (v) => `${Math.round(v)} dBm`,
     }),
     Object.freeze<Series>({
-      key: "temperature", from: "telemetry", every: 1000, name: "Chip", about: "The ESP32 chip's temperature", unit: "°C",
-      read: (t) => t.temperature, say: (v) => `${v.toFixed(1)}°C`,
+      key: "temperature", every: 1000, name: "Chip", about: "The ESP32 chip's temperature", unit: "°C",
+      readings: fromTelemetry((t) => t.temperature), say: (v) => `${v.toFixed(1)}°C`,
     }),
     Object.freeze<Series>({
-      key: "distanceFront", from: "telemetry", every: 1000, name: "Front", about: "The front distance", unit: "cm",
-      read: (t) => (t.distanceFront === undefined || t.distanceFront >= FAR_CM ? null : t.distanceFront), say: (v) => `${Math.round(v)} cm`,
+      key: "distanceFront", every: 1000, name: "Front", about: "The front distance", unit: "cm",
+      readings: fromTelemetry((t) => (t.distanceFront === undefined || t.distanceFront >= FAR_CM ? null : t.distanceFront)), say: (v) => `${Math.round(v)} cm`,
     }),
   ]);
 
@@ -150,24 +152,11 @@ export class RoverGraphs {
     return minutes === 1 ? "the last minute" : `the last ${minutes} minutes`;
   }
 
-  // What the series reads from each sample kept since `start`.
-  #readings(series: Series, start: number): Array<Stamped<number | null | undefined>> {
-    if (series.from === "metrics") {
-      return this.#history.metrics
-        .filter((sample) => sample.at >= start)
-        .map(({ at, frame }) => ({ at, frame: frame.metrics ? series.read(frame.metrics) : null }));
-    }
-    return this.#history.telemetry
-      .filter((sample) => sample.at >= start)
-      .map(({ at, frame }) => ({ at, frame: frame ? series.read(frame) : null }));
-  }
-
   #drawChart({ series, figure, now, range, svg, line }: Chart, start: number, end: number, span: string): void {
     const { W, H, GAP } = RoverGraphs;
-    const samples = this.#readings(series, start).map(({ at, frame: value }) => ({
-      at,
-      value: typeof value === "number" && Number.isFinite(value) ? value : null,
-    }));
+    const samples = series.readings(this.#history)
+      .filter((reading) => reading.at >= start)
+      .map(({ at, value }) => ({ at, value: typeof value === "number" && Number.isFinite(value) ? value : null }));
     const values = samples.flatMap((s) => (s.value === null ? [] : [s.value]));
     const latest = samples.length ? samples[samples.length - 1].value : null;
     now.textContent = latest === null ? "—" : series.say(latest);

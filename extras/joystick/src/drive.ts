@@ -279,8 +279,8 @@ export class Driver {
 
   #driving: DriveState | null = null; // {move, speed} this panel is sending, or null
   #lastSentAt = 0; // performance.now() of the last drive command sent
-  #repeatTimer: Timer | null = null;
-  #checksTimer: Timer | null = null; // re-sends RUN_CHECKS while the checks are held
+  #repeatTimer: Timer | undefined = undefined;
+  #checksTimer: Timer | undefined = undefined; // re-sends RUN_CHECKS while the checks are held
 
   #manualInputListeners = new Listeners<[stick?: StickName]>();
   #standDownListeners = new Listeners<[reason: string]>();
@@ -314,7 +314,7 @@ export class Driver {
   }
 
   get checking(): boolean {
-    return this.#checksTimer !== null;
+    return this.#checksTimer !== undefined;
   }
 
   onManualInput(fn: (stick?: StickName) => void): () => void {
@@ -482,7 +482,7 @@ export class Driver {
     if (!this.#driving) return;
     this.#send(this.#driving.move, this.#driving.speed);
     this.#lastSentAt = performance.now();
-    clearTimeout(this.#repeatTimer ?? undefined);
+    clearTimeout(this.#repeatTimer);
     this.#repeatTimer = setTimeout(() => this.#transmit(), REPEAT_MS);
   }
 
@@ -500,14 +500,14 @@ export class Driver {
 
   // Nothing is sent: the rover ends the checks itself once the re-sends stop.
   #letGoChecks(): void {
-    clearTimeout(this.#checksTimer ?? undefined);
-    this.#checksTimer = null;
+    clearTimeout(this.#checksTimer);
+    this.#checksTimer = undefined;
   }
 
   #stopRepeating(): void {
     this.#driving = null;
-    clearTimeout(this.#repeatTimer ?? undefined);
-    this.#repeatTimer = null;
+    clearTimeout(this.#repeatTimer);
+    this.#repeatTimer = undefined;
   }
 
   // Always sends STOP, which ends autonomous mode too: only Stop and the end of
@@ -668,9 +668,9 @@ export class Driver {
       this.#steer();
     });
     if (typeof ResizeObserver !== "function") return;
-    let settle: Timer | null = null;
+    let settle: Timer | undefined;
     const observer = new ResizeObserver(() => {
-      clearTimeout(settle ?? undefined);
+      clearTimeout(settle);
       settle = setTimeout(() => this.#refit(), Driver.REFIT_MS);
     });
     for (const stick of this.#sticks) observer.observe(stick.box);

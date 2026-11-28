@@ -42,13 +42,13 @@
 
 import { Listeners, dom, memory, pressSegment, segment } from "./support.ts";
 // One look: a theme in a flavour, worn as <html data-look>.
-export interface Look {
+interface Look {
   id: string;
   theme: string;
   flavour: string;
 }
 
-export interface LookPickerOptions {
+interface LookPickerOptions {
   flavours: HTMLElement;
   themes: HTMLElement;
 }

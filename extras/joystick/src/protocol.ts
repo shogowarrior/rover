@@ -160,7 +160,6 @@ export const OTA_CHUNK_BYTES = 1000;
 
 export type Scheme = typeof SCHEME_NORMAL | typeof SCHEME_ADVANCED;
 export type Mode = typeof MODE_AUTONOMOUS | typeof MODE_MANUAL;
-export type SonarMode = (typeof SONAR_MODES)[number];
 export type PadState = (typeof PAD_STATES)[number];
 export type Source = (typeof SOURCES)[number];
 
@@ -172,12 +171,20 @@ export interface Command {
   duration: number;
 }
 
-// The frames the rover sends (src/Protocol.cpp), key for key as
-// test/vectors/telemetry.json and stream.json hold them. Each key is
-// optional: some come only now and then, and a rover with older firmware
-// sends fewer. Link checks only that a frame is an object, so the names are
-// strings, not the panel's own unions: a name the panel does not know must
-// read as unknown, never as one it does.
+// The frames the rover sends (src/Protocol.cpp): Telemetry, Settings,
+// LogFrame and Metrics below are the firmware's wire contract, key for key
+// as test/vectors/telemetry.json and stream.json hold them. The firmware's
+// test_protocol checks what it writes against those vectors, the panel's
+// tests feed the same frames to the page, and tools/check_protocol.py
+// checks the names and keys the clients copy against src/. Nothing checks
+// them at run time: Link checks only that a frame is an object, and casts
+// it. So a field is typed as the firmware writes it, a number, a boolean
+// or a list, and a reader still checks a value's type before it uses it,
+// which is also how it tells a key that did not come.
+// Each key is optional: some come only now and then, and a rover with
+// older firmware sends fewer. A name is a string, not the panel's own
+// union: a name the panel does not know must read as unknown, never as one
+// it does.
 export interface Telemetry {
   mode?: string;
   move?: string;

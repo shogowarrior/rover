@@ -27,7 +27,7 @@
  * Its only interface is the elements' own: everything else is the
  * operator's to open and close.
  */
-export interface PopoverOptions {
+interface PopoverOptions {
   menu?: boolean;
 }
 

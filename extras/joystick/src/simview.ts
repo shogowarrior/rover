@@ -56,7 +56,7 @@ import { degrees, dom, isPrimaryPress, radians } from "./support.ts";
 import type { Attributes, Timer } from "./support.ts";
 
 // What the constructor takes besides the slot and the target.
-export interface SimViewOptions {
+interface SimViewOptions {
   layout?: HTMLElement | null;
 }
 
@@ -170,7 +170,7 @@ export class SimView {
   #pxPerCm = 1;
   #drawn: Drawn = {};
   #raf: number | null = null;
-  #tickTimer: Timer | null = null;
+  #tickTimer: Timer | undefined = undefined;
   #lastTick: number | null = null;
   #drag: Drag | null = null;
   #showRays = true;
@@ -250,14 +250,14 @@ export class SimView {
   #wake() {
     if (typeof requestAnimationFrame !== "function") return;
     if (document.hidden) {
-      if (this.#tickTimer !== null) clearTimeout(this.#tickTimer);
-      this.#tickTimer = null;
+      clearTimeout(this.#tickTimer);
+      this.#tickTimer = undefined;
       this.#lastTick = null;
       if (this.#raf !== null) cancelAnimationFrame(this.#raf);
       this.#raf = null;
       return;
     }
-    if (this.#tickTimer === null) this.#tickTimer = setTimeout(() => this.#tick(), SimView.TICK_MS);
+    if (this.#tickTimer === undefined) this.#tickTimer = setTimeout(() => this.#tick(), SimView.TICK_MS);
     if (this.#raf === null) this.#raf = requestAnimationFrame(() => this.#frame());
   }
 
@@ -276,7 +276,7 @@ export class SimView {
   }
 
   #tick() {
-    this.#tickTimer = null;
+    this.#tickTimer = undefined;
     if (document.hidden) {
       this.#lastTick = null;
       return;
