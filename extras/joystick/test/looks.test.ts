@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
-import { PANEL_ROOT } from "./fake-dom.ts";
+import { PANEL_ROOT } from "./harness.ts";
 import { stylesheet, cssRules, lookBlocks, tokensOf, type LookBlock } from "./css.ts";
 import { RoverBlocks } from "../src/blocks.ts";
 import { LookPicker } from "../src/look.ts";
@@ -106,7 +106,6 @@ type Rgba = [number, number, number, number];
 type Colour = readonly [number, number, number, ...number[]];
 
 /* --- reading the looks --------------------------------------------------- */
-
 
 // [r, g, b, alpha], from the forms looks.css writes: #rgb, #rrggbb and
 // rgb(r g b / alpha). Anything else fails by name rather than be guessed at.
@@ -267,7 +266,7 @@ test("no other stylesheet declares a look's token", () => {
 test("a dark look turns light art light, a light look leaves it, and Blockly's icons take it", () => {
   for (const look of lookBlocks()) {
     const art = look.declared.get("--light-art");
-    assert.ok((look.id ?? "").endsWith("-light") ? art === "none" : /^invert\(1\)/.test(art ?? ""), `${look.id}'s --light-art is ${art}`);
+    assert.ok(look.id.endsWith("-light") ? art === "none" : /^invert\(1\)/.test(art ?? ""), `${look.id}'s --light-art is ${art}`);
   }
   const icons = cssRules(stylesheet("program.css")).filter((rule) => /\.blockly(Zoom|Trash) > image$/m.test(rule.selector));
   assert.ok(icons.length > 0 && icons.every((rule) => /filter:\s*var\(--light-art\)/.test(rule.body)), "program.css filters the icons by --light-art");
@@ -299,7 +298,7 @@ test("index.html's theme-color is the default look's --case", () => {
 // caret) dark or light by color-scheme.
 test("every look's color-scheme is its flavour", () => {
   for (const look of lookBlocks()) {
-    assert.equal(look.declared.get("color-scheme"), look.id!.split("-").pop(), `${look.id}'s color-scheme`);
+    assert.equal(look.declared.get("color-scheme"), look.id.split("-").pop(), `${look.id}'s color-scheme`);
   }
 });
 

@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 // Time-limited: a file is read and a program run through promises, which a
 // regression could leave unsettled (vitest.config.ts).
 import { test } from "vitest";
-import { loadPage, all, flush, connectOpen, type Page, type FakeSocket } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, title, type Page, type FakeSocket } from "./fake-dom.ts";
 import { telemetry } from "./firmware.ts";
 import { md5 } from "../src/md5.ts";
 
@@ -258,7 +258,7 @@ test("Update stays off, saying why, until the link is up, the rover reports its 
   ws.serverMsg(telemetry({ firmware: RUNNING }));
   assert.equal(status(page).textContent, "", "and gone with the old firmware");
   assert.equal(page.$("firmwareBuild").textContent, RUNNING.slice(0, 8));
-  assert.ok(!start(page).disabled && /^Send the file to the rover/.test(start(page).title), start(page).title);
+  assert.ok(!start(page).disabled && /^Send the file to the rover/.test(title(start(page))), start(page).title);
   assert.ok(cancel(page).disabled && cancel(page).title === "No update to cancel.");
   assert.ok(progress(page).hidden, "no bar before an update");
 
@@ -367,7 +367,7 @@ test("an update: begin with the file's size and MD5, then one piece per answer f
   assert.equal(status(page).dataset.tone, "good");
   assert.equal(progress(page).value, image.length);
   assert.ok(cancel(page).disabled);
-  assert.ok(start(page).disabled && /restarting/.test(start(page).title), start(page).title);
+  assert.ok(start(page).disabled && /restarting/.test(title(start(page))), start(page).title);
   assert.ok(!page.$("firmwareChoose").disabled, "a file can be chosen meanwhile");
 
   // The old firmware's last frames, before it restarts, do not count.

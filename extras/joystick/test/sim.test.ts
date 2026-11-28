@@ -7,32 +7,30 @@
 // Rover frame, as in sim.ts: x out of the nose, y out of the left side, w
 // counter-clockwise. World: x right, y up, heading counter-clockwise from +x.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 // Time-limited: a preview awaits its runner's end, which a regression could
 // leave unsettled (vitest.config.ts).
 import { test } from "vitest";
-
 import * as protocol from "../src/protocol.ts";
 import { MOTIONS, motionNamed } from "../src/mecanum.ts";
-import * as sim from "../src/sim.ts";
+import { RoverSim, Room, SimSonar, SimTarget, SIM_WHEEL_MAX_MPS, SIM_DEADBAND_PWM, SIM_CHASSIS, type SimLogLine } from "../src/sim.ts";
 import { ProgramRunner, type Program, type ProgramApi } from "../src/program.ts";
-const { RoverSim, Room, SimSonar, SimTarget, SIM_WHEEL_MAX_MPS, SIM_DEADBAND_PWM, SIM_CHASSIS } = sim;
-type SimTarget = sim.SimTarget;
 import { RoverBlocks } from "../src/blocks.ts";
 // The panel's own BEARINGS: the simulator takes them as they are, and never
 // keeps a copy.
 import { BEARINGS } from "../src/scan.ts";
-import fs from "node:fs";
-import path from "node:path";
-import { loadPage, all, flush, connectOpen, pageFrames, PANEL_ROOT, type Node_, type PageOptions, found } from "./fake-dom.ts";
+import { radians, degrees } from "../src/support.ts";
+import { loadPage, all, flush, connectOpen, pageFrames, found, attribute, type Node_, type PageOptions } from "./fake-dom.ts";
+import { PANEL_ROOT } from "./harness.ts";
 import { src, CODES, telemetry } from "./firmware.ts";
-import { stylesheet, cssRules, blockRules, outside, type CssRule } from "./css.ts";
+import { stylesheet, cssRules, blockRules, outside, bodyOf, firstBodyOf } from "./css.ts";
 
 // The telemetry a target reports, which it always has: a simulator has no link to lose.
 const dataOf = (target: SimTarget): protocol.Telemetry => found(target.telemetry().data, "the target reported no telemetry");
 const near = (actual: number, expected: number, tolerance: number, what: string) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual} is not within ${tolerance} of ${expected}`);
 const sign = (v: number) => (Math.abs(v) < 1e-9 ? 0 : Math.sign(v));
-import { radians, degrees } from "../src/support.ts";
 
 // Advance a target by `realMs` of frames, letting a program's promises settle
 // between frames as the page's event loop would.
@@ -398,7 +396,7 @@ test("telemetry carries each bearing's last ping, never a fresh measurement", as
 test("the chassis stops at a wall, and says what it bumped into", async () => {
   const target = new SimTarget({ bearings: BEARINGS, room: "box" });
   target.place({ x: 1, y: 1, heading: 0 });
-  const said: sim.SimLogLine[] = [];
+  const said: SimLogLine[] = [];
   target.onLog((entry) => said.push(entry));
   target.hold(protocol.MOVE_FORWARD, 255);
   await run(target, 3000);
@@ -765,7 +763,7 @@ test("command() takes over from a program's held motion: its release stops nothi
 
 test("explore() says it is not simulated, reports AUTONOMOUS and stands still", async () => {
   const target = new SimTarget({ bearings: BEARINGS, room: "living" });
-  const said: sim.SimLogLine[] = [];
+  const said: SimLogLine[] = [];
   target.onLog((entry) => said.push(entry));
   target.hold(protocol.MOVE_FORWARD, 128);
   await run(target, 300);
@@ -1005,17 +1003,14 @@ test("a program previews the same at any frame rate and any playback", async () 
 
 /* --- nothing is ever sent ------------------------------------------------- */
 
-test("a preview never sends: a spy link, socket and driver see nothing", async () => {
-  // Whatever the simulator might reach for by name, in the page's one global
-  // scope, records instead of sending.
+test("a preview never sends: a spy socket sees nothing", async () => {
+  // sim.ts is a module: the page's Link and Driver are out of its reach (the
+  // next test runs a preview beside them, in the page), and a global is all
+  // it could send through. So the WebSocket global, which this test replaces
+  // and puts back, records instead of sending.
   const sent: unknown[] = [];
-  const spy = { send: (frame: unknown) => sent.push(frame) };
-  // The page's globals by name, which this test replaces and puts back.
-  const g = globalThis as unknown as Record<string, unknown>;
-  const saved = { link: g.link, driver: g.driver, WebSocket: g.WebSocket };
-  g.link = spy;
-  g.driver = new Proxy({}, { get: (_: object, name: string | symbol) => (...args: unknown[]) => sent.push({ driver: name, args }) });
-  g.WebSocket = class { constructor(url: string) { sent.push({ socket: url }); } send(d: unknown) { sent.push(d); } };
+  const saved = { WebSocket: globalThis.WebSocket };
+  Object.assign(globalThis, { WebSocket: class { constructor(url: string) { sent.push({ socket: url }); } send(d: unknown) { sent.push(d); } } });
   try {
     const target = new SimTarget({ bearings: BEARINGS, room: "course" });
     target.hold(protocol.MOVE_FORWARD, 255);
@@ -1235,15 +1230,15 @@ test("the view: a bearing to the rover's left reads, and is drawn, on its left",
   assert.deepEqual(rays.map((ray) => ray.getAttribute("data-zone")), readings.map(zone), `zones for ${readings}`);
   assert.equal(rays[0].getAttribute("data-zone"), "warn", "the top wall, 32 cm away, is closing in");
   const css = stylesheet("sim.css");
-  const heavy = (selector: string) => (cssRules(css).find((r) => r.selector === selector) ?? { body: "" }).body;
-  assert.match(heavy('.sim-rays line:is([data-zone="warn"], [data-zone="stop"])'), /stroke-width:\s*3;/, "a near ray heavier than the 1.5 of a clear one");
-  assert.match(heavy(".sim-swatch.ray:is(.stop, .warn)"), /border-top-width:\s*4px;/, "its key heavier than the 2 px of a clear one");
+  const rules = cssRules(css);
+  assert.match(firstBodyOf(rules, '.sim-rays line:is([data-zone="warn"], [data-zone="stop"])'), /stroke-width:\s*3;/, "a near ray heavier than the 1.5 of a clear one");
+  assert.match(firstBodyOf(rules, ".sim-swatch.ray:is(.stop, .warn)"), /border-top-width:\s*4px;/, "its key heavier than the 2 px of a clear one");
   // A clear ray fades as it ages, in --ok-body (a yellower green where the
   // floor is blue, or the faded green is teal: looks.test.ts), its key too.
   const clear = rays.filter((ray) => ray.getAttribute("data-zone") === "clear");
   assert.ok(clear.length > 0, "a clear ray drawn");
   assert.ok(clear.every((ray) => ray.getAttribute("stroke") === "var(--ok-body)"), `clear rays in --ok-body: ${clear.map((ray) => ray.getAttribute("stroke"))}`);
-  assert.match(heavy(".sim-swatch.ray.clear"), /border-color:\s*var\(--ok-body\)/, "its key in --ok-body");
+  assert.match(firstBodyOf(rules, ".sim-swatch.ray.clear"), /border-color:\s*var\(--ok-body\)/, "its key in --ok-body");
   assert.deepEqual(page.errors, []);
 });
 
@@ -1305,10 +1300,9 @@ test("the view: one row of controls, the same on both tabs, one speed list, and 
   }
 
   const css = stylesheet("sim.css");
-  const rule = (rules: CssRule[], selector: string) => (rules.find((r) => r.selector === selector) ?? { body: "" }).body;
-  assert.ok(!/flex-wrap:\s*wrap/.test(rule(cssRules(css), ".sim-bar")), "the bar never wraps");
-  assert.match(rule(cssRules(css), ".sim-room,\n.sim-speed-pick"), /appearance:\s*none/, "no browser arrow");
-  assert.match(rule(cssRules(css), ".sim-caret"), /pointer-events:\s*none/, "a press on the caret opens the list");
+  assert.ok(!/flex-wrap:\s*wrap/.test(firstBodyOf(cssRules(css), ".sim-bar")), "the bar never wraps");
+  assert.match(firstBodyOf(cssRules(css), ".sim-room,\n.sim-speed-pick"), /appearance:\s*none/, "no browser arrow");
+  assert.match(firstBodyOf(cssRules(css), ".sim-caret"), /pointer-events:\s*none/, "a press on the caret opens the list");
   // Nothing on the bar but the speed's list (and the clock and the times
   // of the preview's words, which a held playback has no use for) comes
   // or goes with the tab: what hides at a width hides on both tabs.
@@ -1319,16 +1313,16 @@ test("the view: one row of controls, the same on both tabs, one speed list, and 
   // each reaching over the bar's edges to a full touch target's height.
   const tools = cssRules(css).filter((r) => /--sim-tool:/.test(r.body)).map((r) => found(r.body.match(/--sim-tool:\s*([^;]+);/), "no --sim-tool")[1]);
   assert.deepEqual(tools, ["var(--ctl)"], "the tools one height everywhere");
-  const reach = rule(cssRules(css), ".sim-tool::before");
+  const reach = firstBodyOf(cssRules(css), ".sim-tool::before");
   assert.match(reach, /position:\s*absolute/, "a touch target over the tool");
   assert.match(reach, /inset:\s*calc\(\(var\(--sim-tool\) - var\(--tap\)\) \/ 2\) 0;/, "as tall as a full touch target");
-  assert.match(rule(cssRules(css), ".sim-tool"), /position:\s*relative/, "hung from its tool");
+  assert.match(firstBodyOf(cssRules(css), ".sim-tool"), /position:\s*relative/, "hung from its tool");
   const settings = found(cssRules(css).find((r) => r.selector === ".sim-more" && /position:\s*absolute/.test(r.body)), "no .sim-more rule");
   assert.match(settings.body, /top:\s*calc\([^;]*var\(--sim-tool\)/, "the settings open below the bar's one row");
   // Held at 1x (the Drive tab), the list leaves the bar, and the settings
   // say why: a list of one speed is no choice, and greyed-out speeds read
   // as broken.
-  assert.match(rule(cssRules(css), '.sim[data-held="yes"] .sim-bar .sim-pick'), /display:\s*none/, "held: no list on the bar");
+  assert.match(firstBodyOf(cssRules(css), '.sim[data-held="yes"] .sim-bar .sim-pick'), /display:\s*none/, "held: no list on the bar");
   page.evalIn('simView.holdPlayback("Driven from the Drive tab, the simulator runs in real time.")');
   const why = one("sim-held");
   assert.equal(one("sim").dataset.held, "yes");
@@ -1390,21 +1384,21 @@ test("the view: the motion and the clock in the bar's one row, a metre in the ro
   // its slider changed nothing, said so in its title, and stayed (the
   // reviews' laptops 4, tablets 5). The calibration is sim.ts's.
   assert.ok(!all(panel).some((n) => n.tagName === "INPUT" && n.getAttribute("type") === "range"), "no slider that changes nothing");
-  assert.ok(!/drag/i.test(all(panel).map((n) => n.textContent || "").join(" ")) && !/drag/.test(one("sim-settings").getAttribute("title") ?? ""), "nor a word of it");
+  assert.ok(!/drag/i.test(all(panel).map((n) => n.textContent || "").join(" ")) && !/drag/.test(attribute(one("sim-settings"), "title")), "nor a word of it");
   assert.equal(typeof page.evalIn("targets.simulator.releasedDrag"), "number", "the calibration kept in the simulator");
   const css = stylesheet("sim.css");
-  const rule = (selector: string) => cssRules(outside(css, "@container")).filter((r) => r.selector === selector).map((r) => r.body).join("");
-  assert.match(rule(".sim-about"), /white-space:\s*nowrap/, "the settings' words a line each");
-  assert.match(rule(".sim-key-row"), /white-space:\s*nowrap/, "the key's rows a line each");
-  assert.match(rule(".sim-status"), /white-space:\s*nowrap/, "one line");
-  assert.match(rule(".sim-status"), /min-width:\s*0/, "giving way in the bar, never pushing the settings off it");
+  const rules = cssRules(outside(css, "@container"));
+  assert.match(bodyOf(rules, ".sim-about"), /white-space:\s*nowrap/, "the settings' words a line each");
+  assert.match(bodyOf(rules, ".sim-key-row"), /white-space:\s*nowrap/, "the key's rows a line each");
+  assert.match(bodyOf(rules, ".sim-status"), /white-space:\s*nowrap/, "one line");
+  assert.match(bodyOf(rules, ".sim-status"), /min-width:\s*0/, "giving way in the bar, never pushing the settings off it");
   for (const selector of [".sim-status", ".sim-twist", ".sim-move", ".sim-clock"]) {
-    assert.doesNotMatch(rule(selector), /position:\s*absolute/, `${selector} in the row, not over the room`);
+    assert.doesNotMatch(bodyOf(rules, selector), /position:\s*absolute/, `${selector} in the row, not over the room`);
   }
   // How fast gives way a whole part at a time, the share of full speed
   // first, then the travel, the turn last (simview.ts): never cut to
   // "0...".
-  const twist = rule(".sim-twist");
+  const twist = bodyOf(rules, ".sim-twist");
   assert.match(twist, /flex-wrap:\s*wrap/, "a part that does not fit wraps out of sight");
   assert.match(twist, /overflow:\s*hidden/);
   assert.match(twist, /height:\s*16px/, "one line tall");
@@ -1418,7 +1412,7 @@ test("the view: the motion and the clock in the bar's one row, a metre in the ro
   const hidesMove = cssRules(css).filter((r) => /\.sim-move\b/.test(r.selector) && /display:\s*none/.test(r.body));
   assert.deepEqual(hidesMove.map((r) => r.selector), ['.sim-move[data-fit="no"],\n.sim-clock[data-fit="no"]', ".sim-status > .sim-move,\n  .sim-status > .sim-twist"], "the move hidden only where measured not to fit, or with no room for any");
   assert.match(css, /@container simstatus \(max-width: 69\.98px\) \{\s*\.sim-status > \.sim-move,\s*\.sim-status > \.sim-twist \{ display: none; \}/, "under 70 px of room, none");
-  assert.doesNotMatch(rule(".sim-move"), /ellipsis/, "never cut short");
+  assert.doesNotMatch(bodyOf(rules, ".sim-move"), /ellipsis/, "never cut short");
   // The clock with its caption, or not at all: a bare "4.8 s" after "50%"
   // read as how long the move lasts (the reviews' laptops 3, tablets 4).
   assert.ok(!cssRules(css).some((r) => /\.sim-clock \.label/.test(r.selector) && /display:\s*none/.test(r.body)), "no width takes the clock's caption alone");
@@ -1458,15 +1452,15 @@ test("the view: it fills its slot on every layout, and each room fits whatever s
   const { PAD: pad } = page.evalIn("({ PAD: SimView.PAD })");
   assert.equal(2 + 16 + pad.left + pad.right, 24, "--vcw: what the card adds across");
   assert.equal(2 + 3 + 8 + 32 + 4 + pad.top + pad.bottom, 55, "--vch: what it adds down");
-  assert.match(cssRules(outside(stylesheet("sim.css"), "@media")).filter((r) => r.selector === ".sim").map((r) => r.body).join(""), /padding:\s*3px var\(--s-2\) var\(--s-2\);/, "the view's padding: 3 px over the bar, 8 round the room");
+  assert.match(bodyOf(cssRules(outside(stylesheet("sim.css"), "@media")), ".sim"), /padding:\s*3px var\(--s-2\) var\(--s-2\);/, "the view's padding: 3 px over the bar, 8 round the room");
   assert.equal(blockRules(css, "@media (min-width: 960px) and (min-height: 521px) {"), null, "no layout of its own: one view on every layout");
-  const rule = (selector: string) => cssRules(outside(css, "@media")).filter((r) => r.selector === selector).map((r) => r.body).join("");
-  const view = rule(".sim");
+  const rules = cssRules(outside(css, "@media"));
+  const view = bodyOf(rules, ".sim");
   assert.match(view, /container:\s*sim \/ size/, "a size container, so its height queries apply wherever the pane is short");
   assert.match(view, /width:\s*100%/, "the slot's width");
   assert.match(view, /height:\s*100%/, "and its height");
   assert.match(view, /position:\s*relative/, "the settings' containing block");
-  assert.match(rule(".sim-stage"), /flex:\s*1 1 auto/, "the stage takes what the bar and the status leave");
+  assert.match(bodyOf(rules, ".sim-stage"), /flex:\s*1 1 auto/, "the stage takes what the bar and the status leave");
 
   const stage = one("sim-stage");
   const map = one("sim-map");
@@ -1532,7 +1526,7 @@ test("the view: its settings open from their button, and Escape or a press outsi
   // A press on the block editor too, which Blockly keeps from going any
   // further.
   press(more);
-  page.$("programWorkspace").addEventListener("pointerdown", (event) => event.stopPropagation!());
+  page.$("programWorkspace").addEventListener("pointerdown", (event) => event.stopPropagation());
   page.fire(page.$("programWorkspace"), "pointerdown");
   assert.ok(panel.hidden, "a press Blockly stops still folds them");
   assert.deepEqual(page.errors, []);
@@ -1543,7 +1537,7 @@ test("the view: one mark per bump, gone with the trail; and where the next previ
   const twist = () => one("sim-twist").children.map((n) => n.textContent).filter(Boolean).join(" · ");
   // Where the next preview starts, in the move's title (the bar had no
   // room for it: the review's phones 2).
-  const goesOn = () => /next preview begins/.test(one("sim-move").getAttribute("title") ?? "");
+  const goesOn = () => /next preview begins/.test(attribute(one("sim-move"), "title"));
   sim.hold(protocol.MOVE_BACKWARD, 255); // into the wall behind the start
   await pageFrames(page, 2000, sim);
   sim.release();
@@ -1723,14 +1717,14 @@ function displayIn(css: string, el: Node_, sizes: Record<string, Record<string, 
     while (total && parts.length) {
       const child = parts[parts.length - 1] === ">" && parts.pop();
       const text = parts.pop() ?? "";
-      let found: number | false | null = false;
-      for (node = node ? node.parentNode : null; node && typeof node.getAttribute === "function" && found === false; node = child ? null : node.parentNode) {
-        found = compound(text, node);
-        if (found === null) return null;
-        if (found !== false) break;
+      let matched: number | false | null = false;
+      for (node = node ? node.parentNode : null; node && typeof node.getAttribute === "function" && matched === false; node = child ? null : node.parentNode) {
+        matched = compound(text, node);
+        if (matched === null) return null;
+        if (matched !== false) break;
       }
-      if (!found) return found === null ? null : false;
-      total += found;
+      if (!matched) return matched === null ? null : false;
+      total += matched;
     }
     return total || null;
   };
@@ -1816,11 +1810,11 @@ test("the view: the move whole or not at all, and where a preview goes on in its
   sim.command(protocol.STOP, 0, 400);
   await pageFrames(page, 600, sim);
   play(1);
-  assert.ok(!sim.state.atStart && /next preview begins/.test(move.getAttribute("title") ?? ""), `stopped away from its start: ${move.getAttribute("title")}`);
+  assert.ok(!sim.state.atStart && /next preview begins/.test(attribute(move, "title")), `stopped away from its start: ${move.getAttribute("title")}`);
   assert.ok(!one("sim-word").textContent, "nothing more on the bar");
   sim.reset();
   play(1);
-  assert.doesNotMatch(move.getAttribute("title") ?? "", /next preview/, "reset: back at its start");
+  assert.doesNotMatch(attribute(move, "title"), /next preview/, "reset: back at its start");
   assert.deepEqual(page.errors, []);
 });
 

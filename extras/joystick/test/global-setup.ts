@@ -5,10 +5,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { build, type Rolldown } from "vite";
 import type { TestProject } from "vitest/node";
 import { vendoredJoy } from "../vite.config.ts";
+import { PANEL_ROOT } from "./harness.ts";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -16,25 +16,26 @@ declare module "vitest" {
   }
 }
 
-const here = (file: string) => fileURLToPath(new URL(file, import.meta.url));
+// A file of the tests' own, beside this one.
+const ours = (file: string) => path.join(PANEL_ROOT, "test", file);
 
 export default async function setup(project: TestProject) {
   const output = await build({
-    root: here(".."),
+    root: PANEL_ROOT,
     configFile: false,
     logLevel: "warn",
     plugins: [vendoredJoy()],
     resolve: {
       alias: [
-        { find: /^\.\/vendor\/joy\.js$/, replacement: here("./joy-spy.ts") },
-        { find: /^\.\/blockly\.ts$/, replacement: here("./blockly-stub.ts") },
+        { find: /^\.\/vendor\/joy\.js$/, replacement: ours("joy-spy.ts") },
+        { find: /^\.\/blockly\.ts$/, replacement: ours("blockly-stub.ts") },
       ],
     },
     build: {
       write: false,
       minify: false,
       target: "es2022",
-      lib: { entry: here("./page-entry.ts"), formats: ["iife"], name: "__panel", fileName: "panel" },
+      lib: { entry: ours("page-entry.ts"), formats: ["iife"], name: "__panel", fileName: "panel" },
     },
   });
   const chunk = [output].flat().flatMap((o) => (o as Rolldown.RolldownOutput).output).find((o) => o.type === "chunk");

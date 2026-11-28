@@ -1,6 +1,7 @@
 // The panel as the page tests load it (fake-dom.ts): every module's exports
-// in one namespace, __panel, so that page.evalIn() reaches them by name, as
-// it reached the classic scripts' globals before the panel was modules.
+// in one namespace, __panel, which page.evalIn() runs a test's code inside
+// (with (__panel)), so that the code names any export bare, as the module
+// that exports it does.
 // global-setup.ts builds it, with joy-spy.ts in joy.js's place and
 // blockly-stub.ts in blockly.ts's. app.ts, the composition root, builds the
 // page as it is imported, as main.ts has it do in the browser.

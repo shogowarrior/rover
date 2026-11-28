@@ -1,11 +1,12 @@
 // The panel's stylesheets, read as the tests check them. Not a test itself:
 // Vitest runs only *.test.ts.
 import fs from "node:fs";
-import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { PANEL_ROOT } from "./harness.ts";
 
 // css/<file>, as written.
 export function stylesheet(file: string): string {
-  return fs.readFileSync(fileURLToPath(new URL(`../css/${file}`, import.meta.url)), "utf8");
+  return fs.readFileSync(path.join(PANEL_ROOT, "css", file), "utf8");
 }
 
 export interface CssRule {
@@ -20,6 +21,20 @@ export function cssRules(css: string): CssRule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
   return [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector = "", body = ""]) => ({ selector: selector.trim(), body }));
 }
+
+// What the rules for one selector declare, read from a list of rules. A
+// selector spread over lines (".a,\n.b") is the selector written on one
+// (".a, .b"): its runs of white space count as one space, in the
+// stylesheet and in the test alike.
+const sameSelector = (rule: CssRule, selector: string): boolean => rule.selector.replace(/\s+/g, " ") === selector.replace(/\s+/g, " ");
+// Every rule for it, in order, their bodies joined: "" where there is none.
+export const bodyOf = (rules: CssRule[], selector: string): string => rules.filter((r) => sameSelector(r, selector)).map((r) => r.body).join("");
+// The first rule for it alone, for a check of that one rule: "" where there
+// is none.
+export const firstBodyOf = (rules: CssRule[], selector: string): string => rules.find((r) => sameSelector(r, selector))?.body ?? "";
+// Every rule whose selector list names it, alone or among others (a rule
+// for ".a, .b" counts for ".b"), their bodies joined: "" where there is none.
+export const listBodyOf = (rules: CssRule[], selector: string): string => rules.filter((r) => r.selector.split(/,\s*/).includes(selector)).map((r) => r.body).join("");
 
 // The rules inside one @media or @container block, found by its opening as
 // written, or null when there is no such block.
@@ -47,21 +62,21 @@ export function outside(css: string, atRule: string): string {
 
 export interface LookBlock {
   selector: string;
-  id: string | undefined;
+  id: string;
   declared: Map<string, string>;
 }
 
 // css/looks.css, and then extra (CSS in its shape), block by block: its
 // selector, the look it is for (the default block's is its second
-// selector, after :root), and what it declares, name to value.
+// selector, after :root), and what it declares, name to value. Every block
+// there is a look's, so one that names none fails here.
 export function lookBlocks(extra = ""): LookBlock[] {
-  return cssRules(stylesheet("looks.css") + extra).map(({ selector, body }) => ({
-    selector,
-    id: (selector.match(/\[data-look="([\w-]+)"\]$/) || [])[1],
-    declared: new Map([...body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)].map(([, name = "", value = ""]) => [name, value.trim()])),
-  }));
+  return cssRules(stylesheet("looks.css") + extra).map(({ selector, body }) => {
+    const id = selector.match(/\[data-look="([\w-]+)"\]$/)?.[1];
+    if (id === undefined) throw new Error(`a block in looks.css that names no look: ${selector}`);
+    return { selector, id, declared: new Map([...body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)].map(([, name = "", value = ""]) => [name, value.trim()])) };
+  });
 }
 
 // A look's tokens: what it declares but color-scheme.
 export const tokensOf = (look: LookBlock): string[] => [...look.declared.keys()].filter((name) => name.startsWith("--"));
-
