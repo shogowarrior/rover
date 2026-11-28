@@ -1554,9 +1554,10 @@ on each change, and a script holds every look to WCAG AA.
   replaced the teal colours and the six tiles with a Dark | Light toggle
   and a tile per theme.
 - Every colour is a token in `css/looks.css`, one block per look, keyed by
-  `data-look` on `<html>`. `look.ts` loads in `<head>` and puts on the
-  remembered look (`rover.look` in localStorage, prefixed because Chrome
-  gives every `file://` page one storage origin). A storage that throws, or
+  `data-look` on `<html>`. The remembered look goes on from `<head>`
+  (since F11 by an inline script in `index.html`, which `look.ts` checks as
+  the module starts): `rover.look` in localStorage, prefixed because Chrome
+  gives every `file://` page one storage origin. A storage that throws, or
   an id no look has, gives the default.
 - The gear (`#options`) in the header opens Options (`#optionsPanel`), the
   tiles under Theme. On an upright phone narrower than 440 px, and on a
@@ -2421,11 +2422,16 @@ reviewed on its own and nothing is lost on the way:
   stylesheets and Blockly inside (vite-plugin-singlefile), which opens from
   disk as the panel always did, and Blockly's icons beside it
   (`dist/blockly-media/`). The page fetches nothing: the Program tab works
-  offline. Blockly loads after the rest, so driving never waits for it.
-  `npm run dev` serves it on `localhost:8766` as it is edited.
+  offline. Blockly starts after the rest, so driving never waits for it.
+  `dist/` is not in git, so the operator builds it again after every
+  update. `npm run dev` serves it on `localhost:8766` as it is edited.
 - The tests run under Vitest against the same fake DOM, which now runs the
-  page as Vite builds it, and are type-checked too (`test/tsconfig.json`);
-  `npm run typecheck` checks both.
+  page's modules built into one script, and are type-checked too
+  (`test/tsconfig.json`); `npm run typecheck` checks both.
+  `test/build.test.ts` builds the shipped page with the real
+  `vite.config.ts` each run and checks it: every script and style inside,
+  nothing fetched, the bar's colour set after the stylesheets, Blockly's
+  icons beside it.
 - CI has a panel job (install, type check, tests, build);
   `tools/check_protocol.py` reads the panel's TypeScript; the build hook runs
   the panel's tests with Vitest; the desktop pane's preview runs Vite.

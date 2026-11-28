@@ -5,18 +5,21 @@
  * Every colour is a token of css/looks.css, one block of them per look,
  * keyed by data-look, and the look in force is <html>'s. A look is a theme
  * in one of two flavours, Dark or Light, and the two are picked apart: a
- * Dark | Light toggle, and a tile per theme. This file loads in <head>,
- * before anything is drawn, and its one top-level call (at its foot) puts
- * the remembered look on <html> there, so the first paint is already in it.
- * A look the memory does not hold, an id no look has any more, or a memory
- * that cannot be read gives the default.
+ * Dark | Light toggle, and a tile per theme. The remembered look is on
+ * <html> before the first paint, put there by index.html's inline script in
+ * <head>, which reads LookPicker.STORAGE_KEY's key written out, since it
+ * runs before any module (a page test checks the two agree). This file runs
+ * with the panel's module, once the page is parsed, and its one top-level
+ * call (at its foot) checks that look: a look the memory does not hold, an
+ * id no look has any more, or a memory that cannot be read gives the
+ * default.
  *
  *   LookPicker.LOOKS   every look, the default first: { id, theme, flavour }.
  *                      Every theme comes in every flavour.
  *   LookPicker.STORAGE_KEY
  *                      where the look is remembered. It is not app.ts's to
- *                      give, as other parts' keys are: the look is put on
- *                      before app.ts runs.
+ *                      give, as other parts' keys are: index.html reads it
+ *                      before any module runs.
  *   LookPicker.restore()
  *                      put the remembered look on <html>, and paint the
  *                      browser's own bar (theme-color) in its case colour.
@@ -91,10 +94,9 @@ export class LookPicker {
     return [...new Set(LookPicker.LOOKS.map((look) => look[field]))];
   }
 
-  // Put the look on <html>. The browser's bar takes a colour as a plain
-  // value: in <head>, the stylesheets before this file have loaded, so it is
-  // painted with the page's first paint, not when app.ts runs. A look the
-  // page cannot read leaves it as index.html gives it.
+  // Put the look on <html>, and the browser's bar in its case colour, which
+  // the bar takes as a plain value. A look the page cannot read leaves the
+  // bar as it is.
   static #wear(look: Readonly<Look>): void {
     document.documentElement.setAttribute("data-look", look.id);
     const bar = document.querySelector('meta[name="theme-color"]');
@@ -166,7 +168,6 @@ export function lookToken(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-// The reason this file loads in <head>: the remembered look is on <html>
-// before the page is first drawn. In Node, where a test reads LOOKS, there
-// is no page.
+// As the module starts: the look index.html put on, checked. In Node, where
+// a test reads LOOKS, there is no page.
 if (typeof document !== "undefined") LookPicker.restore();

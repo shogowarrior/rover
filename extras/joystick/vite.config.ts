@@ -14,9 +14,10 @@ export function vendoredJoy(): Plugin {
   };
 }
 
-// Where Blockly finds the icons its zoom controls, trash can and fields draw
-// (RoverBlocks.MEDIA): beside the page, so they load offline and from disk.
-export const BLOCKLY_MEDIA = "blockly-media";
+// Where Blockly finds the icons its zoom controls, trash can and fields draw:
+// beside the page, so they load offline and from disk. RoverBlocks.MEDIA
+// points Blockly here, and test/build.test.ts checks the two agree.
+const BLOCKLY_MEDIA = "blockly-media";
 
 // The panel is one page holding all its scripts and styles, so that it opens
 // from disk (Chrome refuses a module script fetched from file://, but runs one
@@ -35,6 +36,9 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     emptyOutDir: true,
+    // No modulepreload links in a page that inlines every module, so none of
+    // Vite's polyfill for them, which watched every change to the document.
+    modulePreload: false,
   },
   server: { port: 8766, strictPort: true },
   preview: { port: 8766, strictPort: true },

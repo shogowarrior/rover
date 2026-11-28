@@ -1,8 +1,9 @@
 /**
  * Blockly and its JavaScript generator, for the Program tab's block editor
  * (blocks.ts). Imported on its own, after the rest of the panel, so that
- * driving never waits for it: in a served build it is a chunk of its own,
- * and wherever it fails to load the tab says so and driving goes on.
+ * driving never waits for it: the built page holds it but runs it only
+ * then (under npm run dev it is fetched as a module of its own), and
+ * wherever it fails to load or start the tab says so and driving goes on.
  *
  *   loadBlockly()   Blockly with its blocks and English words, the
  *                   generator that turns a workspace into JavaScript, and

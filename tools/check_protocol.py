@@ -72,7 +72,7 @@ EXPLORER_CPP = "src/Explorer.cpp"
 DRIVE_PY = "client/drive.py"
 RECORDER_PY = "client/recorder.py"
 WS_PY = "client/ws.py"
-PANEL_PROTOCOL_JS = "extras/joystick/src/protocol.ts"
+PANEL_PROTOCOL_TS = "extras/joystick/src/protocol.ts"
 PANEL_SCRIPTS = "extras/joystick/src/*.ts"  # a glob: every panel module (joy.js is in src/vendor/)
 
 NUMBER = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
@@ -93,11 +93,11 @@ MOVE_CODE_COPY = {
     ".ts": re.compile(r"^\s*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*(\d+)\s*;", re.M),
     ".py": re.compile(r"^([A-Z][A-Z0-9_]*)\s*=\s*(\d+)\s*(?:#.*)?$", re.M),
 }
-MOVE_CODE_CLIENTS = (DRIVE_PY, PANEL_PROTOCOL_JS)
+MOVE_CODE_CLIENTS = (DRIVE_PY, PANEL_PROTOCOL_TS)
 # Clients that carry every move code, not only those they send: the panel
 # names all eighteen motions (mecanum.ts) and sends the pivots under the
 # ADVANCED scheme.
-COMPLETE_MOVE_CODE_CLIENTS = (PANEL_PROTOCOL_JS,)
+COMPLETE_MOVE_CODE_CLIENTS = (PANEL_PROTOCOL_TS,)
 
 # How a client constant must relate to the one it follows: the test, and how
 # a problem words it.
@@ -115,50 +115,50 @@ DEADMAN = ("the firmware cuts every command to its cap, the deadman, so a longer
 # client's own:
 #   (client file, its name, relation, file, name, why it matters)
 MIRRORS = [
-    (PANEL_PROTOCOL_JS, "STOP_CM", "==", TUNING_H, "EXPLORE_STOP_CM",
+    (PANEL_PROTOCOL_TS, "STOP_CM", "==", TUNING_H, "EXPLORE_STOP_CM",
      "the panel marks a bearing blocked at the distance exploration stops at"),
-    (PANEL_PROTOCOL_JS, "GO_CM", "==", TUNING_H, "EXPLORE_GO_CM",
+    (PANEL_PROTOCOL_TS, "GO_CM", "==", TUNING_H, "EXPLORE_GO_CM",
      "the panel marks a bearing clear at the distance exploration starts at"),
-    (PANEL_PROTOCOL_JS, "FAR_CM", "==", KINEMATICS_H, "DISTANCE_FAR_CM",
+    (PANEL_PROTOCOL_TS, "FAR_CM", "==", KINEMATICS_H, "DISTANCE_FAR_CM",
      "telemetry sends this value for a bearing with no echo"),
     (DRIVE_PY, "DISTANCE_FAR_CM", "==", KINEMATICS_H, "DISTANCE_FAR_CM",
      "telemetry sends this value for a bearing with no echo"),
     (RECORDER_PY, "DISTANCE_FAR_CM", "==", KINEMATICS_H, "DISTANCE_FAR_CM",
      "telemetry sends this value for a bearing with no echo, which the exporter reports as NaN, not as a "
      "distance a graph would plot"),
-    (PANEL_PROTOCOL_JS, "PORT", "==", TUNING_H, "WEBSOCKET_PORT",
+    (PANEL_PROTOCOL_TS, "PORT", "==", TUNING_H, "WEBSOCKET_PORT",
      "the client would connect to a port nothing listens on"),
     (DRIVE_PY, "DEFAULT_PORT", "==", TUNING_H, "WEBSOCKET_PORT",
      "the client would connect to a port nothing listens on"),
-    (PANEL_PROTOCOL_JS, "TELEMETRY_MS", "==", TUNING_H, "TELEMETRY_INTERVAL_MS",
+    (PANEL_PROTOCOL_TS, "TELEMETRY_MS", "==", TUNING_H, "TELEMETRY_INTERVAL_MS",
      "the simulator publishes telemetry at the rover's pace, so a program sees readings as old as the "
      "rover's; and the scheme toggle waits three frames of it for a change it asked for"),
-    (PANEL_PROTOCOL_JS, "STICK_SEND_MS", "==", TUNING_H, "GAMEPAD_SPEED_CHANGE_MS",
+    (PANEL_PROTOCOL_TS, "STICK_SEND_MS", "==", TUNING_H, "GAMEPAD_SPEED_CHANGE_MS",
      "a dragged stick changes speed at most this often from the panel as from the gamepad; "
      "each change costs the rover a four-motor rewrite"),
-    (PANEL_PROTOCOL_JS, "SPEED_MAX", "==", KINEMATICS_H, "MOTOR_SPEED_MAX",
+    (PANEL_PROTOCOL_TS, "SPEED_MAX", "==", KINEMATICS_H, "MOTOR_SPEED_MAX",
      "the panel clamps a program's speed to this; the motor driver takes a byte"),
-    (PANEL_PROTOCOL_JS, "MOTOR_SPEED_LIMIT", "==", TUNING_H, "MOTOR_SPEED_LIMIT",
+    (PANEL_PROTOCOL_TS, "MOTOR_SPEED_LIMIT", "==", TUNING_H, "MOTOR_SPEED_LIMIT",
      "the simulator clamps a preview's speed to this, as Rover::drive() clamps the rover's; "
      "otherwise a preview drives faster and farther than the rover"),
-    (PANEL_PROTOCOL_JS, "MOVE_DURATION_MS", "<=", TUNING_H, "COMMAND_DURATION_MAX_MS", DEADMAN),
+    (PANEL_PROTOCOL_TS, "MOVE_DURATION_MS", "<=", TUNING_H, "COMMAND_DURATION_MAX_MS", DEADMAN),
     (DRIVE_PY, "MOVE_DURATION_MS", "<=", TUNING_H, "COMMAND_DURATION_MAX_MS", DEADMAN),
-    (PANEL_PROTOCOL_JS, "REPEAT_MS", "<=half", PANEL_PROTOCOL_JS, "MOVE_DURATION_MS",
+    (PANEL_PROTOCOL_TS, "REPEAT_MS", "<=half", PANEL_PROTOCOL_TS, "MOVE_DURATION_MS",
      "a held move is re-sent before its command runs out, with room for one frame to arrive late; "
      "otherwise a held stick stutters"),
-    (PANEL_PROTOCOL_JS, "REPEAT_MS", "==", TUNING_H, "GAMEPAD_REFRESH_MS",
+    (PANEL_PROTOCOL_TS, "REPEAT_MS", "==", TUNING_H, "GAMEPAD_REFRESH_MS",
      "the panel and the gamepad re-send a held move equally often"),
-    (PANEL_PROTOCOL_JS, "OTA_CHUNK_BYTES", "<=", PROTOCOL_H, "OTA_CHUNK_MAX_BYTES",
+    (PANEL_PROTOCOL_TS, "OTA_CHUNK_BYTES", "<=", PROTOCOL_H, "OTA_CHUNK_MAX_BYTES",
      "the rover fails a firmware update over a bigger piece, and a bigger one can arrive split, "
      "which drops the link"),
-    (PANEL_PROTOCOL_JS, "AIM_MAX_DEG", "==", TUNING_H, "SONAR_AIM_MAX_DEG",
+    (PANEL_PROTOCOL_TS, "AIM_MAX_DEG", "==", TUNING_H, "SONAR_AIM_MAX_DEG",
      "the rover clamps the sonar's aim to this, so the panel would draw an aim the sonar never takes"),
-    (PANEL_PROTOCOL_JS, "CONTROL_HOLD_MS", "==", TUNING_H, "CONTROL_HOLD_MS",
+    (PANEL_PROTOCOL_TS, "CONTROL_HOLD_MS", "==", TUNING_H, "CONTROL_HOLD_MS",
      "the panel says how long another controller keeps control after its last command"),
-    (PANEL_PROTOCOL_JS, "CHECK_HOLD_MS", "==", TUNING_H, "CHECK_HOLD_MS",
+    (PANEL_PROTOCOL_TS, "CHECK_HOLD_MS", "==", TUNING_H, "CHECK_HOLD_MS",
      "the rover starts a wheel's step of its checks only with a RUN_CHECKS this recent, which the "
      "panel's re-sends must keep inside"),
-    (PANEL_PROTOCOL_JS, "REPEAT_MS", "<=half", PANEL_PROTOCOL_JS, "CHECK_HOLD_MS",
+    (PANEL_PROTOCOL_TS, "REPEAT_MS", "<=half", PANEL_PROTOCOL_TS, "CHECK_HOLD_MS",
      "the panel holds the checks by re-sending RUN_CHECKS, with room for one frame to arrive late; "
      "otherwise the checks stop before a wheel's step"),
     (RECORDER_PY, "LOG_LINES_REMEMBERED", ">=", EVENT_LOG_H, "CAPACITY",
@@ -175,14 +175,14 @@ MIRRORS = [
 #   (its file, the list's name, why it matters)
 NAME_LISTS = [
     ("sonar modes", PROTOCOL_CPP, "sonarName", [
-        (PANEL_PROTOCOL_JS, "SONAR_MODES",
+        (PANEL_PROTOCOL_TS, "SONAR_MODES",
          "the rover ignores a sonar mode it does not know, so the panel's choice would do nothing"),
     ]),
     ("pad states", PROTOCOL_CPP, "padName", [
-        (PANEL_PROTOCOL_JS, "PAD_STATES", "the panel would never show the pad in that state"),
+        (PANEL_PROTOCOL_TS, "PAD_STATES", "the panel would never show the pad in that state"),
     ]),
     ("sources", SOURCE_H, "sourceName", [
-        (PANEL_PROTOCOL_JS, "SOURCES",
+        (PANEL_PROTOCOL_TS, "SOURCES",
          "the log's filter and the priority would name a controller the rover does not know: the rover "
          "ignores that priority whole"),
         (RECORDER_PY, "SOURCES",
@@ -259,11 +259,11 @@ SETTINGS_FIELD = "settings"
 WIRE_NAMES = [
     ("scheme names", KINEMATICS_H, "ControlScheme", "schemeName",
      r'\breturn\s+\w+\s*==\s*(?:\w+::)*(\w+)\s*\?\s*"([^"]*)"\s*:\s*"([^"]*)"\s*;',
-     [(PANEL_PROTOCOL_JS, None,
+     [(PANEL_PROTOCOL_TS, None,
        "the rover ignores a scheme name it does not know, so the toggle would silently do nothing")]),
     ("mode names", ROVER_H, "Mode", "writeTelemetry",
      r'\bdoc\[\s*"mode"\s*\]\s*=\s*[\w.]+\s*==\s*(?:\w+::)*(\w+)\s*\?\s*"([^"]*)"\s*:\s*"([^"]*)"\s*;',
-     [(PANEL_PROTOCOL_JS, None,
+     [(PANEL_PROTOCOL_TS, None,
        "the panel would never see the rover in that mode: its readouts, a program's "
        "\"rover is exploring\" and the simulator's telemetry all go by it"),
       (DRIVE_PY, ("MODE_AUTONOMOUS",),
@@ -956,7 +956,7 @@ class Checker:
         field in them is one src/Protocol.cpp reads.
         """
         header = self.text(PROTOCOL_H)
-        panel = self.text(PANEL_PROTOCOL_JS)
+        panel = self.text(PANEL_PROTOCOL_TS)
         if header is None or panel is None:
             return 0
         pattern, spelling = STRING_CONSTANT[".ts"]
@@ -966,9 +966,9 @@ class Checker:
             if not ours:
                 self.unreadable(PROTOCOL_H, f'{name} (constexpr char {name}[] = "...";)')
             elif not theirs:
-                self.unreadable(PANEL_PROTOCOL_JS, f"{name} ({spelling.format(name=name, value=ours.group(1))})")
+                self.unreadable(PANEL_PROTOCOL_TS, f"{name} ({spelling.format(name=name, value=ours.group(1))})")
             elif theirs.group(1) != ours.group(1):
-                self.problem(f'{PANEL_PROTOCOL_JS}: {name} = "{theirs.group(1)}", but {PROTOCOL_H} names it '
+                self.problem(f'{PANEL_PROTOCOL_TS}: {name} = "{theirs.group(1)}", but {PROTOCOL_H} names it '
                              f'"{ours.group(1)}" -- the rover ignores an action it does not know, so an update '
                              f"would wait on an answer that never comes")
         return len(OTA_NAMES)

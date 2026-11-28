@@ -3,7 +3,7 @@
   // the panel is, with Node's types, which the panel itself never sees.
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["vite/client", "node"]
+    "types": ["node"]
   },
   "include": ["**/*.ts", "../vite.config.ts", "../vitest.config.ts"]
 }

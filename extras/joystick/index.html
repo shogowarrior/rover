@@ -12,23 +12,28 @@
   <link rel="stylesheet" href="css/program.css">
   <link rel="stylesheet" href="css/sim.css">
   <link rel="stylesheet" href="css/rover.css">
-  <!-- The remembered look on <html>, and the browser's bar in its case
-       colour, before the first paint: the module at the foot runs only once
-       the page is parsed. A classic script, which Vite leaves as it is; the
-       key is LookPicker.STORAGE_KEY, and LookPicker.restore() (src/look.ts)
-       checks the look again when the module runs, putting the default in
-       place of an id no look has. -->
+  <!-- The remembered look on <html> before the first paint: the module at
+       the foot runs only once the page is parsed. A classic script, which
+       Vite leaves where it is; the key is LookPicker.STORAGE_KEY, and
+       LookPicker.restore() (src/look.ts) checks the look again when the
+       module runs, putting the default in place of an id no look has. -->
   <script>
     try {
       const look = localStorage.getItem("rover.look");
       if (look) document.documentElement.setAttribute("data-look", look);
-      const colour = getComputedStyle(document.documentElement).getPropertyValue("--case").trim();
-      if (colour) document.querySelector('meta[name="theme-color"]').setAttribute("content", colour);
     } catch {}
   </script>
 </head>
 
 <body data-link="down">
+  <!-- The browser's bar in the look's case colour, before the first paint
+       too. It reads the stylesheets, which the build puts at the end of
+       <head>, after the script above, so it runs here, the first thing in
+       <body> (test/build.test.ts checks the built page's order). -->
+  <script>
+    const colour = getComputedStyle(document.documentElement).getPropertyValue("--case").trim();
+    if (colour) document.querySelector('meta[name="theme-color"]').setAttribute("content", colour);
+  </script>
   <!-- The shell is a grid of three parts: the top, the view and the open
        tab. The top is two cells, every control the page has but the open
        tab's own: what the controls drive and its state, then how they drive
@@ -440,9 +445,9 @@
 
     <!-- Block programs: built here, previewed on the simulator if the
          operator likes, run on the rover. programtab.ts runs the tab. The
-         block editor needs Blockly, which loads from cdn.jsdelivr.net; when
-         it cannot, the tab says so in the editor's place and everything else
-         works on. -->
+         block editor needs Blockly, built into the page and started once the
+         page is up (src/blockly.ts); when it cannot start, the tab says so in
+         the editor's place and everything else works on. -->
     <section id="programTab" role="tabpanel" aria-labelledby="tabProgram" data-view="shown" hidden>
       <div class="programBar" role="toolbar" aria-label="Program">
         <!-- Its word in full, or where the toolbar is narrow its short

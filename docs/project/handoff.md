@@ -107,11 +107,12 @@ Finder's (features.md, F5, says what carried over and what did not):
 - six looks, three themes (Console, the panel's own colours and the
   default; Field, the most contrast; Blueprint) each Dark and Light, every
   colour a token in `css/looks.css`, worn as `<html data-look>`;
-- `LookPicker` (`look.ts`, loaded in `<head>` so the first paint is in
-  the remembered look): the gear in the header opens Options, a non-modal
+- `LookPicker` (`look.ts`; since F11 an inline script in `index.html`'s
+  `<head>` puts the remembered look on, so the first paint is in it): the
+  gear in the header opens Options, a non-modal
   `Popover` with a tile per look, so Stop stays one press;
 - the stick, Blockly's theme and the browser bar repaint on a change (the
-  bar from `<head>`, with the first paint), the stick's knob shading toward
+  bar before the first paint too), the stick's knob shading toward
   a rim of its look's own;
 - `test/looks.test.ts`: every look has every token, no other stylesheet
   writes a colour, and every pairing of ink and surface in its audit (a
@@ -459,9 +460,11 @@ first moves the panel to strict TypeScript modules built by Vite and tested
 by Vitest, the owner's printer dashboard's toolchain, with every feature
 and test kept: `extras/joystick/src/*.ts`, wired by `app.ts`; `npm run
 build` writes one file, `dist/index.html`, Blockly inside, which opens from
-disk and fetches nothing, so the Program tab works offline now; the tests
-run the page as Vite builds it, against the same fake DOM, and are
-type-checked too. CI has a panel job, the protocol check reads the
+disk and fetches nothing, so the Program tab works offline now (rebuild it
+after every update: `dist/` is not in git); the tests run the page's
+modules, built into one script, against the same fake DOM, check the
+shipped build itself (`test/build.test.ts`), and are type-checked too. CI
+has a panel job, the protocol check reads the
 TypeScript, the build hook runs the panel's tests with Vitest, and the
 desktop pane's preview runs `npm run dev`. A thread working on the panel
 runs `npm ci` in `extras/joystick` first. The second brings an installable

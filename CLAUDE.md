@@ -35,7 +35,8 @@ guard blocks every call, and the build check says what it skipped.
     or `test/vectors/` (the cases the panel's tests share with the host
     tests): the panel's type check, then its tests (`npm run typecheck`,
     then `npx vitest run`, in `extras/joystick`; about eleven seconds;
-    `npm ci` there first, or it says so and stops);
+    `npm ci` there first, or it says so and stops), which build the
+    shipped page too and check it (`test/build.test.ts`);
   - a `.py` file in `client/`, or anything in `test/vectors/`:
     `python3 -m unittest discover -s client -p 'test_*.py'`, the recorder
     and exporter against the firmware's frames, and `ws.py`'s usage (under

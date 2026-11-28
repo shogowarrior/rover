@@ -57,7 +57,10 @@ default install path, `~/.platformio/penv/bin/pio`.
    password, see `src/config.example.h`. Or update from the panel: the
    gear's Options, Firmware, takes the `firmware.bin` a build leaves in
    `.pio/build/<env>/` (see below).
-5. **Drive it.** Build the panel once (Node 22.12 or later):
+5. **Drive it.** Build the panel (Node 22.12 or later), and build it again
+   after every update of this repository: `dist/` is not in git, so an old
+   build stays where it is, and its copy of the protocol may no longer
+   match the firmware:
    ```
    cd extras/joystick && npm ci && npm run build
    ```

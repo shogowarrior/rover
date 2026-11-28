@@ -476,11 +476,15 @@ The panel is strict TypeScript, built by Vite. Chrome refuses module scripts
 from `file://`, so the build inlines every module and stylesheet into
 `dist/index.html` (vite-plugin-singlefile), Blockly 13.3.0 among them, from
 npm: the page fetches nothing from the network. Blockly's icons are copied
-beside it, to `dist/blockly-media/`. Blockly loads apart from the rest, after
-the page is up (a dynamic import, `src/blockly.ts`), so driving never waits
-for it or depends on it. `npm run dev` serves the page on
+beside it, to `dist/blockly-media/`. Blockly starts apart from the rest, once
+the page is up (a dynamic import, `src/blockly.ts`: inlined in the built
+page, but run only then), so driving never waits for it or depends on it.
+`dist/` is not in git: build it again after every update, or the page kept
+there runs an old copy of the protocol. `npm run dev` serves the page on
 `http://localhost:8766` as it is edited. `index.html` is the page; an inline
-script in its `<head>` puts the remembered look on before the first paint.
+script in its `<head>` puts the remembered look on before the first paint,
+and another, first in `<body>` because the build puts the stylesheets at the
+end of `<head>`, colours the browser's bar in that look.
 Every version is pinned exactly, in `package.json` and `package-lock.json`,
 as the firmware's are in `platformio.ini`. The panel reads like the
 firmware: small classes in `extras/joystick/src/`, each documenting its
@@ -494,14 +498,18 @@ its family names and the move names telemetry reports (`mecanum.ts`), and
 the simulator's own copies (`sim.ts`). `protocol.ts` also holds the shapes
 of what goes over the link (`Telemetry` and the other frames). `joy.js` is
 a vendored third-party joystick (`vendor/joy.js`, typed by `vendor/joy.d.ts`;
-the build exports its one name): leave it unmodified. `test/` runs the real
-page, built once a run (`test/global-setup.ts`), in Node against a fake DOM,
-WebSocket and clock (`panel.test.ts`, the keyboard in
+the build exports its one name): leave it unmodified. `test/` runs the
+page's modules, built once a run into one script (`test/global-setup.ts`),
+in Node against `index.html`'s source in a fake DOM, WebSocket and clock
+(`panel.test.ts`, the keyboard in
 `keys.test.ts`, and the rover's settings, checks, aim, log and graphs in
 `rover.test.ts`), and the runner and blocks (`program.test.ts`), the
 simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
 tokens and contrast (`looks.test.ts`) and a firmware update with its MD5
-(`ota.test.ts`) on their own. The test build puts `test/joy-spy.ts` in
+(`ota.test.ts`) on their own, and `build.test.ts` builds the shipped page
+with the real `vite.config.ts` and checks what the build does to it (every
+script and style inside, nothing fetched, the order of the scripts the
+first paint needs, Blockly's icons beside it). The test build puts `test/joy-spy.ts` in
 joy.js's place, which records each stick it builds, and `test/blockly-stub.ts`
 in Blockly's, which never loads (or fails to, `loadPage({ blockly: "fails" })`).
 `test/firmware.ts` reads what they check against in the firmware's `src/` and
@@ -892,8 +900,9 @@ themes (Console, the default, Field and Blueprint) in Dark and Light, worn
 as `<html data-look>`. The gear, at the end of the top's second cell,
 opens Options (the rover's settings first, below), where `look.ts` offers a Dark | Light toggle that keeps
 the theme and a tile per theme that keeps the flavour, and remembers the
-look; it loads in `<head>`, so the page is drawn in that look from the
-first paint, and paints the browser's bar (`theme-color`) then too. Every
+look. `index.html`'s inline scripts put the remembered look on and paint
+the browser's bar (`theme-color`) before the first paint, and `look.ts`
+checks that look as the module starts. Every
 look keeps four
 signal hues, each with one job: blue (`--live`) for the operator's own
 controls (the knob, the slider, focus, Connect, Run, and Autonomous's

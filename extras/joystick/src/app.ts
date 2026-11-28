@@ -6,7 +6,8 @@
  *
  *   support.ts       what the parts share: Listeners, memory, dom, segment,
  *                    pressSegment, labelSegment, clamp, radians, degrees,
- *                    abortableWait, isPrimaryPress, reportFault, fitSteps
+ *                    abortableWait, isPrimaryPress, reportFault, fitSteps,
+ *                    byId
  *   look.ts          LookPicker, lookToken: the page's looks, the one in
  *                    force, and the Dark | Light toggle and theme tiles
  *                    that pick one
@@ -66,7 +67,9 @@
  * (Listeners.add, support.ts).
  *
  * Below, each wiring concern is a block of its own. A new part is built and
- * wired in a new block, rather than by growing another.
+ * wired in a new block, rather than by growing another. A part the page
+ * tests reach by name is exported for them (test/page-entry.ts); nothing
+ * else imports this file but main.ts.
  */
 
 import { AskDialog } from "./ask.ts";
@@ -134,7 +137,7 @@ byId("changeAddress").addEventListener("click", () => {
 // it again, the link's state changes (which shows or hides the card), or
 // the scan's card changes size.
 export const connectCard = document.querySelector<HTMLElement>(".connectCard")!;
-export function fitConnect(): void {
+function fitConnect(): void {
   const go = byId("connectGo");
   go.textContent = go.dataset.full ?? null;
   connectCard.dataset.fit = "full";
@@ -255,8 +258,8 @@ byId("stop").addEventListener("click", () => {
 // its note saying it. A switch that did nothing read as broken (the
 // reviewers' round 2), and its title says so too while the link is down
 // (titleAuto(), the target's block).
-export const AUTO_NEEDS_LINK = "Autonomous needs the rover connected: connect, then press it again.";
-export const autoToggle = new AutoToggle({
+const AUTO_NEEDS_LINK = "Autonomous needs the rover connected: connect, then press it again.";
+const autoToggle = new AutoToggle({
   button: byId("auto"),
   driver,
   link,
@@ -336,7 +339,7 @@ familySelector.onChange((family) => driver.setFamily(family));
 // for then (FamilySelector.awaitPress); a link that goes takes the requests
 // with it. The translate stick sends the same moves under either scheme, so
 // it drives on.
-export const answerPresses = () => {
+const answerPresses = () => {
   familySelector.awaitPress("move", false);
   familySelector.awaitPress("pivot", false);
 };
@@ -403,9 +406,9 @@ export const targetSwitch = new TargetSwitch<Target>({
   storageKey: "rover.target",
   formerKey: "rover.programTarget",
 });
-export const autoButton = byId("auto");
+const autoButton = byId("auto");
 // index.html titles every button (the page's tests check it).
-export const autoTitle = autoButton.getAttribute("title")!;
+const autoTitle = autoButton.getAttribute("title")!;
 // On the simulator target the toggles are the simulator's, and the link
 // chip in the top's first cell still speaks for the rover: "Rover:" before
 // its word, or the rover's glyph where the cell is narrow, on that target
@@ -431,19 +434,19 @@ export const linkAlert = byId("linkAlert");
 export const roverAway = byId("roverAway");
 // The view's line over the simulator, while the rover explores: the
 // chip's glyph alone said it on a phone (the reviewers' round 2).
-export const ROVER_AWAY = Object.freeze({
+const ROVER_AWAY = Object.freeze({
   now: "The rover is exploring on its own. Stop stops it.",
   last: "Last seen exploring on its own. Reconnect, then Stop.",
 });
-export const programTabPanel = byId("programTab");
+const programTabPanel = byId("programTab");
 export const programConnect = byId("programConnect");
 // Each alert by its word in the chip's data-alert.
-export type AlertKey = "motors" | "exploring";
-export interface ChipAlert {
+type AlertKey = "motors" | "exploring";
+interface ChipAlert {
   element: HTMLElement;
   why: (live: boolean) => string;
 }
-export const ALERTS: Readonly<Record<AlertKey, ChipAlert>> = Object.freeze({
+const ALERTS: Readonly<Record<AlertKey, ChipAlert>> = Object.freeze({
   motors: {
     element: byId("alertMotors"),
     why: () => "No motors: the rover's motor shield did not answer when it booted, so the wheels cannot move. Check its wiring and power, then reset the rover with its wheels off the ground.",
@@ -455,8 +458,8 @@ export const ALERTS: Readonly<Record<AlertKey, ChipAlert>> = Object.freeze({
       : "Rover exploring, as last reported: the link to it has gone or gone quiet, so it may still be driving itself. Stop stops it once the link is back."),
   },
 });
-export let roverExploring = false; // the rover's mode as last reported, kept when its link goes
-export let modeHeard = false; // whether this link, up now, has reported it
+let roverExploring = false; // the rover's mode as last reported, kept when its link goes
+let modeHeard = false; // whether this link, up now, has reported it
 link.onTelemetry((data) => {
   if (typeof data.mode !== "string") return;
   roverExploring = data.mode === MODE_AUTONOMOUS;
@@ -465,11 +468,11 @@ link.onTelemetry((data) => {
 link.onState((state) => {
   if (state !== "up") modeHeard = false;
 });
-export function viewShowsScan(): boolean {
+function viewShowsScan(): boolean {
   if (driven.simulator) return false;
   return programTabPanel.hidden || programTabPanel.dataset.view !== "hidden";
 }
-export function markAlert(): void {
+function markAlert(): void {
   const reporting = link.state === "up" || link.state === "stale";
   const live = link.state === "up" && modeHeard;
   const on = (Object.keys(ALERTS) as AlertKey[]).filter((key) => (key === "motors"
@@ -502,7 +505,7 @@ export function markAlert(): void {
 // style follows the target or the link (the view test). Again whenever the
 // alert is marked, which is as the link, the target, the tab or the view
 // changes.
-export function offerConnect(): void {
+function offerConnect(): void {
   programConnect.hidden = Boolean(driven.simulator) || link.state !== "down" || viewShowsScan();
 }
 link.onTelemetry(markAlert);
@@ -521,7 +524,7 @@ if (typeof MutationObserver === "function") {
 // its own, so Normal | Advanced work with no rover, and the Drive tab's
 // family follows it as it follows the rover's. The Autonomous toggle shows
 // the target's mode.
-export function driveTarget(kind: string): void {
+function driveTarget(kind: string): void {
   driven.simulator = kind === "simulator" ? targets.simulator : null;
   schemeToggle.bind(driven.simulator);
   autoToggle.bind(driven.simulator);
@@ -537,7 +540,7 @@ export function driveTarget(kind: string): void {
 // Autonomous says what it does on the target, and on the rover target
 // with no link that it needs one: a press then only opens the link's
 // popover (AutoToggle).
-export function titleAuto(): void {
+function titleAuto(): void {
   const unlinked = link.state === "down" || link.state === "connecting";
   autoButton.setAttribute("title", driven.simulator
     ? "Autonomous (T), on the simulator: on, the simulated rover takes the mode, but exploring is not simulated, so it stands still; off, it stops. The rover is left alone."
@@ -568,7 +571,7 @@ driver.onManualInput(() => {
 // operator's speed. Out of sight (the rover target, or the view hidden on
 // the Program tab) an idle view draws nothing (SimView).
 export const driveTab = byId("driveTab");
-export function holdSimPlayback(): void {
+function holdSimPlayback(): void {
   const driving = !driveTab.hidden && targetSwitch.kind === "simulator";
   simView.holdPlayback(driving
     ? "Held at 1× on the Drive tab: driven from there, the simulator runs in real time, and 2× and 4× are for previews on the Program tab."
@@ -650,8 +653,8 @@ schemeToggle.onChange((scheme) => programTab.setScheme(scheme));
 // Drive tab with nothing to say why (the review's laptops 6). A press of
 // any drive control takes over, as ever. Its own title, what the tab is,
 // comes back after.
-export const programTabButton = byId("tabProgram");
-export const programTabTitle = programTabButton.getAttribute("title")!; // as autoTitle's
+const programTabButton = byId("tabProgram");
+const programTabTitle = programTabButton.getAttribute("title")!; // as autoTitle's
 runner.onState((state, { kind }) => {
   if (state !== "idle" && kind === "rover") {
     programTabButton.dataset.running = "yes";
@@ -695,7 +698,7 @@ holdSimPlayback();
 // Blockly loads apart from the rest (src/blockly.ts), so driving never waits
 // for it: the block editor is built once it is in. Without it the tab says
 // so in the editor's place, and driving goes on as ever.
-export async function startBlockEditor(): Promise<void> {
+async function startBlockEditor(): Promise<void> {
   let blockly: BlocklyApi;
   try {
     blockly = await loadBlockly();
@@ -703,8 +706,8 @@ export async function startBlockEditor(): Promise<void> {
     programTab.editorUnavailable("The block editor could not load.");
     return;
   }
-  askBlocklyQuestionsHere(blockly.Blockly);
   try {
+    askBlocklyQuestionsHere(blockly.Blockly);
     programTab.attachEditor(new BlockEditor(byId("programWorkspace"), { ...blockly, storageKey: "rover.program" }));
   } catch (err) {
     reportFault(err);
@@ -721,7 +724,7 @@ export function askBlocklyQuestionsHere(Blockly: BlocklyApi["Blockly"]): void {
     ask.ask({ title: "Delete blocks?", text: message, yes: "Delete" }).then(callback);
   });
 }
-startBlockEditor();
+startBlockEditor().catch(reportFault);
 
 /* --- the simulator's word, in the Program console ------------------------ */
 
@@ -845,7 +848,7 @@ roverSettings.target(targetSwitch.kind);
 // A drag on the scan's fan aims the sonar there, as the Aim slider does:
 // a setting, never a command, and only while the settings can be changed.
 scanView.onAim((deg) => roverSettings.aimAt(deg));
-export const aimable = () => scanView.aimable(roverSettings.whyOff() === "");
+const aimable = () => scanView.aimable(roverSettings.whyOff() === "");
 roverSettings.onChange(aimable);
 aimable();
 
@@ -880,7 +883,7 @@ link.onLog((frame) => roverHistory.addLine(frame));
 link.onTelemetry((data) => roverHistory.addTelemetry(data));
 link.onMetrics((frame) => roverHistory.addMetrics(frame));
 link.onSettings((frame) => roverHistory.addSettings(frame));
-export const roverGraphs = new RoverGraphs({ history: roverHistory, box: byId("graphs") });
+const roverGraphs = new RoverGraphs({ history: roverHistory, box: byId("graphs") });
 new RoverLog({
   history: roverHistory,
   graphs: roverGraphs,
@@ -964,7 +967,7 @@ export function fitTheTop(): void {
 // and as an alert comes or goes. Before the last step every word fits its
 // slot, which is as wide as the longest.
 // Its own lookups, not the consts above: markAlert() calls it, earlier.
-export function sayChipWord(): void {
+function sayChipWord(): void {
   const word = byId("linkState");
   const cut = (chip.parentNode as HTMLElement).dataset.fit === "lamp" && word.getBoundingClientRect().width > (word.parentNode as HTMLElement).getBoundingClientRect().width + 0.5;
   if (cut) chip.dataset.word = "cut";
