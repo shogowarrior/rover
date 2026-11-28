@@ -1,4 +1,4 @@
-// mecanum.js against the firmware: moveForStick() on every case in
+// mecanum.ts against the firmware: moveForStick() on every case in
 // test/vectors/stick_moves.json, the file test/test_kinematics checks
 // kinematics::moveForStick against, and the motion table against
 // src/MoveCodes.h.

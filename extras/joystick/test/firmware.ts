@@ -16,8 +16,8 @@ export const src = (file) => fs.readFileSync(path.join(REPO, "src", file), "utf8
 export const vectors = (name) => JSON.parse(fs.readFileSync(path.join(REPO, "test", "vectors", name), "utf8"));
 
 // Move codes by name, from the enum in src/MoveCodes.h itself rather than
-// through protocol.js: protocol.js is the panel's copy of those codes, which
-// tools/check_protocol.py checks on its own. mecanum.test.js checks that this
+// through protocol.ts: protocol.ts is the panel's copy of those codes, which
+// tools/check_protocol.py checks on its own. mecanum.test.ts checks that this
 // reads all twenty-one.
 export const CODES = {};
 for (const [, name, value] of src("MoveCodes.h").matchAll(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(\d+)\s*,/gm)) CODES[name] = Number(value);

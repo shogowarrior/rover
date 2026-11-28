@@ -1,7 +1,8 @@
-// The panel's regression harness: the real joystick.html, joy.js and panel
-// scripts, run against fake-dom.js's DOM, WebSocket and virtual clock.
+// The panel's regression harness: the real index.html, joy.js and panel
+// modules, built by Vite, run against fake-dom.ts's DOM, WebSocket and
+// virtual clock.
 //
-//   node --test extras/joystick/test/
+//   cd extras/joystick && npm test
 //
 // Each test makes many small checks and reports every one that failed, not
 // only the first, so one run shows the whole of a regression.
@@ -24,9 +25,9 @@ function check(cond, what) {
   if (cond) passes++;
   else failed.push(what);
 }
-// Under harness.js's time limit, so a program that never ends fails by name
-// rather than hanging the run. node:test runs a file's tests one after
-// another, so they can share `failed`.
+// Under Vitest's time limit (vitest.config.ts), so a program that never
+// ends fails by name rather than hanging the run. Vitest runs a file's tests
+// one after another, so they can share `failed`.
 function test(name, fn) {
   vitestTest(name, async () => {
     failed = [];
@@ -34,7 +35,7 @@ function test(name, fn) {
     assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
   });
 }
-afterAll(() => console.log(`panel.test.js: ${passes} checks passed`));
+afterAll(() => console.log(`panel.test.ts: ${passes} checks passed`));
 
 /* --- helpers ------------------------------------------------------------- */
 
@@ -693,7 +694,7 @@ test("the scan draws a clear way open: a faint body inside a green edge", () => 
   const opacity = Number((clear[0].body.match(/fill-opacity:\s*([\d.]+)/) || [])[1]);
   check(opacity > 0 && opacity <= 0.4, `its body faint: ${opacity}`);
   // In --ok-body, which a look on a blue ground makes yellower than its
-  // --ok, or the mix would be teal (looks.test.js checks every look).
+  // --ok, or the mix would be teal (looks.test.ts checks every look).
   check(/(^|[^-])fill:\s*var\(--ok-body\)/.test(clear[0].body), `its body in --ok-body: ${clear[0].body}`);
   check(/stroke:\s*var\(--ok\)/.test(clear[0].body) && /stroke-width:/.test(clear[0].body), `its edge in green: ${clear[0].body}`);
   const HISTORY = 'body:not([data-link="up"]) .wedge[data-zone="clear"]';
@@ -729,7 +730,7 @@ test("telemetry: five wedges coloured by STOP/GO, no echo faded at full reach", 
   check(by.distanceFrontLeft.wedge.getAttribute("fill") === "var(--warn)", "30 cm amber");
   check(by.distanceFront.wedge.getAttribute("fill") === "var(--ok)", "150 cm green");
   // Every echo at opacity 1 (a clear one's body is faded by CSS, its edge
-  // whole): looks.test.js audits the wedges at full strength, and the red
+  // whole): looks.test.ts audits the wedges at full strength, and the red
   // one falls under 3:1 in Console Dark and Blueprint Dark at 0.85.
   check(["distanceLeft", "distanceFrontLeft", "distanceFront"].every((key) => by[key].wedge.getAttribute("opacity") === "1"), "an echo at full opacity");
   const fr = by.distanceFrontRight;
@@ -1437,7 +1438,7 @@ test("scan fit: the larger layout for the box, measured as it changes, and smudg
   const rule = (selector) => cssRules(outside(css, "@media")).filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-reading\), calc\(28px \/ var\(--scan-k, 1\)\)\)\);/.test(rule(".reading")), `readings capped, and floored at 12 px: ${rule(".reading")}`);
   check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-tick\), calc\(14px \/ var\(--scan-k, 1\)\)\)\);/.test(rule(".tick")), `names capped, and floored at 12 px: ${rule(".tick")}`);
-  check(page.evalIn("ScanView.TICK_PX") === 12, "the floor scan.js lays the names out for");
+  check(page.evalIn("ScanView.TICK_PX") === 12, "the floor scan.ts lays the names out for");
   const legend = rule(".scanLegend");
   check(/font-size:\s*var\(--t-sm\);/.test(legend) && /color:\s*var\(--dim\);/.test(legend) && /white-space:\s*nowrap;/.test(legend) && /pointer-events:\s*none;/.test(legend) && /justify-self:\s*start;/.test(legend), `the legend quiet, one line, in the corner: ${legend}`);
   check(/width:\s*20px;/.test(rule(".legendSwatch")), `its dashes long enough to tell apart: ${rule(".legendSwatch")}`);
@@ -2421,11 +2422,11 @@ test("sticks: a rebuild of either stick lets go of both: one STOP, then nothing 
 
 /* --- mirrored constants -------------------------------------------------- */
 
-// tools/check_protocol.py compares protocol.js with src/ (CI and the build
+// tools/check_protocol.py compares protocol.ts with src/ (CI and the build
 // hook run it); this checks only the page: no later script redefines one.
-test("the page runs protocol.js's values as the file writes them", () => {
+test("the page runs protocol.ts's values as the file writes them", () => {
   const written = Object.entries(protocol);
-  check(written.length > 0, "protocol.js exports its values");
+  check(written.length > 0, "protocol.ts exports its values");
   const page = loadPage();
   // A list of names (SONAR_MODES) is the page's own array, so it is
   // compared by what it holds.
@@ -2436,7 +2437,7 @@ test("the page runs protocol.js's values as the file writes them", () => {
 /* --- schemes -------------------------------------------------------------- */
 
 // The scheme toggle, the family selector and the rule that a scheme change
-// never redirects a held stick (app.js, "control scheme").
+// never redirects a held stick (app.ts, "control scheme").
 
 const SCHEMES = ["NORMAL", "ADVANCED"];
 const schemeButton = (page, scheme) => all(page.$("schemeChoice")).find((n) => n.dataset.scheme === scheme);
@@ -2796,7 +2797,7 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
     check(["PIVOT", "PIVOT_SIDEWAYS"].every((f) => isPressed(familyButton(page, f)) === (f === family)), `${family}: one segment pressed`);
     check(page.$("stickLabel").textContent === "Translate" && noteSays() === CAVEAT, `${family}: caption ${page.$("stickLabel").textContent}, note ${noteSays()}`);
     check(hintMoves(page) === hints, `${family}: hints ${hintMoves(page)}`);
-    // Each corner reads as mecanum.js names the move, beside the family's
+    // Each corner reads as mecanum.ts names the move, beside the family's
     // icon mirrored into the corner's quadrant.
     for (const hint of all(page.$("stickHints")).filter((n) => n.dataset.corner)) {
       const motion = page.evalIn(`MOTIONS.find((m) => m.name === "${hint.dataset.move}")`);
@@ -2825,7 +2826,7 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
 });
 
 // The phone-on-its-side block's opening, as css/panel.css writes it, and the
-// rules inside one @media block of panel.css (css.js).
+// rules inside one @media block of panel.css (css.ts).
 const LANDSCAPE_PHONE = "@media (orientation: landscape) and (max-height: 520px) {";
 // The side-by-side layout's blocks, as css/panel.css opens them: from 960
 // by 521 px, its Drive tab where the height limits the sticks (F3i), and
@@ -3280,7 +3281,7 @@ test("layout: the rotate buttons keep to their area, their words where they fit,
 // Blockly draws the grid's lines once, with its colour as their stroke
 // attribute: a literal would stay in the look the page loaded in. (That
 // every token a script reads is declared, and the stop block's copy of
-// --stop, are looks.test.js's.)
+// --stop, are looks.test.ts's.)
 test("Blockly draws the grid in the look's --raised-hi, through var()", () => {
   const blocks = fs.readFileSync(path.join(PANEL_ROOT, "src", "blocks.ts"), "utf8");
   const grid = blocks.match(/\bgrid:\s*\{[^}]*\}/);
@@ -3565,7 +3566,7 @@ test("schemes: a pivot stick a scheme change let go of asks for a fresh press on
 });
 
 // What is above the stick holds its height as the family and the caption
-// change, so the stick stays where a held thumb pressed it (js/drive.js). A
+// change, so the stick stays where a held thumb pressed it (src/drive.ts). A
 // browser measured it; this keeps the rules that made it so.
 test("schemes: the caption and the pivot stick's line change nothing's height above the sticks", () => {
   const page = loadPage();
@@ -3861,7 +3862,7 @@ const ended = (page) => page.evalIn("__end");
 const logLines = (page) => page.$("programLog").children.map((li) => li.textContent);
 const segments = (page) => page.$("target").children;
 
-// What app.js would get from a BlockEditor, reduced to what the tab uses.
+// What app.ts would get from a BlockEditor, reduced to what the tab uses.
 function standInEditor(page, program = "await api.step('b1'); await api.drive(MOVE_FORWARD, 50, 0.5); await api.log('hi');") {
   page.evalIn(`
     globalThis.__editor = {
@@ -4337,7 +4338,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // height at 568 x 320.
   check(pad > 0 && line > 0 && 7 * (line + 2 * pad + gap) + 8 <= 170, `a short editor: the seven down the left in 170 px: ${7 * (line + 2 * pad + gap) + 8} (${pillPad} | ${pillLine})`);
   check((blockRules(programCss, "@media (max-width: 600px) and (orientation: portrait) {") || []).some((r) => r.selector === ".programHint") && (blockRules(programCss, "@media not all and (max-width: 600px) and (orientation: portrait) {") || []).some((r) => r.selector === ".programHint"),
-    "the hint clear of the toolbox wherever blocks.js puts it");
+    "the hint clear of the toolbox wherever blocks.ts puts it");
   // Shorter still (130 px at 480 x 320), closer again: at 23 px a pill,
   // Variables was cut in half and Output out of sight (the review's
   // phones 4; measured in a browser: all seven in 130 px).
@@ -4886,7 +4887,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // out of sight.
   const chipWord = baseBody(".chipWord");
   check(/display:\s*inline-grid;/.test(chipWord) && /grid-area:\s*1 \/ 1;/.test(baseBody(".chipWord > *")) && /visibility:\s*hidden;/.test(baseBody(".chipSizer")), `the chip's words in one cell, sized by the longest: ${chipWord}`);
-  // Words only where all of them fit, measured (fitSteps, app.js): each
+  // Words only where all of them fit, measured (fitSteps, app.ts): each
   // cell tries its steps from the most it says and keeps the first whose
   // content fits, so the words follow the fonts the device has and the
   // cell's width, and nothing else. The first cell: the address on the chip
@@ -5073,7 +5074,7 @@ test("safety: where the cells stack, Autonomous sits at the first cell's start, 
   check(/--seg-x:\s*4px;/.test((rules.find((r) => r.selector === '.drives[data-fit="lamp"]') || {}).body || ""), "the last step's segments closer");
   // AutoToggle's contract says so too.
   const autoJs = fs.readFileSync(path.join(PANEL_ROOT, "src", "autotoggle.ts"), "utf8");
-  check(/never (over|in) Stop/i.test(autoJs), "autotoggle.js's header says where it sits, and why");
+  check(/never (over|in) Stop/i.test(autoJs), "autotoggle.ts's header says where it sits, and why");
 });
 
 // Every button says on hover what it does, the owner's ask with Stop's
@@ -5387,13 +5388,13 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
 
   // The target picks only what fills the view and its shape: one rule,
   // outside every @media, hiding the rover's parts on the simulator, and
-  // the simulator's slot hidden on the rover (app.js), so its view knows it
+  // the simulator's slot hidden on the rover (app.ts), so its view knows it
   // is out of sight; and one giving the shell the room's aspect in the
   // fan's place (--va, what the card adds: --vcw, --vch), which only the
   // Program tab's layouts read, so the view there is as tall as the room
   // needs. Never the view itself, the dock or the top's cells, so a switch
   // moves no stick; anything else that follows the target is a colour.
-  // (What the chip says for the rover on the simulator target, app.js
+  // (What the chip says for the rover on the simulator target, app.ts
   // says in a chip as wide whatever it says.)
   const paintOnly = (body) => body.split(";").map((d) => d.trim()).filter(Boolean).every((d) => /^(color|background|border-style)\s*:/.test(d));
   const onTarget = cssRules(css).filter((r) => /data-target/.test(r.selector) && !paintOnly(r.body));
@@ -5491,7 +5492,7 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   check(/min-height:\s*0;/.test(rule(base, ".simSlot .sim")), `the pane's height, not the view's floor: ${rule(base, ".simSlot .sim")}`);
   // Too short for the room, the room goes and the bar stays, with the
   // wheels and the motion in it. Never a row of words under the room:
-  // they are in the bar's one row (sim.test.js).
+  // they are in the bar's one row (sim.test.ts).
   const short = blockRules(outside(sim, "@media"), "@container sim (max-height: 99.98px) {") || [];
   const hidden = short.find((r) => /display:\s*none;/.test(r.body));
   check(hidden && hidden.selector.trim() === ".sim-stage", `short: the room goes: ${hidden && hidden.selector}`);
@@ -6100,7 +6101,7 @@ test("target: on the simulator the scheme toggle sets the simulator's scheme, wi
 });
 
 // A wish for the rover's scheme waits while the simulator is the target:
-// from there nothing goes to the rover but Stop (targetswitch.js), and the
+// from there nothing goes to the rover but Stop (targetswitch.ts), and the
 // toggle shows the simulator's scheme, so a wish sent then changed the
 // rover unseen (the reviewer's round 1). It goes as the rover is the
 // target again, if the rover has named the other scheme by then (once,
@@ -6538,7 +6539,7 @@ test("target: one view of the simulator, in one slot, held at 1x while the Drive
 
 /* --- the look ------------------------------------------------------------- */
 
-// The page's look (look.js), picked in the Options popover under the gear:
+// The page's look (look.ts), picked in the Options popover under the gear:
 // a Dark | Light toggle and a tile per theme. Looks of the tests' own, read
 // after css/looks.css, give each a colour the default does not have,
 // whatever the file holds: console-light is the toggle away from the
@@ -6569,7 +6570,7 @@ function pickLook(page, id) {
 const worn = (page) => page.doc.documentElement.getAttribute("data-look");
 const themeColor = (page) => page.doc.querySelector('meta[name="theme-color"]').getAttribute("content");
 
-// Which looks, and in what order, is looks.test.js's (against css/looks.css).
+// Which looks, and in what order, is looks.test.ts's (against css/looks.css).
 test("look: each theme a Dark and a Light, each look's id its theme and flavour", () => {
   check(LookPicker.LOOKS.every((look) => look.id === `${look.theme}-${look.flavour}`.toLowerCase()), "each id is its theme and flavour");
   for (const theme of new Set(LookPicker.LOOKS.map((look) => look.theme))) {
@@ -6675,7 +6676,7 @@ test("look: whatever is filled in --chosen is written in --on-chosen", () => {
 test("look: the chosen block category is ringed in the ink, not tinted in its colour", () => {
   // Its own colour as a ring fell under 2:1 in the dark looks, and as a
   // tint over Blueprint's blue it mixed to teal. --readout on --raised-hi
-  // is audited (looks.test.js).
+  // is audited (looks.test.ts).
   const rule = cssRules(stylesheet("program.css")).find((r) => r.selector === ".blocklyToolboxCategory.roverCategory.blocklyToolboxSelected");
   check(rule && /background:\s*var\(--raised-hi\)/.test(rule.body) && /box-shadow:\s*inset 0 0 0 2px var\(--readout\)/.test(rule.body), `ringed in the ink: ${rule && rule.body}`);
 });
@@ -6690,7 +6691,7 @@ test("look: what else marks the chosen chip is drawn in its ink, not in blue or 
   // ink over an underline in --chosen, a straight 2 px bar with square
   // ends under its word (an inset shadow on a rounded box curled up at its
   // ends: the critics' round 3), and the running dot stays green on the
-  // panel, open or not (paired in looks.test.js), with nothing chosen
+  // panel, open or not (paired in looks.test.ts), with nothing chosen
   // under it to take its ink from.
   const open = rule("panel.css", '.hcell .tabs [role="tab"][aria-selected="true"]');
   check(/(^|[^-])color:\s*var\(--readout\)/.test(open) && /background:\s*linear-gradient\(var\(--chosen\), var\(--chosen\)\) center bottom 3px \/ calc\(100% - 2 \* var\(--tab-x, 10px\)\) 2px no-repeat;/.test(open) && !/box-shadow/.test(open),
@@ -6740,7 +6741,7 @@ test("look: the link chip keeps its lamp's colour at every width, a link that we
   const hides = rules.filter((r) => /^\.drives/.test(r.selector) && /data-fit/.test(r.selector) && /display:\s*none/.test(r.body)).map((r) => r.selector);
   check(!hides.some((each) => /\.chipWord|\.caret\b/.test(each)), `at the last step the chip's word and its caret stay: ${hides}`);
   // There the chip takes the rest of its cell, its word the room left,
-  // said only where it fits whole (app.js, data-word): a lamp and a caret
+  // said only where it fits whole (app.ts, data-word): a lamp and a caret
   // alone left the cell's last 90 px bare (the reviewers' round 2).
   const bodyOf = (selector) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
   const lampChip = bodyOf('.drives[data-fit="lamp"] .linkChip');
@@ -6991,7 +6992,7 @@ test("look: Options hangs from the top below the cells, never runs off the scree
   check(linkTop === "calc(100% + 6px)", `the link's popover from the same line: ${linkTop}`);
   check(below.test(link) && /overflow-y:\s*auto;/.test(link),
     `nor the link's, whose fault and note together ran past a phone on its side: ${link}`);
-  // The link's from the chip's left edge (app.js gives its place), as far
+  // The link's from the chip's left edge (app.ts gives its place), as far
   // right as the cells let it: from the cells' left edge it read as the
   // target's (the critics' round 3).
   check(/(^|[\s;])left:\s*clamp\(0px, var\(--chip-x, 0px\), 100% - min\(22rem, 100%\)\);/.test(link), `from the chip's left edge: ${link}`);
@@ -7010,7 +7011,7 @@ test("look: Options hangs from the top below the cells, never runs off the scree
   }
   check(/opacity:\s*1;/.test(rule('.menu[data-more~="above"]::before, .menu[data-more~="below"]::after')), "shown by data-more");
 
-  // popover.js marks the ends with more past them, as it opens and scrolls,
+  // popover.ts marks the ends with more past them, as it opens and scrolls,
   // and clears them as it closes.
   const page = loadPage();
   const gear = page.$("options");
@@ -7053,7 +7054,7 @@ test("look: with no look to read, the panel still loads, and Stop still stops", 
   const blank = tokensOf(lookBlocks()[0]).map((name) => `${name}: ;`).join(" ");
   const { page, ws } = connected(telemetry(), { looks: `[data-look="console-dark"] { ${blank} }` }); // exploring
   check(page.errors.length === 0, `errors ${page.errors}`);
-  check(page.headThemeColor === DEFAULT_CASE && themeColor(page) === DEFAULT_CASE, `the browser's bar as joystick.html gives it: ${page.headThemeColor}, ${themeColor(page)}`);
+  check(page.headThemeColor === DEFAULT_CASE && themeColor(page) === DEFAULT_CASE, `the browser's bar as index.html gives it: ${page.headThemeColor}, ${themeColor(page)}`);
   const knob = page.joyParameters;
   check(!("internalFillColor" in knob) && !("internalStrokeColor" in knob) && !("externalStrokeColor" in knob), `joy.js's own colours: ${JSON.stringify(knob)}`);
   page.fire(page.$("stop"), "click");

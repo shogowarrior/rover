@@ -190,8 +190,8 @@ StickFamily familyNamed(const char* name) {
 
 }  // namespace
 
-// The panel's copy, extras/joystick/js/mecanum.js, is tested against the same
-// file (extras/joystick/test/mecanum.test.js), so the stick on screen and the
+// The panel's copy, extras/joystick/src/mecanum.ts, is tested against the same
+// file (extras/joystick/test/mecanum.test.ts), so the stick on screen and the
 // stick on the pad pick the same move for the same push.
 void test_stick_matches_the_shared_vectors(void) {
   const JsonDocument doc = loadVectors("stick_moves.json");

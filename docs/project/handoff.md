@@ -13,7 +13,7 @@ As of 2026-10-03, `main` holds a finished review and refactor (165 commits,
   adapters, and rewrote autonomy (AGENTS.md, "How autonomy works");
 - added the Normal | Advanced control scheme for the PS3 pad and the panel,
   with the eight pivots corrected to DroneBot's table;
-- rebuilt the browser panel as small classes in `extras/joystick/js/`, with a
+- rebuilt the browser panel as small classes in `extras/joystick/src/`, with a
   Drive tab, a Program tab of Blockly programs, and a simulator to preview
   them on;
 - extended the build hook, hardened the secrets guard and gave it a 224-case
@@ -38,12 +38,12 @@ The first thread on the owner's requests (branch
 
 - the layout and interaction spec (features.md, F3f), and the owner's 20
   questions, sent in one message with the defaults it carries on with;
-- `AskDialog` (`js/ask.js`): every question the panel asks, Blockly's
+- `AskDialog` (`ask.ts`): every question the panel asks, Blockly's
   delete questions included, in the page's one `<dialog>`; no
   `window.confirm()` is left;
-- `Popover` (`js/popover.js`): the Program tab's File menu and the
+- `Popover` (`popover.ts`): the Program tab's File menu and the
   simulator's settings share it;
-- `TargetSwitch` (`js/targetswitch.js`): the Rover | Simulator switch, on
+- `TargetSwitch` (`targetswitch.ts`): the Rover | Simulator switch, on
   the Program toolbar until F1 moved it to the header;
 - F2: the examples, Import, Export and Clear in the File menu, and a
   playback list in place of the 1x / 2x / 4x buttons in a narrow simulator
@@ -107,13 +107,13 @@ Finder's (features.md, F5, says what carried over and what did not):
 - six looks, three themes (Console, the panel's own colours and the
   default; Field, the most contrast; Blueprint) each Dark and Light, every
   colour a token in `css/looks.css`, worn as `<html data-look>`;
-- `LookPicker` (`js/look.js`, loaded in `<head>` so the first paint is in
+- `LookPicker` (`look.ts`, loaded in `<head>` so the first paint is in
   the remembered look): the gear in the header opens Options, a non-modal
   `Popover` with a tile per look, so Stop stays one press;
 - the stick, Blockly's theme and the browser bar repaint on a change (the
   bar from `<head>`, with the first paint), the stick's knob shading toward
   a rim of its look's own;
-- `test/looks.test.js`: every look has every token, no other stylesheet
+- `test/looks.test.ts`: every look has every token, no other stylesheet
   writes a colour, and every pairing of ink and surface in its audit (a
   hand-kept list) meets its contrast. It found the red echo wedge under
   3:1, now drawn whole. A headless check of every look against `main`
@@ -197,7 +197,7 @@ It then did F4, step 7, in a PR of its own (features.md has the details):
   for centre, and with START in one report Cross wins (`GamepadSession`,
   five new host tests, both board builds);
 - the panel takes `client/drive.py`'s keys: W A S D, Q E, - and +, Space for
-  Stop and T for Autonomous (`js/keys.js`). A drive key is held through the
+  Stop and T for Autonomous (`keys.ts`). A drive key is held through the
   Driver like a rotate button, so every stand-down lets go of it; the drive
   and speed keys act on the Drive tab, Space and T on both; keys are left to
   text fields, menus, Options, dialogs and the block editor, and Ctrl, Alt
@@ -269,7 +269,7 @@ on the header and panes the same day:
   opaque and a clear way's body (`--ok-body`) yellower, since a faint green
   over its blue mixed to teal, and the motion blocks are a dusky rose
   (`#805362`) that a red-green colour-blind eye still tells from every
-  other category; `looks.test.js` checks both;
+  other category; `looks.test.ts` checks both;
 - Options has a Dark | Light toggle and a tile per theme (Console, Field,
   Blueprint) in place of six tiles; look ids are unchanged, so a
   remembered look still applies.
@@ -313,7 +313,7 @@ PR, panel only (features.md, F3i and F3j):
   red icon, beside the gear, with the note, not Disconnect, beside Stop;
   there is no foot bar on a wide screen;
 - every button on the page has a hover hint saying what it does;
-- Autonomous is a toggle on every layout (`js/autotoggle.js`): on while the
+- Autonomous is a toggle on every layout (`autotoggle.ts`): on while the
   target explores, a press turns it off (STOP) or on (RESUME_AUTONOMOUS);
   on the simulator target it shows the simulator's mode, and the mode pill
   keeps the rover's, on a phone in the motors pill's place;
@@ -575,8 +575,10 @@ Never change these silently:
 The owner's Mac has the desktop app's browser pane; a cloud thread does not.
 There:
 
-- `node --test extras/joystick/test/` runs the real page against a fake DOM,
-  WebSocket and clock, and covers behaviour.
+- `npm test --prefix extras/joystick` (after `npm ci` there) runs the real
+  page against a fake DOM, WebSocket and clock, and covers behaviour;
+  `npm run typecheck` and `npm run build` there type-check it and build
+  `dist/index.html`, the page to measure.
 - For layout, use Playwright's chromium headless shell only, as
   [instructions.md](instructions.md) says, measuring at 375, 1024 x 768,
   1180 x 820, 1280 and about 1600 px (the owner's screen; the owner puts a
@@ -587,9 +589,8 @@ There:
   phone on its side, where the cells span the screen) and 1920 x 1080. Where the container already has one
   under `/opt/pw-browsers` (its `chromium_headless_shell-<revision>`), skip
   `playwright install` and pin the `playwright` package whose browser
-  revision matches it (1.56.1 for revision 1194). Where `cdn.jsdelivr.net` is
-  blocked, install `blockly@13.3.0` from npm beside it and serve that file in
-  the CDN URL's place with `page.route`; it matches the page's pinned hash.
+  revision matches it (1.56.1 for revision 1194). The built page fetches
+  nothing (Blockly is in it), so no CDN needs to be reachable.
 - To exercise the panel end to end, run a stand-in rover: a WebSocket server
   on `127.0.0.1:8181` that logs every frame, answers `{"scheme": ...}`,
   sends telemetry every 500 ms in the shape of `test/vectors/telemetry.json`,

@@ -407,7 +407,7 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   const lookBlocks = readLooks(looks);
   const ctx = {
     document: doc, window: win, WebSocket, console, Event,
-    // A program run's waits are aborted through one (js/program.js).
+    // A program run's waits are aborted through one (src/program.ts).
     AbortController,
     // No setInterval: nothing in the panel repeats on one (the Driver sets a
     // timeout per send), and a script that started to would fail here.

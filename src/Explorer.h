@@ -32,7 +32,7 @@ struct ExploreParams {
   // Sweep angles are 0, +-inner and +-outer degrees from straight ahead
   // (positive is the rover's left). Cruise looks at 0, +weave, 0, -weave.
   // The panel draws its scan fan at these angles (`BEARINGS` in
-  // extras/joystick/js/scan.js); tools/check_protocol.py checks that copy.
+  // extras/joystick/src/scan.ts); tools/check_protocol.py checks that copy.
   int sweepOuterDeg = 70;
   int sweepInnerDeg = 35;
   int weaveDeg = 25;
@@ -41,8 +41,8 @@ struct ExploreParams {
   // the rover's left moves "distanceRight" on the panel, make this +1.
   int servoDegPerBearing = -1;
   // These three are copied by the panel's simulator (SimSonar.TIMING in
-  // extras/joystick/js/sim.js), so its preview's readings lag as the rover's
-  // do; test/sim.test.js checks the copy.
+  // extras/joystick/src/sim.ts), so its preview's readings lag as the rover's
+  // do; test/sim.test.ts checks the copy.
   int servoBaseMs = 60;          // settle after a servo move: base + perDeg x travel
   float servoMsPerDeg = 2.5f;    // an SG90 needs ~1.7 unloaded; margin for load and sag
   int pingIntervalMs = 70;       // HC-SR04: at least 60 ms between pings

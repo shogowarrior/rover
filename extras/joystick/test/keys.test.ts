@@ -1,5 +1,5 @@
-// The keyboard (js/keys.js): client/drive.py's keys on the panel, through
-// the real page against fake-dom.js's DOM, WebSocket and clock.
+// The keyboard (src/keys.ts): client/drive.py's keys on the panel, through
+// the real page against fake-dom.ts's DOM, WebSocket and clock.
 //
 // Each test makes many small checks and reports every one that failed, not
 // only the first, so one run shows the whole of a regression.
@@ -23,7 +23,7 @@ function test(name, fn) {
     assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
   });
 }
-afterAll(() => console.log(`keys.test.js: ${passes} checks passed`));
+afterAll(() => console.log(`keys.test.ts: ${passes} checks passed`));
 
 /* --- helpers ------------------------------------------------------------- */
 

@@ -16,7 +16,7 @@
 //
 // ArduinoJson is header-only and builds on the host, so this is tested there
 // too (test/test_protocol). Clients: client/drive.py, client/ws.py,
-// client/rover.ipynb and the panel's extras/joystick/js/. A WebSocket client
+// client/rover.ipynb and the panel's extras/joystick/src/. A WebSocket client
 // sends each message as a text frame; the serial console takes the same
 // messages, one to a line (SerialControl), all but a firmware update's.
 //
@@ -144,7 +144,7 @@ constexpr size_t COMMAND_MAX_BYTES = 256;
 // A firmware update over the link (FirmwareUpdate.h). A message carrying a
 // string "ota" and no "move" is part of one: never a command, so it takes no
 // control and stops nothing by itself. These are its actions and replies,
-// which OTA_BEGIN and the rest in extras/joystick/js/protocol.js copy, and
+// which OTA_BEGIN and the rest in extras/joystick/src/protocol.ts copy, and
 // tools/check_protocol.py checks.
 constexpr char OTA_BEGIN[] = "begin";    // client: {"ota", "size", "md5"}
 constexpr char OTA_AUTH[] = "auth";      // rover: {"ota", "nonce"}; client: {"ota", "cnonce", "response"}
@@ -157,7 +157,7 @@ constexpr char OTA_FAILED[] = "failed";  // rover: {"ota", "reason"}
 // bytes as two writes, and WebSockets 2.6.1, under WEBSOCKETS_TCP_TIMEOUT=2
 // (platformio.ini), drops a frame whose segments arrive more than 2 ms apart
 // and disconnects its client. 1000 bytes and an 8-byte header fit one
-// 1436-byte segment. OTA_CHUNK_BYTES in extras/joystick/js/protocol.js may
+// 1436-byte segment. OTA_CHUNK_BYTES in extras/joystick/src/protocol.ts may
 // not exceed it, and tools/check_protocol.py checks.
 constexpr size_t OTA_CHUNK_MAX_BYTES = 1000;
 

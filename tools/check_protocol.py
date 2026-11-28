@@ -95,7 +95,7 @@ MOVE_CODE_COPY = {
 }
 MOVE_CODE_CLIENTS = (DRIVE_PY, PANEL_PROTOCOL_JS)
 # Clients that carry every move code, not only those they send: the panel
-# names all eighteen motions (mecanum.js) and sends the pivots under the
+# names all eighteen motions (mecanum.ts) and sends the pivots under the
 # ADVANCED scheme.
 COMPLETE_MOVE_CODE_CLIENTS = (PANEL_PROTOCOL_JS,)
 

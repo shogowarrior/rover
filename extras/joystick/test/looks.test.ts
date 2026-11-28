@@ -14,7 +14,7 @@ import { stylesheet, cssRules, lookBlocks, tokensOf } from "./css.ts";
 import { RoverBlocks } from "../src/blocks.ts";
 import { LookPicker } from "../src/look.ts";
 
-// The looks the options offer, in their order (js/look.js). The first is
+// The looks the options offer, in their order (src/look.ts). The first is
 // the default, and its block is also :root's, so the page paints in it
 // before anything has set data-look.
 const LOOKS = LookPicker.LOOKS.map((look) => look.id);
@@ -78,7 +78,7 @@ const AUDIT = [
   ["--readout", ["--glow over --panel"], MARK, "the scan's rover"],
   ["--case", ["--ok", "--sim-back"], MARK, "the arrow on a turning wheel"],
   // joy.js shades the stick's knob from --live at the canvas's centre
-  // toward --stick-rim 200 px out (js/drive.js), and the well under it
+  // toward --stick-rim 200 px out (src/drive.ts), and the well under it
   // shades from --raised toward --case (css/panel.css) out to the box's
   // corner. Either side of the knob's 2 px edge at rest, on the smallest
   // stick (112 px) the knob is about 0.09 along and the well 0.30, and on
@@ -191,8 +191,8 @@ test("every look declares exactly the default look's tokens", () => {
 // colour.
 // The look's tokens and panel.css's :root are everywhere; a stylesheet's own
 // (sim.css's .sim aliases, program.css's --dot) only in that stylesheet; a
-// script sets some on the element it styles (simview.js's --room-aspect);
-// and blocks.js gives the editor --block-<category> from its PALETTE.
+// script sets some on the element it styles (simview.ts's --room-aspect);
+// and blocks.ts gives the editor --block-<category> from its PALETTE.
 test("every token the stylesheets and scripts read is declared", () => {
   const everywhere = new Set(lookBlocks().flatMap(tokensOf));
   const sheets = fs.readdirSync(path.join(PANEL_ROOT, "css")).filter((name) => name.endsWith(".css"));
@@ -206,7 +206,7 @@ test("every token the stylesheets and scripts read is declared", () => {
     }
   }
   const blocks = fs.readFileSync(path.join(PANEL_ROOT, "src", "blocks.ts"), "utf8");
-  assert.match(blocks, /setProperty\(`--block-\$\{key\}`/, "blocks.js sets --block-<category> on the editor");
+  assert.match(blocks, /setProperty\(`--block-\$\{key\}`/, "blocks.ts sets --block-<category> on the editor");
   const editor = new Set(Object.keys(RoverBlocks.PALETTE).map((key) => `--block-${key}`));
   const scripts = path.join(PANEL_ROOT, "src");
   const scriptFiles = fs.readdirSync(scripts).filter((name) => name.endsWith(".ts"));
@@ -232,7 +232,7 @@ test("every token the stylesheets and scripts read is declared", () => {
 // A colour written into any other stylesheet is the same in every look: on
 // a light look's case, a dark look's white text vanishes. The one set of
 // colours that is the same in every look on purpose is the blocks' PALETTE
-// (blocks.js), which Blockly takes as plain values.
+// (blocks.ts), which Blockly takes as plain values.
 test("no stylesheet but looks.css writes a colour of its own", () => {
   const literal = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|gr[ae]y)(?![\w-])/gi;
   const found = [];
@@ -270,23 +270,23 @@ test("a dark look turns light art light, a light look leaves it, and Blockly's i
 
 // The red that means Stop is the same in every look, and so is the white on
 // it: a look whose Stop were another red would teach the eye two. Blockly
-// takes the stop block's red as a plain value (blocks.js's PALETTE), so that
+// takes the stop block's red as a plain value (blocks.ts's PALETTE), so that
 // copy is the same red too.
 test("every look's Stop is #d23c37 with its word in #ffffff, and so is the stop block", () => {
   for (const look of lookBlocks()) {
     assert.equal(look.declared.get("--stop"), "#d23c37", `${look.id}'s --stop`);
     assert.equal(look.declared.get("--on-stop"), "#ffffff", `${look.id}'s --on-stop`);
   }
-  assert.equal(RoverBlocks.PALETTE.stop.toLowerCase(), "#d23c37", "blocks.js's stop block");
+  assert.equal(RoverBlocks.PALETTE.stop.toLowerCase(), "#d23c37", "blocks.ts's stop block");
 });
 
-// look.js paints the browser's bar from the look in <head>; until it runs,
-// and where it cannot read the look, joystick.html's theme-color is the
+// look.ts paints the browser's bar from the look in <head>; until it runs,
+// and where it cannot read the look, index.html's theme-color is the
 // default look's case, so the bar and the page agree.
-test("joystick.html's theme-color is the default look's --case", () => {
+test("index.html's theme-color is the default look's --case", () => {
   const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const meta = html.match(/<meta name="theme-color" content="([^"]+)">/);
-  assert.ok(meta, "joystick.html has a theme-color");
+  assert.ok(meta, "index.html has a theme-color");
   assert.equal(meta[1].toLowerCase(), lookBlocks()[0].declared.get("--case").toLowerCase());
 });
 
@@ -325,7 +325,7 @@ test("no look draws a teal: its green, its tints and a clear way's body, as draw
       "--ok-soft over --case": surface(look, "--ok-soft over --case"),
       "--ok-soft over --raised": surface(look, "--ok-soft over --raised"),
       "--ok-body at 0.3 over --glow over --panel": over(paint(look, "--ok-body"), surface(look, "--glow over --panel"), 0.3),
-      // A clear sonar ray in the simulator, fresh and aged (simview.js),
+      // A clear sonar ray in the simulator, fresh and aged (simview.ts),
       // and its dot, on the room's floor (--raised).
       ...Object.fromEntries([0.95, 0.4].map((alpha) => [`--ok-body at ${alpha} over --raised`, over(paint(look, "--ok-body"), surface(look, "--raised"), alpha)])),
       "--ok-body at 0.5 over --raised": over(paint(look, "--ok-body"), surface(look, "--raised"), 0.5),
@@ -346,7 +346,7 @@ test("no look draws a teal: its green, its tints and a clear way's body, as draw
 // teal, so no stylesheet does it: a halo breathes in its own tint, the
 // running block is edged and not blurred, the chosen toolbox pill is edged
 // and not tinted, and a link that goes greys the scan's clear ways
-// (panel.test.js).
+// (panel.test.ts).
 test("no stylesheet fades a colour out over a ground it cannot know", () => {
   const found = [];
   for (const file of fs.readdirSync(path.join(PANEL_ROOT, "css")).filter((name) => name.endsWith(".css") && name !== "looks.css")) {

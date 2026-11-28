@@ -36,8 +36,8 @@ each file whole.
      mirrors, `pypi.org`, `files.pythonhosted.org`,
      `api.registry.platformio.org`, `dl.registry.platformio.org`,
      `deb.nodesource.com`, `registry.npmjs.org`, `cdn.playwright.dev`,
-     `playwright.download.prss.microsoft.com`, GitHub, and
-     `cdn.jsdelivr.net` (the panel loads Blockly from it). **Full** also
+     `playwright.download.prss.microsoft.com` and GitHub (`registry.npmjs.org`
+     for the panel's packages, which `npm ci` installs). **Full** also
      works.
 6. **Point the Project at it:** in the Project, open **Project settings >
    Environment** and pick `rover`.

@@ -1,8 +1,8 @@
-// ProgramRunner and RoverTarget (js/program.js), on their own: a fake Target
+// ProgramRunner and RoverTarget (src/program.ts), on their own: a fake Target
 // with a fake clock for the runner, and a fake Driver and Link for the
-// RoverTarget. panel.test.js checks the same pieces wired into the page.
+// RoverTarget. panel.test.ts checks the same pieces wired into the page.
 //
-//   node --test extras/joystick/test/
+//   cd extras/joystick && npm test
 import assert from "node:assert/strict";
 import { ProgramRunner, RoverTarget } from "../src/program.ts";
 import * as P from "../src/protocol.ts";
@@ -10,7 +10,7 @@ import { abortableWait } from "../src/support.ts";
 import { RoverBlocks } from "../src/blocks.ts";
 import { MOTIONS } from "../src/mecanum.ts";
 import { flush } from "./fake-dom.ts";
-// Every test has a time limit (harness.js says why). The tests also check
+// Every test has a time limit (vitest.config.ts says why). The tests also check
 // that a run has ended before awaiting how it ended, so most regressions
 // that leave a program waiting for good fail at once.
 import { test, vi } from "vitest";
@@ -76,7 +76,7 @@ class FakeTarget {
   onLost(fn) { this.#lost.add(fn); return () => this.#lost.delete(fn); }
   listeners() { return this.#frames.size + this.#lost.size; }
 
-  // The rule both real Targets follow (program.js, sim.js).
+  // The rule both real Targets follow (program.ts, sim.ts).
   sleep(ms, signal) {
     return abortableWait(signal, (done) => this.clock.at(ms, done), (cancel) => cancel());
   }
@@ -569,7 +569,7 @@ test("log shows numbers tidily and caps long text", async () => {
 
 // The Driver and Link, reduced to what RoverTarget uses. The Driver sends what
 // the real one would, onto `sent`: STOP from endProgram() only when the
-// program was driving, as drive.js does; and Stop and Autonomous raise their
+// program was driving, as drive.ts does; and Stop and Autonomous raise their
 // events only when they are not a program's own (byProgram).
 function rover() {
   const sent = [];
@@ -769,7 +769,7 @@ test("RoverTarget: sleep is real time and rejects on abort", async () => {
   await assert.rejects(target.sleep(1, already.signal), /before/);
 });
 
-/* --- the examples (blocks.js) --------------------------------------------- */
+/* --- the examples (blocks.ts) --------------------------------------------- */
 
 // blocks.ts loads in Node for its data; Blockly itself never does here.
 
@@ -832,7 +832,7 @@ test("examples: what each one does", () => {
   assert.deepEqual(chainOf(box[0]), ["MOVE_FORWARD 50 1", "MOVE_RIGHT 50 1", "MOVE_BACKWARD 50 1", "MOVE_LEFT 50 1"]);
 
   // Forward slowly while the way ahead is clear, stopping a little short of
-  // where it started; otherwise turn. test/sim.test.js previews it.
+  // where it started; otherwise turn. test/sim.test.ts previews it.
   assert.equal(patrol[0].type, "rover_forever");
   const branch = patrol[0].inputs.DO.block;
   assert.equal(branch.type, "controls_if");
@@ -859,7 +859,7 @@ test("examples: the motion menu lists all eighteen motions once, the pivots last
   for (const key of Object.keys(RoverBlocks.PALETTE)) assert.match(RoverBlocks.PALETTE[key], /^#[0-9a-f]{6}$/);
 });
 
-/* --- checking a program before it is loaded (blocks.js) -------------------- */
+/* --- checking a program before it is loaded (blocks.ts) -------------------- */
 
 // state with every block's id removed, by the same walk as blocksIn().
 function withoutIds(state) {
@@ -977,7 +977,7 @@ test("a pivot drive block warns under NORMAL only, and no other motion ever does
   assert.match(RoverBlocks.PIVOT_WARNING, /Run on the rover asks/);
 });
 
-/* --- what the generator writes besides a block's own code (blocks.js) ------ */
+/* --- what the generator writes besides a block's own code (blocks.ts) ------ */
 
 // Line terminators, spelt out: written as escapes in this file, a raw one
 // would end a line of the test itself.
@@ -1056,7 +1056,7 @@ test("sanitize: a comment's line breaks become plain \\n, and the rest of it is 
   assert.ok(state.blocks.blocks[0].icons.comment.text.includes(LS), "the state passed in is left alone");
 });
 
-/* --- the theme (blocks.js) ------------------------------------------------- */
+/* --- the theme (blocks.ts) ------------------------------------------------- */
 
 // Blockly paints the workspace, the toolbox and the flyout from the theme's
 // plain values, so each look needs a theme built from its own tokens.

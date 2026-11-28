@@ -1,5 +1,5 @@
 // What the rover says and holds beyond its scan, on the real page against
-// fake-dom.js's DOM, WebSocket and clock: the frames told apart by their
+// fake-dom.ts's DOM, WebSocket and clock: the frames told apart by their
 // key, its settings and checks in Options, the sonar's aim on the fan, who
 // has control, and its log and graphs under the scan. The frames are the
 // firmware's own, from test/vectors/ (stream.json, telemetry.json).
@@ -25,7 +25,7 @@ function test(name, fn) {
     assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
   });
 }
-afterAll(() => console.log(`rover.test.js: ${passes} checks passed`));
+afterAll(() => console.log(`rover.test.ts: ${passes} checks passed`));
 
 /* --- helpers ------------------------------------------------------------- */
 
@@ -574,7 +574,7 @@ test("checks: a firmware update that begins lets go of them", async () => {
   bytes[0] = 0xe9;
   bytes[12] = 0;
   bytes[13] = 0;
-  bytes.set([0x32, 0x54, 0xcd, 0xab], 32); // an ESP32 app image, as ota.test.js builds one
+  bytes.set([0x32, 0x54, 0xcd, 0xab], 32); // an ESP32 app image, as ota.test.ts builds one
   page.fire(page.$("firmwareChoose"), "click");
   page.$("firmwareFile").files = [{ name: "firmware.bin", size: bytes.length, arrayBuffer: async () => bytes.slice().buffer }];
   page.fire(page.$("firmwareFile"), "change");

@@ -1,14 +1,14 @@
-// The simulator (js/sim.js) against the firmware it previews: the wheel table
+// The simulator (src/sim.ts) against the firmware it previews: the wheel table
 // against src/MovePatterns.cpp, the sweep against src/Explorer.h, telemetry
 // against src/Protocol.cpp; the kinematics against what each verified move
 // is named for, and the pivots against what their wheels imply; the sonar,
 // collisions, the deadline, simulated time; and that a preview never sends.
 //
-// Rover frame, as in sim.js: x out of the nose, y out of the left side, w
+// Rover frame, as in sim.ts: x out of the nose, y out of the left side, w
 // counter-clockwise. World: x right, y up, heading counter-clockwise from +x.
 import assert from "node:assert/strict";
 // Time-limited: a preview awaits its runner's end, which a regression could
-// leave unsettled (harness.js).
+// leave unsettled (vitest.config.ts).
 import { test } from "vitest";
 
 import * as protocol from "../src/protocol.ts";
@@ -79,7 +79,7 @@ test("the sweep timing is ExploreParams' in src/Explorer.h", () => {
 });
 
 test("speed is clamped to tuning::MOTOR_SPEED_LIMIT, as Rover::drive() clamps it", () => {
-  // protocol.js's copy, which check_protocol.py checks against Tuning.h.
+  // protocol.ts's copy, which check_protocol.py checks against Tuning.h.
   assert.equal(RoverSim.SPEED_LIMIT, protocol.MOTOR_SPEED_LIMIT);
   const full = drive(protocol.MOVE_FORWARD, { speed: 255 });
   const saved = RoverSim.SPEED_LIMIT;
@@ -828,7 +828,7 @@ test("a reset or a change of room is a loss; both leave a clean state", async ()
 
 /* --- with the Program tab's runner ---------------------------------------- */
 
-// The runner (js/program.js) reacts between frames, once its promises have
+// The runner (src/program.ts) reacts between frames, once its promises have
 // settled; these pin the frame rules that make a preview faithful to it.
 
 test("a program loop with nothing in it does not stop simulated time", async () => {
@@ -876,7 +876,7 @@ test("drive until a reading stops on the very frame that brings it", async () =>
 
 // An example as the Program tab would run it. Blockly does not load in Node,
 // so this walks the example's saved blocks and does what each block's code
-// does (blocks.js, "their code"), a loop yielding each time round as
+// does (blocks.ts, "their code"), a loop yielding each time round as
 // INFINITE_LOOP_TRAP makes it. It knows only the blocks the examples use, and
 // throws on any other, so that a new example is never previewed half-read.
 function exampleProgram(state) {
@@ -1230,7 +1230,7 @@ test("the view: a bearing to the rover's left reads, and is drawn, on its left",
   assert.match(heavy('.sim-rays line:is([data-zone="warn"], [data-zone="stop"])'), /stroke-width:\s*3;/, "a near ray heavier than the 1.5 of a clear one");
   assert.match(heavy(".sim-swatch.ray:is(.stop, .warn)"), /border-top-width:\s*4px;/, "its key heavier than the 2 px of a clear one");
   // A clear ray fades as it ages, in --ok-body (a yellower green where the
-  // floor is blue, or the faded green is teal: looks.test.js), its key too.
+  // floor is blue, or the faded green is teal: looks.test.ts), its key too.
   const clear = rays.filter((ray) => ray.getAttribute("data-zone") === "clear");
   assert.ok(clear.length > 0, "a clear ray drawn");
   assert.ok(clear.every((ray) => ray.getAttribute("stroke") === "var(--ok-body)"), `clear rays in --ok-body: ${clear.map((ray) => ray.getAttribute("stroke"))}`);
@@ -1379,7 +1379,7 @@ test("the view: the motion and the clock in the bar's one row, a metre in the ro
   assert.ok(about.every((n) => n.textContent.length <= 120), `no paragraphs: ${about.map((n) => n.textContent.length)}`);
   // No wheel drag: no row of the wheel table needs a released wheel, so
   // its slider changed nothing, said so in its title, and stayed (the
-  // reviews' laptops 4, tablets 5). The calibration is sim.js's.
+  // reviews' laptops 4, tablets 5). The calibration is sim.ts's.
   assert.ok(!all(panel).some((n) => n.tagName === "INPUT" && n.getAttribute("type") === "range"), "no slider that changes nothing");
   assert.ok(!/drag/i.test(all(panel).map((n) => n.textContent || "").join(" ")) && !/drag/.test(byClass("sim-settings")[0].getAttribute("title")), "nor a word of it");
   assert.equal(typeof page.evalIn("targets.simulator.releasedDrag"), "number", "the calibration kept in the simulator");
@@ -1393,7 +1393,7 @@ test("the view: the motion and the clock in the bar's one row, a metre in the ro
     assert.doesNotMatch(rule(selector), /position:\s*absolute/, `${selector} in the row, not over the room`);
   }
   // How fast gives way a whole part at a time, the share of full speed
-  // first, then the travel, the turn last (simview.js): never cut to
+  // first, then the travel, the turn last (simview.ts): never cut to
   // "0...".
   const twist = rule(".sim-twist");
   assert.match(twist, /flex-wrap:\s*wrap/, "a part that does not fit wraps out of sight");
@@ -1405,7 +1405,7 @@ test("the view: the motion and the clock in the bar's one row, a metre in the ro
   // As the bar narrows its line keeps the move, whole: no width hides it,
   // and it is never cut short, "Strafe rig…" or a lone "B" (the review's
   // phones 2): where it does not fit, how fast and the clock go first, and
-  // then it goes with how fast (data-fit, simview.js).
+  // then it goes with how fast (data-fit, simview.ts).
   const hidesMove = cssRules(css).filter((r) => /\.sim-move\b/.test(r.selector) && /display:\s*none/.test(r.body));
   assert.deepEqual(hidesMove.map((r) => r.selector), ['.sim-move[data-fit="no"],\n.sim-clock[data-fit="no"]', ".sim-status > .sim-move,\n  .sim-status > .sim-twist"], "the move hidden only where measured not to fit, or with no room for any");
   assert.match(css, /@container simstatus \(max-width: 69\.98px\) \{\s*\.sim-status > \.sim-move,\s*\.sim-status > \.sim-twist \{ display: none; \}/, "under 70 px of room, none");
@@ -1816,7 +1816,7 @@ test("the view: the move whole or not at all, and where a preview goes on in its
 });
 
 // On the simulator target its scheme is its own, set by the toggle
-// (panel.test.js, "target: ..."); while the rover is the target it takes the
+// (panel.test.ts, "target: ..."); while the rover is the target it takes the
 // rover's, so a switch to the simulator starts from it.
 test("on the rover target the preview reports the rover's scheme, and sends the rover nothing", async () => {
   const { page, sim } = pageWithView({ stored: { "rover.target": "rover" } });

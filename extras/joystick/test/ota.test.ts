@@ -1,13 +1,13 @@
-// A firmware update over the link: md5.js against node:crypto and RFC 1321,
+// A firmware update over the link: md5.ts against node:crypto and RFC 1321,
 // the Link keeping the rover's answers out of telemetry, and the Firmware
-// section (firmware.js) driven through whole updates, run as the page runs
+// section (firmware.ts) driven through whole updates, run as the page runs
 // it, against a fake rover that answers as the rover's core does.
 //
 // Every password here is made up for the test.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 // Time-limited: a file is read and a program run through promises, which a
-// regression could leave unsettled (harness.js).
+// regression could leave unsettled (vitest.config.ts).
 import { test } from "vitest";
 import { loadPage, all, flush, connectOpen } from "./fake-dom.ts";
 import { telemetry } from "./firmware.ts";
@@ -133,7 +133,7 @@ const start = (page) => page.$("firmwareStart");
 const cancel = (page) => page.$("firmwareCancel");
 const progress = (page) => page.$("firmwareProgress");
 
-/* --- md5.js ------------------------------------------------------------- */
+/* --- md5.ts ------------------------------------------------------------- */
 
 test("md5: RFC 1321's test suite", () => {
   const suite = {

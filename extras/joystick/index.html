@@ -62,20 +62,20 @@
              the chip's word slot is as wide as its longest word, so nothing
              in either cell moves as the link, the target or the rover's
              state changes: the words a cell shows are chosen by its width
-             alone (app.js steps them down, data-fit: the address first,
+             alone (app.ts steps them down, data-fit: the address first,
              then the alerts' glyphs for their words, then Sim and Auto and
              the rover's glyph for its name, then the link's lamp alone). -->
         <div class="hcell drives" role="group" aria-label="What the controls drive">
           <!-- Rover | Simulator: what the Drive tab's controls drive and
-               what a program runs on, for the whole page. targetswitch.js
+               what a program runs on, for the whole page. targetswitch.ts
                builds its segments; without the simulator's scripts it
                offers the rover alone, and hides. -->
           <div class="segmented target" id="target" role="group" aria-label="Drive and run programs on"></div>
 
-          <!-- The rover's mode, as telemetry last reported it (readouts.js). -->
+          <!-- The rover's mode, as telemetry last reported it (readouts.ts). -->
           <output id="mode" hidden>—</output>
 
-          <!-- A switch, on while the target explores (autotoggle.js): its
+          <!-- A switch, on while the target explores (autotoggle.ts): its
                knob and track say which. Named by its word; "Auto" where the
                cell is narrow. -->
           <button type="button" class="autoSwitch" id="auto" aria-pressed="false" aria-keyshortcuts="T" aria-label="Autonomous"
@@ -90,11 +90,11 @@
                the cell is narrow, the rover's glyph in the lamp's place
                and colour: after the lamp in the page, first on screen,
                panel.css); the link's state, one
-               word for each at every width (link.js), the address right
+               word for each at every width (link.ts), the address right
                after it where the cell is widest (drawn from the chip's
                --host, panel.css, so the sizers hold it too); what needs the
                operator about the rover, each in its own slot after the
-               word, never in its place (app.js): a motor shield that did
+               word, never in its place (app.ts): a motor shield that did
                not answer, and on the simulator target a rover exploring,
                which must not move unseen (glyphs where the cell is narrow,
                each titled, each its own shape: a motor struck through,
@@ -104,7 +104,7 @@
                is open.
                A press opens the link's popover, which hangs below the
                cells from the chip's left edge (panel.css): the address,
-               Connect, and what link.js has to say. Not modal: Stop stays
+               Connect, and what link.ts has to say. Not modal: Stop stays
                one press while it is open, and the keys stay the panel's
                (Space is Stop, even with Connect focused). Link adds a
                sizer for each of its words under the word, so the word's
@@ -138,7 +138,7 @@
             <!-- How to connect, and why the link went. -->
             <p id="note" aria-live="polite"></p>
             <!-- A scheme pressed before the rover reported one, in words
-                 (scheme.js): sent as it does. -->
+                 (scheme.ts): sent as it does. -->
             <p class="schemeWish" id="linkWish" hidden></p>
           </div>
         </div>
@@ -146,7 +146,7 @@
         <!-- How the controls drive: the tabs, the scheme, and at the cell's
              far end Stop and the gear. -->
         <div class="hcell hands" role="group" aria-label="How the controls drive">
-          <!-- tabs.js keeps aria-selected, tabindex and the panels' hidden
+          <!-- tabs.ts keeps aria-selected, tabindex and the panels' hidden
                in step. Words, drawn as tabs rather than a switch, so that
                moving between them never looks like a setting. The Drive tab
                is the one shown until the scripts run: joy.js sizes the
@@ -160,7 +160,7 @@
           </div>
 
           <!-- The control scheme, NORMAL or ADVANCED, as telemetry reports
-               it (scheme.js builds the two segments). Until a frame names
+               it (scheme.ts builds the two segments). Until a frame names
                one, neither is pressed and a press is a wish, sent as soon
                as one does. -->
           <div class="scheme" id="scheme" role="group" aria-labelledby="schemeLabel">
@@ -178,23 +178,23 @@
           </button>
 
           <!-- Options, under the gear: the rover's settings and its checks,
-               which roversettings.js and checks.js run, the page's look,
-               Dark or Light and a theme, which look.js fills in and
-               remembers, the keys, which keys.js lists, and a firmware
-               update over the link, which firmware.js runs. popover.js opens and closes it. It is not
+               which roversettings.ts and checks.ts run, the page's look,
+               Dark or Light and a theme, which look.ts fills in and
+               remembers, the keys, which keys.ts lists, and a firmware
+               update over the link, which firmware.ts runs. popover.ts opens and closes it. It is not
                modal, and not a dialog: nothing behind it is made inert and
                nothing holds the focus, so Stop stays one press while it is
                open, and that press closes it. An update carries on with it
                closed. data-keys="own": the arrows and Space are its while
                the focus is in it, not the keyboard's drive keys
-               (keys.js). -->
+               (keys.ts). -->
           <div class="menuHolder">
             <button type="button" class="optionsButton" id="options" aria-label="Options" title="Options">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.33 9.63 21.88 10.45V13.55L19.33 14.37 18.86 15.51 20.08 17.89 17.89 20.08 15.51 18.86 14.37 19.33 13.55 21.88H10.45L9.63 19.33 8.49 18.86 6.11 20.08 3.92 17.89 5.14 15.51 4.67 14.37 2.12 13.55V10.45L4.67 9.63 5.14 8.49 3.92 6.11 6.11 3.92 8.49 5.14 9.63 4.67 10.45 2.12H13.55L14.37 4.67 15.51 5.14 17.89 3.92 20.08 6.11 18.86 8.49Z"/><circle cx="12" cy="12" r="3.4"/></svg>
             </button>
             <div class="menu options" id="optionsPanel" role="group" aria-labelledby="options" data-keys="own" hidden>
               <!-- The rover's settings, as its settings frame reports them,
-                   and Run checks (roversettings.js): off, saying why in its
+                   and Run checks (roversettings.ts): off, saying why in its
                    status line, with no live link, before the rover's first
                    settings frame, and on the simulator target. A segment
                    pressed is asked of the rover, dashed until a frame
@@ -260,7 +260,7 @@
          the rover's scan, the motor fault over it while there is one, and
          what else it reports in a line at its foot; with no link, a card
          over the faint scan to connect. On the simulator target the
-         simulated room (simview.js fills #simSlot). Its size is the shell's
+         simulated room (simview.ts fills #simSlot). Its size is the shell's
          grid's, never its content's: the fault, the card and the line only
          trade height inside it. A sibling of the tabs, never an ancestor of
          a stick, so it may be positioned: on a phone on its side it lies over
@@ -268,7 +268,7 @@
     <section class="view" id="view" aria-label="What the controls drive">
       <!-- While the pad or the USB console has control, ranked above WiFi
            in the rover's priority, and this panel presses a drive control,
-           why nothing moves (heldby.js): the rover refuses WiFi's moves
+           why nothing moves (heldby.ts): the rover refuses WiFi's moves
            while one ranked above it drives. One line at the view's top,
            which takes its height from the scan's card. -->
       <p class="heldBy" id="heldBy" role="status" hidden><strong id="heldByWho">The pad has control</strong><span class="heldMore">: this panel's moves are refused while it drives. Stop still stops.</span></p>
@@ -277,12 +277,12 @@
            them at those bearings, rather than as a neutral row of numbers, is
            the whole point: the panel shows what the machine actually sees.
 
-           scan.js draws the fan -- range rings at the firmware's STOP and GO
+           scan.ts draws the fan -- range rings at the firmware's STOP and GO
            distances, at 100 cm and at full reach, and a wedge and a reading
-           per bearing -- from the constants protocol.js mirrors, so nothing
+           per bearing -- from the constants protocol.ts mirrors, so nothing
            here is a hand-computed arc that could drift from them. -->
       <section class="scan" aria-label="Ultrasonic scan">
-        <!-- Shown while telemetry says "motorsReady": false. readouts.js hides
+        <!-- Shown while telemetry says "motorsReady": false. readouts.ts hides
              it again when the rover says true, says nothing, or the link goes.
              It says what a reset does because a power-on or EN reset starts
              exploration: once the shield answers, the wheels turn straight
@@ -294,7 +294,7 @@
              over it (the critic's round 2). A narrow card says the first
              half alone (panel.css), never two lines. Where no scan shows
              (the simulator target, the view folded on the Program tab), the
-             link chip says "No motors" in its place (app.js). -->
+             link chip says "No motors" in its place (app.ts). -->
         <details class="fault" id="motorsFault" role="alert" data-ready="unknown" hidden>
           <summary title="No motor shield: the wheels can't move. What to do"><strong>No motor shield<span class="faultMore">: the wheels can't move</span></strong></summary>
           <p>It did not answer when the rover booted. Check its I2C wiring and
@@ -310,15 +310,15 @@
              thing to do. Its title is the link's state, as the chip says
              it ("Connecting to" the address while connecting), and its
              button is a press of Connect, in the link's popover, and says
-             what that press does and to which address (link.js); where
+             what that press does and to which address (link.ts); where
              the card is too narrow for both, the button says the verb
-             alone and the line under the title the address (app.js,
+             alone and the line under the title the address (app.ts,
              data-fit). Change address opens that popover with the focus
-             in the address (app.js). -->
+             in the address (app.ts). -->
         <div class="connectCard" role="group" aria-labelledby="connectTitle" data-fit="full">
           <p class="connectTitle" id="connectTitle">Not connected</p>
           <p class="connectHost" id="connectHost"></p>
-          <!-- A scheme pressed meanwhile, in words (scheme.js): sent once
+          <!-- A scheme pressed meanwhile, in words (scheme.ts): sent once
                the rover connects. -->
           <p class="schemeWish" id="connectWish" hidden></p>
           <button type="button" class="connectGo" id="connectGo">Connect</button>
@@ -330,11 +330,11 @@
       <!-- On the simulator target, while the rover reports or last
            reported that it explores, the words over the simulator: the
            chip's glyph alone, on a phone, was the one cue that a rover
-           sent exploring was driving itself unseen (app.js, markAlert). -->
+           sent exploring was driving itself unseen (app.ts, markAlert). -->
       <p class="roverAway" id="roverAway" role="status" hidden></p>
 
       <!-- The simulator's one view, on both tabs while the simulator is the
-           target. simview.js fills it; nothing else is ever put in it. -->
+           target. simview.ts fills it; nothing else is ever put in it. -->
       <div class="simSlot" id="simSlot" hidden></div>
 
       <!-- What else the rover reports, in one line under its scan: the
@@ -347,12 +347,12 @@
              checks, captioned "Check". -->
         <span class="cell" id="phaseCell" title="Exploration phase" hidden><span class="label" id="phaseLabel">Phase</span><output id="phase">—</output></span>
         <!-- The rover's log and graphs, in the drawer under this line
-             (roverlog.js). The count is of warnings that came while it
+             (roverlog.ts). The count is of warnings that came while it
              was closed. -->
         <button type="button" class="logToggle" id="logToggle" aria-expanded="false" aria-controls="roverLog">Log<span class="logBadge" id="logBadge" hidden></span></button>
       </div>
 
-      <!-- The rover's log and its graphs (roverlog.js, graphs.js): a card
+      <!-- The rover's log and its graphs (roverlog.ts, graphs.ts): a card
            of the view's own under the scan's, which it takes its height
            from. Lines and graphs side by side where it is wide enough
            (rover.css), else Log | Graphs. -->
@@ -386,7 +386,7 @@
     <section class="dock" id="driveTab" role="tabpanel" aria-labelledby="tabDrive">
       <div class="controls">
         <!-- Each stick's caption row, one line: the translate stick's name,
-             or a request for a fresh press of it (family.js); over the
+             or a request for a fresh press of it (family.ts); over the
              pivot stick its family. Above the sticks, where the thumb on
              one does not hide it. -->
         <span class="label" id="stickLabel">Translate</span>
@@ -439,7 +439,7 @@
     </section>
 
     <!-- Block programs: built here, previewed on the simulator if the
-         operator likes, run on the rover. programtab.js runs the tab. The
+         operator likes, run on the rover. programtab.ts runs the tab. The
          block editor needs Blockly, which loads from cdn.jsdelivr.net; when
          it cannot, the tab says so in the editor's place and everything else
          works on. -->
@@ -463,11 +463,11 @@
           <span>Stop program</span>
         </button>
         <!-- The File menu, at the far end of its row with the View toggle:
-             what is used now and then and moves nothing. popover.js opens
-             and closes it, programtab.js adds the examples and keeps each
+             what is used now and then and moves nothing. popover.ts opens
+             and closes it, programtab.ts adds the examples and keeps each
              item's disabled and title. Run and Stop program stay out of it,
              one press each, as does the target switch, in the top. Its keys
-             are its own while it has the focus (data-keys, keys.js). -->
+             are its own while it has the focus (data-keys, keys.ts). -->
         <div class="menuHolder">
           <button type="button" class="menuButton" id="programMenu" disabled>
             <span>File</span>
@@ -495,7 +495,7 @@
         </div>
         <!-- Shows or hides the view pane (the scan, or the simulated room)
              beside the editor, on this tab alone: hidden, the pane is gone
-             and the editor takes its room. programtab.js keeps it, and the
+             and the editor takes its room. programtab.ts keeps it, and the
              tab's data-view, which panel.css keys on. Pressed, its icon's
              left pane is filled: the view is there. -->
         <button type="button" class="viewToggle" id="viewToggle" aria-pressed="true" aria-controls="view">
@@ -506,7 +506,7 @@
       </div>
 
       <!-- The editor, and the console under it. The editor keeps its keys
-           to itself (data-keys, keys.js): Space and T there are
+           to itself (data-keys, keys.ts): Space and T there are
            Blockly's. -->
       <div class="programStage" id="programStage">
         <div class="programEditor">
@@ -528,12 +528,12 @@
             <p class="programState" id="programState" data-tone="idle" aria-live="polite">Loading the block editor…</p>
             <!-- With no link on the rover target, the next thing to do, in
                  the line that says why Run is off: a press of Connect, in the
-                 link's popover (app.js). On a phone this tab's view, and its
+                 link's popover (app.ts). On a phone this tab's view, and its
                  connect card, start folded. -->
             <button type="button" class="consoleConnect" id="programConnect" hidden
                     title="Connect to the rover at the address in the link's popover.">Connect</button>
             <!-- A phone's: shows or hides the log under the line, once
-                 there is one (programtab.js). -->
+                 there is one (programtab.ts). -->
             <button type="button" class="logToggle" id="programLogToggle" aria-controls="programLog" aria-expanded="false" hidden>
               <span>Log</span>
               <span class="logCount" id="programLogCount"></span>
@@ -546,10 +546,10 @@
     </section>
   </main>
 
-  <!-- The page's one question (ask.js): Run on the rover asks first when
+  <!-- The page's one question (ask.ts): Run on the rover asks first when
        it has to, and loading over a program or Clear asks too
-       (programtab.js says when). In the page, never window.confirm(): see
-       ask.js. Outside the tabs, so no hidden tab can hide it while it is
+       (programtab.ts says when). In the page, never window.confirm(): see
+       ask.ts. Outside the tabs, so no hidden tab can hide it while it is
        open; Cancel has the focus, so a reflexive Enter does nothing. -->
   <dialog class="ask" id="ask" aria-describedby="askText">
     <p id="askText"></p>

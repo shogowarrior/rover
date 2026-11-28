@@ -18,7 +18,7 @@ constexpr int STICK_AXIS_MAX = 127;
 
 // Adafruit_DCMotor::setSpeed takes a uint8_t. Anything above 255 wraps around
 // to a small number, so a client asking for 300 would quietly get 44.
-// SPEED_MAX in extras/joystick/js/protocol.js is the panel's copy, and
+// SPEED_MAX in extras/joystick/src/protocol.ts is the panel's copy, and
 // tools/check_protocol.py checks it.
 constexpr int MOTOR_SPEED_MAX = 255;
 
@@ -28,7 +28,7 @@ constexpr int MOTOR_SPEED_MAX = 255;
 // missing echo is read as "nothing within range", so it normalises to "far",
 // safe only because Explorer never drives on a sweep that heard nothing
 // (AGENTS.md, Invariants). Telemetry sends it as is: FAR_CM in
-// extras/joystick/js/protocol.js and DISTANCE_FAR_CM in client/drive.py and
+// extras/joystick/src/protocol.ts and DISTANCE_FAR_CM in client/drive.py and
 // client/recorder.py are copies, and tools/check_protocol.py checks them.
 constexpr float DISTANCE_FAR_CM = 999.0f;
 
@@ -74,7 +74,7 @@ enum StickFamily { FAMILY_TRANSLATE, FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS };
 // so the rover moves in the direction pushed without turning. PIVOT and
 // PIVOT_SIDEWAYS: the quadrant picks one of four pivots (up-right is
 // ..._RIGHT_FORWARD / ..._FORWARD_RIGHT, down-left ..._LEFT_BACKWARD /
-// ..._BACKWARD_LEFT). extras/joystick/js/mecanum.js is the panel's copy, and
+// ..._BACKWARD_LEFT). extras/joystick/src/mecanum.ts is the panel's copy, and
 // both are tested against test/vectors/stick_moves.json. The caller rejects a
 // centred stick first: this always returns a motion.
 MoveCode moveForStick(int x, int yUp, StickFamily family);
