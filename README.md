@@ -8,7 +8,7 @@ controller, and hand control back with one button.
 ![The chassis](images/mechanical/chassis-size.jpeg)
 
 - **Autonomous exploration.** It sweeps its sonar over nine points, every
-  17.5 degrees, cruises while the path is clear, turns toward the more open side when it is not, and halts
+  17.5 degrees, cruises while the path is clear, turns toward the nearest way it fits through when it is not, and halts
   if it finds itself boxed in or its sensor hears nothing for three sweeps in
   a row.
 - **Browser panel.** Two joysticks (one translates, one pivots), a speed

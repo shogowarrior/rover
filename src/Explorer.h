@@ -103,7 +103,9 @@ class Explorer {
   // Exploring's sweep splits the gap between two neighbouring bearings into
   // at most this many parts, whatever sweepStepDeg asks: a 35-degree gap in
   // three is 12 degrees apart, finer than the beam tells apart, and every
-  // reading of the finest sweep still fits the log's line.
+  // reading of the finest sweep still fits the log's line. Here, not in
+  // Tuning.h or ExploreParams, because it sizes the scan's arrays below and
+  // is no setting: sweepStepDeg is the one to tune.
   static constexpr int MAX_SWEEP_PARTS = 3;
   static constexpr int MAX_SWEEP_POINTS = (BEARING_COUNT - 1) * MAX_SWEEP_PARTS + 1;
 
@@ -289,8 +291,9 @@ class Explorer {
 
   // Reading the scan.
   bool inPath(int angleDeg, float cm, float limitCm) const;
-  bool pathBlocked(float limitCm) const;
-  float nearestAheadCm() const;
+  int pathBlocker(float limitCm, int headingDeg) const;
+  bool opensToward(int point) const { return pathBlocker(params.goCm, pointAngle(point)) < 0; }
+  int nearestAheadPoint() const;
   float lateralCm(Bearing bearing) const;
   bool roomToRotate() const;
   int commitTurnDirection();

@@ -239,6 +239,52 @@ void narrowCorridor(FakeScanner& scanner) {
   }
 }
 
+// Every line the log still holds, oldest first.
+std::vector<std::string> lines(const EventLog& log, EventLog::Level* only = nullptr) {
+  std::vector<std::string> out;
+  for (uint32_t seq = log.oldestSeq(); seq != log.nextSeq(); seq++) {
+    const EventLog::Entry* entry = log.from(seq);
+    if (only == nullptr || entry->level == *only) out.push_back(entry->text);
+  }
+  return out;
+}
+
+bool logged(const EventLog& log, const char* text) {
+  for (const std::string& line : lines(log)) {
+    if (line.find(text) != std::string::npos) return true;
+  }
+  return false;
+}
+
+// What the sonar reads at each point of the nine-point sweep, left to right
+// (+70 to -70 degrees), each over the servo angles nearer it than either
+// neighbour.
+void setPoints(FakeScanner& scanner, const float (&cm)[9]) {
+  static const int nextFrom[] = {29, 47, 64, 82, 99, 117, 134, 152};  // servo degrees
+  int from = 0;
+  for (int point = 0; point < 9; point++) {
+    const int to = point < 8 ? nextFrom[point] - 1 : hardware::SERVO_MAX_DEG;
+    scanner.setArc(from, to, cm[point]);
+    from = to + 1;
+  }
+}
+
+// The rover's first motion in this world is `turn`, and in the same world
+// turned about straight ahead (left becomes right) the other rotation.
+void assertFirstTurnBothWays(const float (&cm)[9], MoveCode turn, const char* why) {
+  float mirrored[9];
+  for (int point = 0; point < 9; point++) mirrored[point] = cm[8 - point];
+  Harness h;
+  setPoints(h.scanner, cm);
+  h.run(3000);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(turn, h.firstMotion(), why);
+  Harness turned;
+  setPoints(turned.scanner, mirrored);
+  turned.run(3000);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(turn == ROTATE_CLOCKWISE ? ROTATE_COUNTERCLOCKWISE : ROTATE_CLOCKWISE,
+                                turned.firstMotion(), why);
+}
+
 }  // namespace
 
 // --- sweeping ----------------------------------------------------------------
@@ -591,50 +637,58 @@ void test_turns_toward_the_more_open_side(void) {
   TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, right.firstMotion());
 }
 
-// The side whose nearest opening (a reading beyond goCm) is nearer straight
-// ahead wins, however open the other side is further round: the turn to a
-// clear front is shorter. Here the left opens wide from 50 degrees round, but
-// only past a wall 20 cm off at 35; the right opens at 35. By the mean of
-// their readings, the left would win.
-void test_turns_toward_the_nearer_opening(void) {
-  Harness h;
-  h.scanner.setArc(60, 120, 30.0f);    // blocked ahead
-  h.scanner.setArc(0, 40, 400.0f);     // left, from 50 degrees round: far
-  h.scanner.setArc(41, 59, 20.0f);     // front-left: a wall
-  h.scanner.setArc(121, 180, 100.0f);  // the right: open
-  h.run(3000);
-  TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, h.firstMotion());
+// The turn goes toward where the rover fits soonest: its review found this
+// wrong twice, first choosing by the mean of each side's readings, then by
+// the first far reading. Each world below is blocked ahead, and is run both
+// ways round, so each side has its turn as the right answer.
+//
+// - A gap one reading wide (100 cm between readings of 20) is no opening at
+//   any of the four places each side, against a side that opens at 53
+//   degrees: the rover would not fit through it.
+// - A side that opens at 53 degrees wins against one that opens only at 70,
+//   however far the 70 reads (400 cm at 53 and 70): by the mean of their
+//   readings, that side would win.
+// - A post 10 cm off the nose on the right (at -18) does not close the left,
+//   which opens at 53: facing there, the post is more than 70 degrees round,
+//   beside the rover, not in its way. The right, more open on average past
+//   the post, never opens.
+void test_turns_toward_the_nearer_way_the_rover_fits(void) {
+  for (int gap = 1; gap <= 4; gap++) {
+    float narrowLeft[9] = {20, 20, 20, 20, 30, 30, 150, 150, 150};
+    narrowLeft[4 - gap] = 100;
+    assertFirstTurnBothWays(narrowLeft, ROTATE_CLOCKWISE, "away from the gap too narrow to pass");
+  }
+  assertFirstTurnBothWays({400, 400, 25, 30, 30, 30, 100, 100, 100}, ROTATE_CLOCKWISE, "toward the nearer opening");
+  assertFirstTurnBothWays({100, 100, 100, 30, 30, 10, 150, 150, 150}, ROTATE_COUNTERCLOCKWISE,
+                          "a post beside a heading is not in its way");
 }
 
-// Where both sides open as near (at 35 degrees, here), each reading counts
-// for at most turnCompareCapCm. Uncapped, one far echo on the left (400 cm
-// at 70) would outweigh a box 20 cm off at 53, and turn the rover toward it,
-// away from a right side open for a metre.
-void test_one_far_reading_cannot_outvote_a_nearer_wall(void) {
+// Where both sides open as near (at 53 degrees, here), the side more open on
+// average wins, each reading counting for at most turnCompareCapCm. Uncapped,
+// one far echo on the left (400 cm at 70) would outweigh a right side open
+// for 130 cm at every point.
+void test_one_far_reading_cannot_outvote_a_more_open_side(void) {
   Harness h;
-  h.scanner.setArc(60, 120, 30.0f);    // blocked ahead, +-18 degrees too
-  h.scanner.setArc(0, 28, 400.0f);     // +70: far
-  h.scanner.setArc(29, 40, 20.0f);     // +53: a box
-  h.scanner.setArc(41, 59, 50.0f);     // +35: open, just
-  h.scanner.setArc(121, 180, 100.0f);  // the right: open
+  setPoints(h.scanner, {400, 100, 100, 30, 30, 30, 130, 130, 130});
   h.run(3000);
   TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, h.firstMotion());
 }
 
 // Choosing a side reads every point each side of straight ahead. Here the
-// bearings favour the left (120 cm at 35 and 70 degrees, against 100), but
-// a box at +53 degrees, 20 cm off, and 150 cm at -53, make the right the
-// more open side, and the rover turns that way.
+// bearings alone open both sides at 35 degrees and favour the left (120 cm
+// at 35 and 70, against 100), but the points between them close the left (a
+// box at +53, 20 cm off, and the near readings at +-18 in the way at 35)
+// and open the right at -53, so the rover turns right.
 void test_turn_choice_reads_the_points_between_the_bearings(void) {
   struct World {
     static void set(FakeScanner& scanner) {
-      scanner.setArc(60, 120, 30.0f);   // blocked ahead, +-18 degrees too
-      scanner.setArc(0, 28, 120.0f);    // +70
-      scanner.setArc(29, 40, 20.0f);    // +53: a box
-      scanner.setArc(41, 59, 120.0f);   // +35
-      scanner.setArc(121, 139, 100.0f); // -35
-      scanner.setArc(140, 151, 150.0f); // -53
-      scanner.setArc(152, 180, 100.0f); // -70
+      scanner.setArc(60, 120, 30.0f);    // blocked ahead, +-18 degrees too
+      scanner.setArc(0, 28, 120.0f);     // +70
+      scanner.setArc(29, 40, 20.0f);     // +53: a box
+      scanner.setArc(41, 59, 120.0f);    // +35
+      scanner.setArc(121, 139, 100.0f);  // -35
+      scanner.setArc(140, 151, 150.0f);  // -53
+      scanner.setArc(152, 180, 100.0f);  // -70
     }
   };
   Harness fine;
@@ -984,6 +1038,7 @@ void test_too_close_to_turn_is_read_at_every_point_ahead(void) {
   const int firstRotation = h.indexWhere(isRotation);
   TEST_ASSERT_TRUE(firstReverse > 0);
   TEST_ASSERT_TRUE(firstRotation < 0 || firstReverse < firstRotation);
+  TEST_ASSERT_TRUE(logged(h.log, "too close to turn at +18 deg"));
 }
 
 // Reversing is only ever over ground just driven. A turn changes the heading,
@@ -1457,23 +1512,6 @@ void test_pings_and_silent_pings_are_counted(void) {
 
 // --- the log -----------------------------------------------------------------
 
-// Every line the log still holds, oldest first.
-std::vector<std::string> lines(const EventLog& log, EventLog::Level* only = nullptr) {
-  std::vector<std::string> out;
-  for (uint32_t seq = log.oldestSeq(); seq != log.nextSeq(); seq++) {
-    const EventLog::Entry* entry = log.from(seq);
-    if (only == nullptr || entry->level == *only) out.push_back(entry->text);
-  }
-  return out;
-}
-
-bool logged(const EventLog& log, const char* text) {
-  for (const std::string& line : lines(log)) {
-    if (line.find(text) != std::string::npos) return true;
-  }
-  return false;
-}
-
 void test_each_decision_is_logged_with_what_it_rests_on(void) {
   Harness h;
   h.scanner.setArc(LEFT_DEG, LEFT_DEG, -1.0f);
@@ -1503,6 +1541,17 @@ void test_a_blocked_path_logs_the_turn_and_why(void) {
   TEST_ASSERT_TRUE(logged(h.log, "Turn left"));
   TEST_ASSERT_TRUE(logged(h.log, "the path is blocked"));
   TEST_ASSERT_FALSE(logged(h.log, "Cruise: the path is clear"));
+}
+
+// A point between the bearings never shows on the clients' scan, so the
+// line that says why the rover turned names the point that blocked it: the
+// nearest, where two do.
+void test_a_turn_names_the_point_that_blocked_it(void) {
+  Harness h;
+  h.scanner.setArc(64, 81, 35.0f);    // a post at +18 degrees
+  h.scanner.setArc(100, 116, 30.0f);  // and a nearer one at -18
+  h.run(3000);
+  TEST_ASSERT_TRUE(logged(h.log, "the path is blocked at -18 deg"));
 }
 
 void test_a_silent_sensor_halts_with_a_warning(void) {
@@ -1566,8 +1615,8 @@ int main(int, char**) {
   RUN_TEST(test_wall_ahead_turns_until_clear_then_drives_on);
   RUN_TEST(test_turn_needs_the_front_clear_beyond_go_twice_in_a_row);
   RUN_TEST(test_turns_toward_the_more_open_side);
-  RUN_TEST(test_turns_toward_the_nearer_opening);
-  RUN_TEST(test_one_far_reading_cannot_outvote_a_nearer_wall);
+  RUN_TEST(test_turns_toward_the_nearer_way_the_rover_fits);
+  RUN_TEST(test_one_far_reading_cannot_outvote_a_more_open_side);
   RUN_TEST(test_turn_choice_reads_the_points_between_the_bearings);
   RUN_TEST(test_turn_direction_is_kept_until_the_way_is_clear);
   RUN_TEST(test_long_cruise_forgets_the_turn_direction);
@@ -1614,6 +1663,7 @@ int main(int, char**) {
   RUN_TEST(test_each_decision_is_logged_with_what_it_rests_on);
   RUN_TEST(test_finest_sweep_logs_every_reading);
   RUN_TEST(test_a_blocked_path_logs_the_turn_and_why);
+  RUN_TEST(test_a_turn_names_the_point_that_blocked_it);
   RUN_TEST(test_a_silent_sensor_halts_with_a_warning);
   RUN_TEST(test_surveying_logs_nothing);
   // telemetry

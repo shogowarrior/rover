@@ -2322,13 +2322,20 @@ closer than the cone is wide hear the same things twice.
   in the path between two bearings, or by a front corner at 53 degrees, keeps
   a cruise from starting.
 - Which way to turn is read from every point each side of straight ahead:
-  toward the side whose nearest opening (a reading beyond 40 cm, what the
-  turn waits to see ahead) is nearer straight ahead, so the turn is shorter;
-  where both open as near, or neither does, toward the side more open on
-  average, each reading capped at 150 cm. This is the "best gap" in the
-  simplest form the rover can use: which side it is on, and how near.
+  toward the side whose nearest opening is nearer straight ahead, so the
+  turn is shorter. An opening is a point the rover could cruise toward: the
+  path test, turned to face it, finds nothing within 40 cm, so a far reading
+  between two near ones is no opening where the rover would not fit between
+  them. Where both open as near, or neither does, it turns toward the side
+  more open on average, each reading capped at 150 cm. This is the "best
+  gap" in the simplest form the rover can use: which side it is on, how
+  near, and whether the rover fits.
 - Too close to rotate (8 cm, which backs the rover off before it turns) is
   read at every point but the flanks too, not the front alone.
+- The log line for a turn because the path is blocked, or a backoff because
+  it is too close to turn, names the point it stopped on (`the path is
+  blocked at +18 deg`): a point between the bearings never shows on the
+  clients' scan.
 - The flanks (room to rotate, veering, sidestepping) are still read at the
   +-70 bearings, which see a wall beside the rover almost square on.
 - The sweep's log line names each bearing and gives the points between

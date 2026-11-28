@@ -144,7 +144,8 @@ holds still but keeps sweeping its five bearings, so the distances stay live.
    bottle about 30 cm away, a little left of straight ahead (about 18
    degrees, between the `F` and `FL` wedges): the number between `FL` and
    `F` should drop to about 30, and the next line should say the rover turns
-   because the path is blocked, not "Cruise: the path is clear". A sweep
+   because `the path is blocked at +18 deg`, not "Cruise: the path is
+   clear". A sweep
    takes about a second. If neighbouring readings of a still scene jump
    about, the servo is still moving when it pings: raise `servoBaseMs` in
    `ExploreParams` ([src/Explorer.h](../src/Explorer.h)).

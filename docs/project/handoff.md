@@ -445,7 +445,8 @@ Vite" the panel, and "Scan the sonar more finely" (branch
 `claude/project-thread-pxxlhx`) the firmware, F10 in features.md. Exploring
 now sweeps nine points, every 17.5 degrees, where it swept five: the path
 check reads every point but the two flank bearings, and the choice of which
-way to turn reads every point each side. A sweep takes about 1 s where it
+way to turn reads every point each side, turning toward the nearer heading
+the rover fits through. A sweep takes about 1 s where it
 took 0.7 s. Nothing on the wire changed: telemetry's five distances, the
 panel, its simulator and manual mode's sweep are as they were. A coarse
 sweep followed by a fine one around the best gap was weighed and left for

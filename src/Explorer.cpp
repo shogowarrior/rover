@@ -193,7 +193,8 @@ Explorer::Motion Explorer::decide(uint32_t now) {
     return turnOrSidestep(now, commitTurnDirection(), 0, true, "out of the dead end");
   }
 
-  if (!pathBlocked(params.goCm)) {
+  const int blocker = pathBlocker(params.goCm, 0);
+  if (blocker < 0) {
     episode.waitForClearPath = false;
     // The small turns below are optional, so they are skipped where rotating
     // would swing a corner into a wall: in a corridor the rover drives on.
@@ -233,10 +234,16 @@ Explorer::Motion Explorer::decide(uint32_t now) {
   }
   // Committed before the backoff: the turn after it reads the direction.
   const int direction = commitTurnDirection();
-  if (nearestAheadCm() < params.minTurnClearCm && episode.reverseBudgetMs > 0) {
-    return startBackoff(now, "too close to turn");
+  // Each names where, since a point between the bearings never shows on the
+  // clients' scan: only this log line says what stopped the rover there.
+  char why[40];
+  const int nearest = nearestAheadPoint();
+  if (scan.cm[nearest] < params.minTurnClearCm && episode.reverseBudgetMs > 0) {
+    snprintf(why, sizeof(why), "too close to turn at %+d deg", pointAngle(nearest));
+    return startBackoff(now, why);
   }
-  return turnOrSidestep(now, direction, 0, true, "the path is blocked");
+  snprintf(why, sizeof(why), "the path is blocked at %+d deg", pointAngle(blocker));
+  return turnOrSidestep(now, direction, 0, true, why);
 }
 
 // ---------------------------------------------------------------------------
@@ -602,20 +609,30 @@ bool Explorer::inPath(int angleDeg, float cm, float limitCm) const {
   return lateral <= params.halfWidthCm + params.pathMarginCm && forward <= limitCm;
 }
 
-// The path is read at every point of the sweep but the two flank bearings,
-// which see a corridor's walls beside the rover: those are for veering,
-// sidestepping and room to rotate.
-bool Explorer::pathBlocked(float limitCm) const {
-  for (int point = pointOf(LEFT) + 1; point < pointOf(RIGHT); point++) {
-    if (inPath(pointAngle(point), scan.cm[point], limitCm)) return true;
+// The point nearest the rover in its path were it facing headingDeg, nearer
+// than limitCm, or -1 where that path is clear. Facing ahead it reads every
+// point but the two flank bearings, which see a corridor's walls beside the
+// rover: those are for veering, sidestepping and room to rotate. Facing
+// elsewhere it reads the points as far round from that heading, so a
+// heading a turn could end on is judged as the cruise after it would be.
+int Explorer::pathBlocker(float limitCm, int headingDeg) const {
+  const int reach = angleOf(LEFT);
+  int nearest = -1;
+  for (int point = 0; point <= lastPoint(); point++) {
+    const int offDeg = pointAngle(point) - headingDeg;
+    if (abs(offDeg) >= reach || !inPath(offDeg, scan.cm[point], limitCm)) continue;
+    if (nearest < 0 || scan.cm[point] < scan.cm[nearest]) nearest = point;
   }
-  return false;
+  return nearest;
 }
 
-// The nearest reading at the same points: what a turn's first step meets.
-float Explorer::nearestAheadCm() const {
-  float nearest = kinematics::DISTANCE_FAR_CM;
-  for (int point = pointOf(LEFT) + 1; point < pointOf(RIGHT); point++) nearest = fminf(nearest, scan.cm[point]);
+// The nearest of the points the path reads facing ahead: what a turn's first
+// step meets.
+int Explorer::nearestAheadPoint() const {
+  int nearest = pointOf(LEFT) + 1;
+  for (int point = nearest + 1; point < pointOf(RIGHT); point++) {
+    if (scan.cm[point] < scan.cm[nearest]) nearest = point;
+  }
   return nearest;
 }
 
@@ -640,11 +657,13 @@ int Explorer::commitTurnDirection() {
 }
 
 // +1 to turn left, -1 to turn right. Toward the side whose nearest opening
-// (a reading beyond goCm, what the turn waits to see ahead) is nearer
-// straight ahead, so the turn is shorter, however open the other side is
-// further round. Where both open as near, or neither opens, toward the side
-// more open on average, each reading capped so that one far echo cannot
-// outvote a nearer wall.
+// is nearer straight ahead, so the turn is shorter, however open the other
+// side is further round. An opening is a point the rover could cruise
+// toward: facing it, nothing within goCm is in its path (opensToward()). So
+// a far reading between two near ones is no opening where the rover would
+// not fit between them. Where both open as near, or neither opens, toward
+// the side more open on average, each reading capped so that one far echo
+// cannot outvote a nearer wall.
 int Explorer::chooseTurnDirection() {
   const float cap = params.turnCompareCapCm;
   const int front = pointOf(FRONT);  // also how many points lie each side
@@ -652,11 +671,9 @@ int Explorer::chooseTurnDirection() {
   int rightOpening = front + 1;
   float leftMinusRight = 0;
   for (int i = 1; i <= front; i++) {
-    const float left = scan.cm[front - i];
-    const float right = scan.cm[front + i];
-    if (leftOpening > front && left > params.goCm) leftOpening = i;
-    if (rightOpening > front && right > params.goCm) rightOpening = i;
-    leftMinusRight += fminf(left, cap) - fminf(right, cap);
+    if (leftOpening > front && opensToward(front - i)) leftOpening = i;
+    if (rightOpening > front && opensToward(front + i)) rightOpening = i;
+    leftMinusRight += fminf(scan.cm[front - i], cap) - fminf(scan.cm[front + i], cap);
   }
   if (leftOpening != rightOpening) return leftOpening < rightOpening ? +1 : -1;
   const float meanDifference = leftMinusRight / front;
