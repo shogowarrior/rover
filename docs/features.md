@@ -17,7 +17,9 @@ top, Rover | Simulator first) are
 [F8](#f8-two-cells-at-the-top-two-panes-below), done, which answers the
 comments of 2026-11-05 again and replaces the layout F3 to F3j built: two
 cells at the top and two panes under them. F3's entries stay as the
-history of how the panel got there.
+history of how the panel got there. The owner's question of 2026-11-28,
+whether a finer sonar sweep would be better, is
+[F10](#f10-a-finer-sweep-when-exploring), done.
 [project/handoff.md](project/handoff.md) says where the
 project stands and how a thread starts; this file is the goal's detail.
 
@@ -161,6 +163,16 @@ can you please flash to stop the rover from moving the ultrasonar and other stuf
 i have disconnected the rover for now so flashing can be done later
 ```
 
+On 2026-11-28 the owner asked about the sonar, and about the panel's code:
+
+```text
+do you think it will  be better to scan for more points with the ultrasonic and not just stuck to the angles we mentioned. as in a bit more finer scanning. htink about it? think about other improvements, features ( not necessarily complicated) but UI ones too or to modify control UI stack etc. BTW, make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python. we did the same with the printer dashboard UI i am running and i think thats the right direction given nodejs, ts,  express vite etc etc is far more popular, optimized and more options solved there than us inventing our own custom code for these UI items we have. we can use those UI items instead of our own to reduce custom codebase and feature which are far more better in these libs.
+
+these are just some of the ideas. you can check for improvements. i have made the threads to be ultracode but feel free to choose modify model and effort as needed.
+
+and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices
+```
+
 ## Coverage
 
 | The owner's words | Where |
@@ -235,6 +247,11 @@ i have disconnected the rover for now so flashing can be done later
 | The log should also let filter by client used to control and which control was accepted | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | this settings can be cionfiguration ... saved from restart to restart and are global. Like run diagnostics boolean | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers), in flash |
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
+| do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
+| think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | The thread moving the panel to TypeScript and Vite |
+| i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
+| and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
 
 ## Order of work
 
@@ -2280,6 +2297,86 @@ why.
 **Left for the bench** (docs/bench-checklist.md): the serial console's
 commands, the priority with the pad and the panel at once, the settings
 lasting through a reset, and the pad's new buttons.
+
+## F10. A finer sweep when exploring
+
+**Asked.** On 2026-11-28 (verbatim above): "do you think it will be better
+to scan for more points with the ultrasonic and not just stuck to the
+angles we mentioned. as in a bit more finer scanning."
+
+**Before.** Exploring measured five bearings, 35 degrees apart: +70, +35, 0,
+-35 and -70. The HC-SR04 hears in a cone about 15 degrees wide (its
+datasheet's measuring angle), so the sweep left a wedge about 20 degrees
+wide unheard between each two rays, and a thin leg 30 cm off at 18 degrees,
+in the rover's path, was never heard before a cruise began.
+
+**The answer.** Yes, down to about the cone's width, and no finer: rays much
+closer than the cone is wide hear the same things twice.
+
+**Done.**
+
+- Exploring sweeps nine points, every 17.5 degrees: the five bearings, and
+  +-18 and +-53 between them (`sweepStepDeg`, 18, in `ExploreParams`; at most
+  three parts a gap, `Explorer::MAX_SWEEP_PARTS`, 13 points).
+- The path is read at every point but the two flank bearings, so something
+  in the path between two bearings, or by a front corner at 53 degrees, keeps
+  a cruise from starting.
+- Which way to turn is read from every point each side of straight ahead:
+  toward the side whose nearest opening is nearer straight ahead, so the
+  turn is shorter. An opening is a point the rover could cruise toward: the
+  path test, turned to face it, finds nothing within 40 cm, so a far reading
+  between two near ones is no opening where the rover would not fit between
+  them. Where both open as near, or neither does, it turns toward the side
+  more open on average, each reading capped at 150 cm. This is the "best
+  gap" in the simplest form the rover can use: which side it is on, how
+  near, and whether the rover fits.
+- Too close to rotate (8 cm, which backs the rover off before it turns) is
+  read at every point but the flanks too, not the front alone.
+- The log line for a turn because the path is blocked, or a backoff because
+  it is too close to turn, names the point it stopped on (`the path is
+  blocked at +18 deg`): a point between the bearings never shows on the
+  clients' scan.
+- The flanks (room to rotate, veering, sidestepping) are still read at the
+  +-70 bearings, which see a wall beside the rover almost square on.
+- The sweep's log line names each bearing and gives the points between
+  unnamed: `Sweep (cm): L 120 95 FL 88 - F 45 70 FR 80 31 R 30`.
+- Unchanged: telemetry's five distances, the panel (its fan and its
+  simulator), manual mode's Sweep, which keeps to the five bearings, the
+  checks' sonar step, and every failsafe: a sweep that hears nothing at any
+  point still never moves the rover.
+
+**What it costs.** A sweep takes about 40% longer, about 1 s where it took
+0.7 s, because a servo step's settle is mostly a fixed 60 ms
+(`servoBaseMs`), whatever the step. At three parts a gap it stays under
+1.2 s. `test_finer_sweep_stays_short` holds both.
+
+**Why not a coarse sweep, then a fine one around the best gap.** A second
+pass would add a phase, and its state, to save a fraction of a second. And
+a gap's edges, found finer than the cone, are of no use yet: the rover turns
+in timed steps whose angle it never assumes, pinging the front after each
+until the way is clear, so it cannot turn to a measured angle. With the IMU
+on the roadmap (heading hold), a turn to a gap's centre by heading, and a
+fine scan of its edges, would earn their place.
+
+**Left for the bench** (docs/bench-checklist.md, section 3, step 4): nine
+stops a sweep, a bottle at 18 degrees heard between `FL` and `F`, and a
+sweep's time on the real servo.
+
+**Ideas, not built.** The rover's side, simplest first; the panel's ideas
+belong to its own thread.
+
+1. Send exploring's nine readings to clients, a frame after each sweep, so
+   the panel's fan can draw them (with the panel's thread).
+2. The sweep's duration in the metrics, so the bench shows what it costs on
+   the real servo, and `servoBaseMs` can be tuned down to win it back.
+3. An explore speed setting (slow, normal), kept in flash with the others.
+4. A time limit on exploring, a setting: a rover left exploring stops by
+   itself after so many minutes.
+5. A second ping at a point whose reading disagrees sharply with both
+   neighbours (a ghost echo, or one missed) before a decision rests on it.
+6. The pad's rumble while something is near ahead (F4 deferred rumble).
+7. With the IMU: turn by heading to the centre of the widest gap, and scan
+   its edges finely first.
 
 ## Menu or explicit: every control
 
