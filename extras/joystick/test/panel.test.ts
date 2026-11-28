@@ -10,7 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { afterAll, test as vitestTest } from "vitest";
-import { loadPage, all, PANEL_ROOT, flush, connectOpen, pageFrames } from "./fake-dom.ts";
+import { loadPage, all, PANEL_ROOT, flush, connectOpen, pageFrames, found } from "./fake-dom.ts";
+import type { Page, Node_, FakeSocket, FakeEvent, PageOptions } from "./fake-dom.ts";
+import type { CssRule } from "./css.ts";
 import { vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
 import { stylesheet, cssRules, blockRules, outside, lookBlocks, tokensOf } from "./css.ts";
 import { degrees, fitSteps } from "../src/support.ts";
@@ -18,17 +20,18 @@ import * as protocol from "../src/protocol.ts";
 import { FAR_CM } from "../src/protocol.ts";
 import { MOTIONS } from "../src/mecanum.ts";
 import { LookPicker } from "../src/look.ts";
+import { BEARINGS } from "../src/scan.ts";
 
-let failed = null; // the running test's failed checks
+let failed: string[] = []; // the running test's failed checks
 let passes = 0;
-function check(cond, what) {
+function check(cond: unknown, what: string): void {
   if (cond) passes++;
   else failed.push(what);
 }
 // Under Vitest's time limit (vitest.config.ts), so a program that never
 // ends fails by name rather than hanging the run. Vitest runs a file's tests
 // one after another, so they can share `failed`.
-function test(name, fn) {
+function test(name: string, fn: () => void | Promise<void>): void {
   vitestTest(name, async () => {
     failed = [];
     await fn();
@@ -40,46 +43,62 @@ afterAll(() => console.log(`panel.test.ts: ${passes} checks passed`));
 /* --- helpers ------------------------------------------------------------- */
 
 // A page whose link is up and has had its first telemetry frame.
-function connected(frame, options) {
+function connected(frame: Record<string, unknown>, options?: PageOptions): { page: Page; ws: FakeSocket } {
   const page = loadPage(options);
   const ws = connectOpen(page);
   ws.serverMsg(frame);
   return { page, ws };
 }
-const names = (ws, from = 0) => ws.moves().slice(from).map((m) => NAMES[m.move]);
-const count = (ws) => ws.sent.length;
+const names = (ws: FakeSocket, from = 0) => ws.moves().slice(from).map((m) => NAMES[m.move]);
+const count = (ws: FakeSocket) => ws.sent.length;
 
+// An attribute, "" where the page set none.
+function attr(node: Node_, name: string): string {
+  return node.getAttribute(name) ?? "";
+}
+// A node's parent, which a test names only where the page gave it one.
+function up(node: Node_): Node_ {
+  return found(node.parentNode, `parent of ${node.tagName}`);
+}
+// A match the test's own pattern must find in a string the page drew.
+function matchOf(text: string, re: RegExp): RegExpMatchArray {
+  return found(text.match(re), `${re} in ${text}`);
+}
+// A case of test/vectors/stick_moves.json.
+interface StickCase { family: string; x: number; yUp: number; [field: string]: unknown }
 // A thumb on a stick's canvas as it is now, the translate stick's unless
 // another is given; (dx, dy) is from its centre.
-function stickTouch(page, id = 0, c = page.canvas) {
-  const touch = (dx, dy) => ({ identifier: id, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
+function stickTouch(page: Page, id = 0, c: Node_ = page.canvas) {
+  const touch = (dx: number, dy: number) => ({ identifier: id, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
   return {
     start(dx = 0, dy = 0) { page.fire(c, "touchstart", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
-    move(dx, dy) { page.fire(c, "touchmove", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
+    move(dx: number, dy: number) { page.fire(c, "touchmove", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
     end() { page.fire(c, "touchend", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
     cancel() { page.fire(c, "touchcancel", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
   };
 }
+type StickTouch = ReturnType<typeof stickTouch>;
 // A thumb on the pivot stick's canvas.
-const pivotTouch = (page, id = 0) => stickTouch(page, id, page.pivotCanvas);
+const pivotTouch = (page: Page, id = 0) => stickTouch(page, id, page.pivotCanvas);
 // Whether the pivot stick and its selector are on, every way the page says
 // so: "on", "off", or what disagrees.
-function pivotsState(page) {
+function pivotsState(page: Page): string {
   const say = [page.$("family").dataset.off, page.$("pivotPad").dataset.off, ...all(page.$("familyChoice")).filter((n) => n.dataset.family).map((b) => (b.disabled ? "yes" : "no"))];
   const driver = page.evalIn("driver.pivots");
   if (say.every((v) => v === "no") && driver === true) return "on";
   if (say.every((v) => v === "yes") && driver === false) return "off";
   return `mixed ${say} driver ${driver}`;
 }
-const press = (page, el, pointerId, extra = {}) => page.fire(el, "pointerdown", { pointerId, button: 0, ...extra });
-const lift = (page, el, pointerId, type = "pointerup") => page.fire(el, type, { pointerId, button: 0 });
+const press = (page: Page, el: Node_, pointerId: number, extra: Record<string, unknown> = {}) => page.fire(el, "pointerdown", { pointerId, button: 0, ...extra });
+const lift = (page: Page, el: Node_, pointerId: number, type = "pointerup") => page.fire(el, type, { pointerId, button: 0 });
 // Each bearing of BEARINGS with the wedge and reading the fan drew for it,
 // found in the SVG, where they are laid out in BEARINGS order.
-function scanBearings(page) {
+type Bearing = (typeof BEARINGS)[number] & { wedge: Node_; reading: Node_ };
+function scanBearings(page: Page): Bearing[] {
   const nodes = all(page.$("scan"));
-  const wedges = nodes.filter((n) => n.getAttribute("class") === "wedge");
-  const readings = nodes.filter((n) => n.getAttribute("class") === "reading");
-  return page.evalIn("BEARINGS").map((b, i) => ({ ...b, wedge: wedges[i], reading: readings[i] }));
+  const wedges = nodes.filter((n: Node_) => n.getAttribute("class") === "wedge");
+  const readings = nodes.filter((n: Node_) => n.getAttribute("class") === "reading");
+  return BEARINGS.map((b, i) => ({ ...b, wedge: found(wedges[i], `${b.label}'s wedge`), reading: found(readings[i], `${b.label}'s reading`) }));
 }
 /* --- tests --------------------------------------------------------------- */
 
@@ -109,9 +128,9 @@ test("loads clean from the HTML: one script, ids, initial state", () => {
 // app.ts's header is the map of the panel: a line for each module, naming
 // every class it exports, so a reader finds a part without a search.
 test("app.ts names every module and every class one exports", () => {
-  const read = (file) => fs.readFileSync(path.join(PANEL_ROOT, "src", file), "utf8");
-  const roster = {}; // module -> what app.ts's header says it holds
-  let entry = null;
+  const read = (file: string) => fs.readFileSync(path.join(PANEL_ROOT, "src", file), "utf8");
+  const roster: Record<string, string> = {}; // module -> what app.ts's header says it holds
+  let entry: string | null = null;
   for (const line of read("app.ts").split("*/")[0].split("\n")) {
     const first = line.match(/^ \*   (\S+\.ts)\s+(.*)$/);
     const more = line.match(/^ \*\s{6,}(\S.*)$/);
@@ -356,8 +375,8 @@ test("a socket that never opens reads Not reachable, one that went reads Link lo
 test("the chip names each state in its own word, never a verb", () => {
   const page = loadPage();
   const said = () => page.$("linkState").textContent;
-  const sizers = page.$("linkChip").querySelectorAll(".chipSizer").map((each) => each.textContent);
-  const words = Object.values(page.evalIn("Link.LABEL"));
+  const sizers: string[] = page.$("linkChip").querySelectorAll(".chipSizer").map((each) => each.textContent);
+  const words: string[] = Object.values(page.evalIn("Link.LABEL"));
   check(new Set(words).size === words.length, `one word per state: ${words}`);
   check(words.every((word) => sizers.includes(word)), `a sizer for each: ${sizers}`);
   check(words.every((word) => !/^(Connect|Reconnect|Disconnect|Cancel)$/.test(word)), `no verbs: ${words}`);
@@ -374,7 +393,8 @@ test("the chip names each state in its own word, never a verb", () => {
 // press of Connect will use, the field's, whatever a socket that has gone
 // was opened to (the critics' round 3: "Connect to" the old address).
 test("once the socket goes, the card names the field's address, not the old link's", () => {
-  for (const [how, end] of [["Disconnect", (page) => page.fire(page.$("connect"), "click")], ["a dropped link", (page, ws) => ws.serverDrop()]]) {
+  const ends: Array<[string, (page: Page, ws: FakeSocket) => void]> = [["Disconnect", (page) => { page.fire(page.$("connect"), "click"); }], ["a dropped link", (page, ws) => ws.serverDrop()]];
+  for (const [how, end] of ends) {
     const page = loadPage();
     page.$("host").value = "10.0.0.7";
     page.fire(page.$("connect"), "click");
@@ -512,10 +532,10 @@ test("mouse-driven stick: hovering a rotate button mid-drag does not stop it", (
 // A mouse on a stick's canvas, the translate stick's unless another is
 // given; (dx, dy) is from its centre. joy.js follows a drag on the
 // document, as it does the release.
-function mouseStick(page, c = page.canvas) {
+function mouseStick(page: Page, c: Node_ = page.canvas) {
   return {
     down(extra = {}) { page.fire(c, "mousedown", { button: 0, ...extra }); },
-    move(dx, dy) { page.fire(page.doc, "mousemove", { pageX: c.width / 2 + dx, pageY: c.height / 2 + dy }); },
+    move(dx: number, dy: number) { page.fire(page.doc, "mousemove", { pageX: c.width / 2 + dx, pageY: c.height / 2 + dy }); },
     up() { page.fire(page.doc, "mouseup", { button: 0 }); },
   };
 }
@@ -738,7 +758,7 @@ test("telemetry: five wedges coloured by STOP/GO, no echo faded at full reach", 
   // Each wedge says where it falls, so the clear way can be drawn open.
   const zones = B.map((b) => b.wedge.getAttribute("data-zone")).join();
   check(zones === "stop,warn,clear,none,stop", `zones ${zones}`);
-  check(fr.wedge.getAttribute("d").includes("A140.0 140.0"), "no echo at full reach");
+  check(attr(fr.wedge, "d").includes("A140.0 140.0"), "no echo at full reach");
   check(fr.reading.textContent === "no echo", fr.reading.textContent);
   check(by.distanceLeft.reading.textContent === "20cm", by.distanceLeft.reading.textContent);
   ws.serverMsg(telemetry({ distanceFrontLeft: 40 }));
@@ -747,7 +767,7 @@ test("telemetry: five wedges coloured by STOP/GO, no echo faded at full reach", 
   check(by.distanceFrontLeft.wedge.getAttribute("fill") === "var(--ok)" && by.distanceFrontLeft.wedge.getAttribute("data-zone") === "clear", "41 cm green, clear");
 
   // Screen placement: the rover's left is the panel's left.
-  const firstX = (b) => Number(b.wedge.getAttribute("d").match(/^M([\d.]+)/)[1]);
+  const firstX = (b: Bearing) => Number(attr(b.wedge, "d").match(/^M([\d.]+)/)![1]);
   check(firstX(by.distanceLeft) < 210 && firstX(by.distanceRight) > 210, "left drawn on the left");
 
   // Distances missing (fresh boot): every wedge cleared, not left standing.
@@ -792,13 +812,14 @@ test("phase readout: autonomous only, halt reason shown", () => {
 // the operator reads it: sweeping, cruising, halted, manual before a scan,
 // and a dead shield with readings of 0 and no echo.
 test("telemetry: the page shows every frame in test/vectors/telemetry.json", () => {
-  for (const [what, is] of [
+  const kinds: Array<[string, (f: Readonly<protocol.Telemetry>) => boolean]> = [
     ["a halt", (f) => "halt" in f],
     ["no scan yet", (f) => !("distanceFront" in f)],
     ["a dead shield", (f) => f.motorsReady === false],
     ["no echo", (f) => Object.values(f).includes(FAR_CM)],
     ["a reading of 0", (f) => Object.values(f).includes(0)],
-  ]) check(Object.values(FRAMES).some(is), `no frame has ${what} any more`);
+  ];
+  for (const [what, is] of kinds) check(Object.values(FRAMES).some(is), `no frame has ${what} any more`);
   for (const [name, frame] of Object.entries(FRAMES)) {
     const { page } = connected(frame);
     const exploring = frame.mode === "AUTONOMOUS";
@@ -816,11 +837,11 @@ test("telemetry: the page shows every frame in test/vectors/telemetry.json", () 
       check(phase.dataset.tone === (frame.halt ? "warn" : ""), `${name}: phase tone '${phase.dataset.tone}'`);
     }
     check(page.$("move").textContent === frame.move, `${name}: move ${page.$("move").textContent}`);
-    check(page.$("temp").textContent === `${frame.temperature.toFixed(1)}°C`, `${name}: temperature ${page.$("temp").textContent}`);
+    check(page.$("temp").textContent === `${found(frame.temperature, "temperature").toFixed(1)}°C`, `${name}: temperature ${page.$("temp").textContent}`);
     const fault = page.$("motorsFault");
     check(shield(fault) === (frame.motorsReady ? "hidden/yes" : "shown/no"), `${name}: shield warning ${shield(fault)}`);
     for (const { key, wedge, reading } of scanBearings(page)) {
-      const cm = frame[key];
+      const cm = (frame as Record<string, number | undefined>)[key];
       const want = cm === undefined ? "—" : cm >= FAR_CM ? "no echo" : `${Math.round(cm)}cm`;
       check(reading.textContent === want && (wedge.getAttribute("d") === "") === (cm === undefined), `${name}: ${key} reads '${reading.textContent}'`);
     }
@@ -950,7 +971,7 @@ test("Autonomous: a press waits, marked, for a frame, and a press while one wait
 test("Autonomous with no link: nothing sent, the link's popover opens and says why, and the title says so", () => {
   const page = loadPage();
   const auto = page.$("auto");
-  check(/Needs a link to the rover/.test(auto.getAttribute("title")), `titled so while down: ${auto.getAttribute("title")}`);
+  check(/Needs a link to the rover/.test(attr(auto, "title")), `titled so while down: ${attr(auto, "title")}`);
   page.fire(auto, "pointerdown");
   page.fire(auto, "click");
   check(page.sockets.length === 0, "nothing opened, nothing sent");
@@ -964,10 +985,10 @@ test("Autonomous with no link: nothing sent, the link's popover opens and says w
   page.fire(page.$("connect"), "click");
   const ws = page.sockets[0];
   page.fire(auto, "click");
-  check(ws.sent.length === 0 && /Needs a link/.test(auto.getAttribute("title")), "connecting: nothing sent");
+  check(ws.sent.length === 0 && /Needs a link/.test(attr(auto, "title")), "connecting: nothing sent");
   ws.serverOpen();
   ws.serverMsg(telemetry({ mode: "MANUAL" }));
-  check(!/Needs a link/.test(auto.getAttribute("title")), `up: the plain title: ${auto.getAttribute("title")}`);
+  check(!/Needs a link/.test(attr(auto, "title")), `up: the plain title: ${attr(auto, "title")}`);
   page.fire(auto, "click");
   check(names(ws).join() === "RESUME_AUTONOMOUS", `up: a press resumes: ${names(ws)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
@@ -1019,7 +1040,7 @@ test("stick speed is its deflection times the slider, capped at the slider, and 
 });
 
 test("blocked localStorage does not stop the panel", () => {
-  for (const storage of ["throws", "null"]) {
+  for (const storage of ["throws", "null"] as const) {
     const page = loadPage({ storage });
     check(page.errors.length === 0, `${storage}: errors ${page.errors}`);
     check(page.$("host").value === "192.168.0.115", `${storage}: default host`);
@@ -1038,7 +1059,7 @@ test("blocked localStorage does not stop the panel", () => {
 
 // The shield warning, and its data-ready, which the page's CSS keys on:
 // "shown/no", "hidden/yes" or "hidden/unknown".
-const shield = (fault) => `${fault.hidden ? "hidden" : "shown"}/${fault.dataset.ready}`;
+const shield = (fault: Node_) => `${fault.hidden ? "hidden" : "shown"}/${fault.dataset.ready}`;
 
 test("motorsReady: false shows the shield warning; missing or true does not", () => {
   const page = loadPage();
@@ -1211,9 +1232,9 @@ test("the scan: a connect card over it while no link is up, and the scan empty u
   // to 9 px on a phone (the review's phones 1).
   const card = cssRules(panelCss()).find((r) => r.selector === ".scan" && /grid-template:/.test(r.body));
   check(card && /grid-template:\s*auto minmax\(0, 1fr\) \/ minmax\(0, 1fr\);/.test(card.body), `the card's cell: ${card && card.body}`);
-  const cell = (selector) => cssRules(panelCss()).filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const cell = (selector: string) => cssRules(panelCss()).filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/grid-area:\s*2 \/ 1;/.test(cell(".scan > *")) && /grid-area:\s*1 \/ 1;/.test(cell(".scan > :is(.fault, .scanLegend)")) && /visibility:\s*hidden/.test(cell(".scan:has(> .fault:not([hidden])) > .scanLegend")), `the card and the fan in the cell, the fault in the legend's place over them: ${cell(".scan > *")} | ${cell(".scan > :is(.fault, .scanLegend)")}`);
-  const px = (selector, prop) => Number((cell(selector).match(new RegExp(`${prop}:\\s*(\\d+)px`)) || [])[1]);
+  const px = (selector: string, prop: string) => Number((cell(selector).match(new RegExp(`${prop}:\\s*(\\d+)px`)) || [])[1]);
   check(px(".fault summary", "height") + 2 === px(".scanLegend", "line-height") && /padding:\s*0 /.test(cell(".fault")), `the fault closed the legend's height, its edge included: ${px(".fault summary", "height")} + 2 vs ${px(".scanLegend", "line-height")}`);
   const own = cssRules(panelCss()).find((r) => r.selector === ".connectCard");
   check(own && /display:\s*none/.test(own.body), "otherwise not shown");
@@ -1228,7 +1249,7 @@ test("the scan: a connect card over it while no link is up, and the scan empty u
   // or reading stuck out at the card's corners (the critic's round 3).
   // The legend keeps its row, unseen, so the first frame moves nothing.
   // A link that went keeps its last scan, dimmed, legible, as history.
-  const faint = (selector) => cssRules(panelCss()).filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const faint = (selector: string) => cssRules(panelCss()).filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/opacity:\s*0\.3\d?;/.test(faint('body:not([data-link="up"]) #scan[data-empty="yes"]')), `the empty fan faint: ${faint('body:not([data-link="up"]) #scan[data-empty="yes"]')}`);
   check(/display:\s*none/.test(faint('body:not([data-link="up"]) #scan[data-empty="yes"] :is(.tick, .reading)')), "its names and its readings' dashes out of sight");
   check(/visibility:\s*hidden/.test(faint('body:not([data-link="up"]) .scan:has(> #scan[data-empty="yes"]) > .scanLegend')), "the legend out of sight, keeping its place");
@@ -1238,7 +1259,7 @@ test("the scan: a connect card over it while no link is up, and the scan empty u
   // review's laptops 7). The legend's swatches keep their colours.
   const rings = faint('body:not([data-link="up"]) #scan .ring:is(.go, .stop)');
   check(/stroke:\s*var\(--dim\)/.test(rings) && !/stroke-dasharray/.test(rings), `a lost link's rings grey, dashed still: ${rings}`);
-  check(page.$("scan").parentNode.querySelectorAll(".connectCard").length === 1, "in the scan's own card");
+  check(up(page.$("scan")).querySelectorAll(".connectCard").length === 1, "in the scan's own card");
   check(page.$("connectGo").title && page.$("changeAddress").getAttribute("title"), "both its buttons titled");
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
@@ -1261,7 +1282,7 @@ test("Autonomous button explains that it also retries a halt", () => {
 
 test("scan geometry: rings from constants, convex wedges, labels clear of wedges", () => {
   const page = loadPage();
-  const g = (n) => page.evalIn(n);
+  const g = (n: string) => page.evalIn(n);
   const [CX, CY, RMIN, RMAX, HW] = ["CX", "CY", "R_MIN", "R_MAX", "HALF_WIDTH"].map((n) => g(`ScanView.${n}`));
   const [W, H] = [g("ScanView.VIEW_W"), g("ScanView.VIEW_H")];
   const [TX, TW] = [g("ScanView.TALL_X"), g("ScanView.TALL_W")];
@@ -1273,18 +1294,18 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
   check(!nodes.some((n) => /scanLegend/.test(n.getAttribute("class") || "")), "no legend in the drawing");
   const fan = nodes;
   const rings = fan.filter((n) => /^ring/.test(n.getAttribute("class") || ""));
-  const radii = rings.map((n) => Number(n.getAttribute("d").match(/A([\d.]+)/)[1]));
+  const radii = rings.map((n) => Number(matchOf(attr(n, "d"), /A([\d.]+)/)[1]));
   const want = [g("ScanView.RANGE_CM"), 100, g("GO_CM"), g("STOP_CM")].map((cm) => page.evalIn(`ScanView.radiusFor(${cm})`));
   check(radii.length === 4 && radii.every((r, i) => Math.abs(r - want[i]) < 0.06), `ring radii ${radii} vs ${want}`);
   check(Math.abs(radii[0] - RMAX) < 0.06, "outer ring at full reach");
-  check(rings[3].getAttribute("class").includes("stop") && rings[2].getAttribute("class").includes("go"), "ring classes");
+  check(attr(rings[3], "class").includes("stop") && attr(rings[2], "class").includes("go"), "ring classes");
 
   // Arc centres: every arc in every wedge path must be centred on the rover.
   const ws = connectOpen(page);
   ws.serverMsg(telemetry({ distanceLeft: 20, distanceFrontLeft: 60, distanceFront: 199, distanceFrontRight: 999, distanceRight: 5 }));
   for (const b of scanBearings(page)) {
-    const d = b.wedge.getAttribute("d");
-    const nums = d.match(/-?[\d.]+/g).map(Number);
+    const d = attr(b.wedge, "d");
+    const nums = matchOf(d, /-?[\d.]+/g).map(Number);
     // M ax ay L dx dy A r r 0 0 0 cx cy L bx by A R R 0 0 1 ax ay Z
     const [ax, ay, dx, dy, r1, , , , sweep1, cx, cy, bx, by, r2, , , , sweep2] = nums;
     const c1 = arcCentre(dx, dy, cx, cy, r1, sweep1);
@@ -1292,7 +1313,7 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
     check(near(c1, [CX, CY]) && near(c2, [CX, CY]), `${b.key}: arc centres ${c1} ${c2}`);
   }
   for (const n of rings) {
-    const [x0, y0, r, , , , sweep, x1, y1] = n.getAttribute("d").match(/-?[\d.]+/g).map(Number);
+    const [x0, y0, r, , , , sweep, x1, y1] = matchOf(attr(n, "d"), /-?[\d.]+/g).map(Number);
     check(near(arcCentre(x0, y0, x1, y1, r, sweep), [CX, CY]), "ring centred");
     check(y0 < CY && y1 < CY, "ring above the baseline");
   }
@@ -1303,7 +1324,7 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
   // The aim's reading goes where the aim is, haloed over any wedge: not a
   // label of the fan's layout.
   const texts = fan.filter((n) => n.tagName === "TEXT" && n.getAttribute("class") !== "aimReading");
-  const sector = (b) => {
+  const sector = (b: { x0: number; x1: number; y0: number; y1: number }) => {
     let hits = 0;
     for (let x = b.x0; x <= b.x1; x += 0.5) {
       for (let y = b.y0; y <= b.y1; y += 0.5) {
@@ -1317,7 +1338,7 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
   };
   // The legend: one line of the card's, each ring's dashes before its
   // distance, with its unit, and what it means, the stop ring first.
-  const legend = svg.parentNode.querySelectorAll(".scanLegend")[0];
+  const legend = up(svg).querySelectorAll(".scanLegend")[0];
   check(legend && legend.parentNode === svg.parentNode, "the legend in the scan's card");
   const items = legend ? legend.children : [];
   const words = items.map((item) => item.children.filter((n) => n.tagName === "SPAN").map((n) => n.textContent).join(""));
@@ -1329,11 +1350,11 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
   // The type's sizes in units at a scale: the drawing's own, capped on
   // screen (panel.css, mirrored in ScanView for the names' places).
   const [RS, RMAXPX] = [g("ScanView.READING_UNITS"), g("ScanView.READING_MAX_PX")];
-  const rootVar = (name) => Number((panelCss().match(new RegExp(`${name}:\\s*([\\d.]+)px;`)) || [])[1]);
+  const rootVar = (name: string) => Number((panelCss().match(new RegExp(`${name}:\\s*([\\d.]+)px;`)) || [])[1]);
   check(RS === rootVar("--scan-reading"), `ScanView's reading size is panel.css's: ${RS} vs ${rootVar("--scan-reading")}`);
   check(new RegExp(`calc\\(${RMAXPX}px / var\\(--scan-k, 1\\)\\)`).test(cssRules(outside(panelCss(), "@media")).filter((r) => r.selector === ".reading").map((r) => r.body).join("")), `and its cap: ${RMAXPX}px`);
   const TS = rootVar("--scan-tick");
-  for (const [layout, x0, x1, shape] of [["wide", 0, W, (k) => [W * k, H * k * 1.02]], ["tall", TX, TX + TW, (k) => [TW * k, H * k * 1.5]]]) {
+  for (const [layout, x0, x1, shape] of [["wide", 0, W, (k: number) => [W * k, H * k * 1.02]], ["tall", TX, TX + TW, (k: number) => [TW * k, H * k * 1.5]]]) {
     // From where no reading fits at 12 px, past where the names show, to
     // three times the drawing's size.
     for (const k of [0.4, 0.5, 0.55, 0.6, 0.72, 0.79, 0.8, 0.9, 1.2, 2, 3.2]) {
@@ -1352,7 +1373,7 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
       const ts = Math.max(TP / k, Math.min(TS, 14 / k)) / TS;
       const labels = svg.dataset.labels;
       const names = labels === "all";
-      check(names === (TP / k <= RS) && ["all", "readings", "front", "none"].includes(labels), `${layout} at ${k}: names shown only at ${TP} px or more: ${labels}`);
+      check(names === (TP / k <= RS) && ["all", "readings", "front", "none"].includes(labels ?? ""), `${layout} at ${k}: names shown only at ${TP} px or more: ${labels}`);
       check(!names || ts * TS * k >= TP - 1e-9, `${layout} at ${k}: a name ${ts * TS * k} px on screen`);
       check(rs * RS * k >= RP - 1e-9, `${layout} at ${k}: a reading ${rs * RS * k} px on screen`);
       // Where the five do not fit at 12 px, the side ones go first, and
@@ -1362,7 +1383,7 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
       check(outer.length === 2 && outer.every((n) => n.getAttribute("class") === "reading"), "L and R marked, which go first");
       if (k >= 0.6) check(labels === "all" || labels === "readings", `${layout} at ${k}: all five readings at 12 px: ${labels}`);
       if (k >= 0.55 || (layout === "wide" && k >= 0.45)) check(labels !== "none", `${layout} at ${k}: the front three at least: ${labels}`);
-      const shown = (n) => n.getAttribute("class") === "reading" ? labels !== "none" && (labels !== "front" || n.getAttribute("data-outer") !== "yes") : names;
+      const shown = (n: Node_) => n.getAttribute("class") === "reading" ? labels !== "none" && (labels !== "front" || n.getAttribute("data-outer") !== "yes") : names;
       const boxes = texts.filter(shown).map((n) => {
         const big = n.getAttribute("class") === "reading";
         const str = big ? "no echo" : n.textContent;
@@ -1390,15 +1411,15 @@ test("scan geometry: rings from constants, convex wedges, labels clear of wedges
       // A name sits right over its reading, wherever the names show.
       if (names) for (const b of scanBearings(page)) {
         const label = texts.find((n) => n !== b.reading && n.getAttribute("x") === b.reading.getAttribute("x") && n.getAttribute("class") === "tick");
-        const gap = label && Number(b.reading.getAttribute("y")) - Number(label.getAttribute("y"));
-        check(label && gap > 0 && gap <= RS * rs + 2.1, `${layout} at ${k}: ${b.key}'s name over its reading: ${gap}`);
+        const gap = label ? Number(b.reading.getAttribute("y")) - Number(label.getAttribute("y")) : undefined;
+        check(label && gap !== undefined && gap > 0 && gap <= RS * rs + 2.1, `${layout} at ${k}: ${b.key}'s name over its reading: ${gap}`);
       }
     }
   }
   // A box with no size (the view hidden) changes nothing.
   page.evalIn("scanView.fit(0, 0)");
   check(svg.dataset.layout === "tall", "an unmeasured box keeps the layout");
-  const tickTexts = texts.filter((n) => n.getAttribute("class").startsWith("tick")).map((n) => n.textContent);
+  const tickTexts = texts.filter((n) => attr(n, "class").startsWith("tick")).map((n) => n.textContent);
   check(["L", "FL", "F", "FR", "R"].every((t) => tickTexts.includes(t)) && tickTexts.length === 5, `ticks ${tickTexts}`);
   check(!tickTexts.some((t) => /°/.test(t)), "no servo-angle ticks");
 });
@@ -1411,7 +1432,7 @@ test("scan fit: the larger layout for the box, measured as it changes, and smudg
   const page = loadPage({ frames: true });
   const svg = page.$("scan");
   check(svg.resizeObserved, "the fan's box observed");
-  const fitTo = (w, h) => {
+  const fitTo = (w: number, h: number) => {
     svg.clientWidth = w;
     svg.clientHeight = h;
     page.resized();
@@ -1424,7 +1445,7 @@ test("scan fit: the larger layout for the box, measured as it changes, and smudg
   check(svg.dataset.layout === "wide", `a box 2:1: still wide: ${svg.dataset.layout}`);
   fitTo(380, 200);
   check(svg.dataset.layout === "tall", `squarer by more than a tenth: tall: ${svg.dataset.layout}`);
-  const labels = (w, h) => {
+  const labels = (w: number, h: number) => {
     fitTo(w, h);
     return svg.dataset.labels;
   };
@@ -1435,7 +1456,7 @@ test("scan fit: the larger layout for the box, measured as it changes, and smudg
   // Never larger on screen than a reading or a name needs, whatever the
   // fan's scale, and a name never under 12 px; the legend at the page's
   // smallest type, in the dim ink, never over the fan or taking a press.
-  const rule = (selector) => cssRules(outside(css, "@media")).filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const rule = (selector: string) => cssRules(outside(css, "@media")).filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-reading\), calc\(28px \/ var\(--scan-k, 1\)\)\)\);/.test(rule(".reading")), `readings capped, and floored at 12 px: ${rule(".reading")}`);
   check(/font-size:\s*max\(calc\(12px \/ var\(--scan-k, 1\)\), min\(var\(--scan-tick\), calc\(14px \/ var\(--scan-k, 1\)\)\)\);/.test(rule(".tick")), `names capped, and floored at 12 px: ${rule(".tick")}`);
   check(page.evalIn("ScanView.TICK_PX") === 12, "the floor scan.ts lays the names out for");
@@ -1445,7 +1466,7 @@ test("scan fit: the larger layout for the box, measured as it changes, and smudg
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-function arcCentre(x1, y1, x2, y2, r, sweep) {
+function arcCentre(x1: number, y1: number, x2: number, y2: number, r: number, sweep: number) {
   // SVG endpoint -> centre conversion for a circle (rx = ry, no rotation, small arc).
   const mx = (x1 - x2) / 2, my = (y1 - y2) / 2;
   const d2 = mx * mx + my * my;
@@ -1453,14 +1474,14 @@ function arcCentre(x1, y1, x2, y2, r, sweep) {
   const cxp = k * my, cyp = -k * mx;
   return [cxp + (x1 + x2) / 2, cyp + (y1 + y2) / 2].map((v) => Math.round(v * 10) / 10);
 }
-function near(a, b) { return Math.abs(a[0] - b[0]) < 0.6 && Math.abs(a[1] - b[1]) < 0.6; }
+function near(a: number[], b: number[]) { return Math.abs(a[0] - b[0]) < 0.6 && Math.abs(a[1] - b[1]) < 0.6; }
 
 /* --- the Driver's extension points ------------------------------------------ */
 
 // Records what the Driver reports, in the page: __downs (onStandDown reasons,
 // with whether anything was still being driven) and __pressed (onManualInput,
 // the stick named or "-" for another control).
-function listen(page) {
+function listen(page: Page) {
   page.evalIn(`
     globalThis.__downs = [];
     globalThis.__pressed = [];
@@ -1476,7 +1497,7 @@ function listen(page) {
 
 // Advance the clock as a live rover would, with telemetry carrying `fields`
 // every 500 ms, so the link never goes stale (a stale link ends a program).
-function liveFor(page, ws, ms, fields = { mode: "MANUAL" }) {
+function liveFor(page: Page, ws: FakeSocket, ms: number, fields: Record<string, unknown> = { mode: "MANUAL" }) {
   for (let left = ms; left > 0; left -= 500) {
     page.clock.advance(Math.min(500, left));
     ws.serverMsg(telemetry(fields));
@@ -1520,8 +1541,8 @@ test("setFamily: a held pivot stick re-steers at once, into the family's quadran
   // stick is the other stick, not a family of this one.
   for (const family of ["FAMILY_TRANSLATE", '"SIDEWAYS"']) {
     mark = count(ws);
-    let threw = null;
-    try { page.evalIn(`driver.setFamily(${family})`); } catch (err) { threw = err; }
+    let threw: Error | null = null;
+    try { page.evalIn(`driver.setFamily(${family})`); } catch (err) { threw = err as Error; }
     check(threw && threw.name === "RangeError", `${family}: ${threw}`);
     check(page.evalIn("driver.family") === "PIVOT_SIDEWAYS" && count(ws) === mark, `${family} changed something`);
   }
@@ -1602,8 +1623,8 @@ test("program: a manual press wins; endProgram sends STOP only when the program 
   page.evalIn("driver.endProgram()");
   mark = count(ws);
   for (const bad of ["STOP, 50", "RESUME_AUTONOMOUS, 50", "20, 50", "MOVE_FORWARD, NaN", "MOVE_FORWARD", "MOVE_FORWARD, '50'"]) {
-    let threw = null;
-    try { page.evalIn(`driver.program(${bad})`); } catch (err) { threw = err; }
+    let threw: Error | null = null;
+    try { page.evalIn(`driver.program(${bad})`); } catch (err) { threw = err as Error; }
     check(threw && threw.name === "RangeError", `program(${bad}) threw ${threw}`);
   }
   liveFor(page, ws, 500);
@@ -1672,7 +1693,7 @@ test("a stale link ends a program, but a held stick drives on as before", () => 
   page.evalIn("driver.program(MOVE_FORWARD, 100)");
   page.clock.advance(1900);
   check(page.doc.body.dataset.link === "stale", "stale");
-  let after = names(ws).slice(-1).join();
+  let after: string | string[] = names(ws).slice(-1).join();
   check(after === "STOP", `program ended with ${after}`);
   let mark = count(ws);
   page.clock.advance(1000);
@@ -1686,7 +1707,7 @@ test("a stale link ends a program, but a held stick drives on as before", () => 
   mark = count(ws);
   page.clock.advance(1000);
   after = names(ws, mark);
-  check(after.length === 5 && after.every((n) => n === "MOVE_FORWARD"), `stick through stale ${after}`);
+  check(after.length === 5 && after.every((n: string) => n === "MOVE_FORWARD"), `stick through stale ${after}`);
 });
 
 test("onManualInput: an armed stick press and a rotate press, never a hover or a right-click", () => {
@@ -1750,20 +1771,20 @@ test("a listener that throws is reported, and the panel still stops the rover", 
   page.fire(page.$("connect"), "click"); // Disconnect
   check(names(ws, mark).join() === "STOP" && ws.closeCalls === 1, `disconnect ${names(ws, mark)}, closed ${ws.closeCalls}`);
   check(page.doc.body.dataset.link === "down", "down");
-  check(page.errors.length === 3 && page.errors.every((e) => /listener/.test(e.message)), `reported ${page.errors}`);
+  check(page.errors.length === 3 && page.errors.every((e) => /listener/.test((e as Error).message)), `reported ${page.errors}`);
 });
 
 /* --- tabs ----------------------------------------------------------------- */
 
 const tabIds = ["tabDrive", "tabProgram"];
-const shown = (page) => tabIds.filter((id) => page.$(id).getAttribute("aria-selected") === "true").join();
+const shown = (page: Page) => tabIds.filter((id) => page.$(id).getAttribute("aria-selected") === "true").join();
 
 test("tabs: click and arrow keys switch, and switching sends nothing", () => {
   const { page, ws } = connected(telemetry()); // exploring: any frame would take control
   const [drive, program] = tabIds.map((id) => page.$(id));
   const [drivePanel, programPanel] = ["driveTab", "programTab"].map((id) => page.$(id));
 
-  check(page.$("tabDrive").parentNode.getAttribute("role") === "tablist", "a tablist");
+  check(attr(up(page.$("tabDrive")), "role") === "tablist", "a tablist");
   check(tabIds.every((id) => page.$(id).getAttribute("role") === "tab"), "tabs");
   check(drivePanel.getAttribute("role") === "tabpanel" && programPanel.getAttribute("role") === "tabpanel", "tabpanels");
   check(drivePanel.getAttribute("aria-labelledby") === "tabDrive" && programPanel.getAttribute("aria-labelledby") === "tabProgram", "labelled");
@@ -1804,7 +1825,7 @@ test("tabs: switching leaves a held control driving, and Stop and Autonomous on 
   check(names(ws).slice(-1).join() === "STOP", "released");
 
   // Stop and Autonomous, the scan and the readouts sit outside both panels.
-  const inside = (id, panel) => all(page.$(panel)).some((n) => n.id === id);
+  const inside = (id: string, panel: string) => all(page.$(panel)).some((n) => n.id === id);
   for (const id of ["stop", "auto", "scan", "mode", "move", "temp", "motorsFault"]) {
     check(!inside(id, "driveTab") && !inside(id, "programTab"), `#${id} outside the tabs`);
   }
@@ -1903,11 +1924,11 @@ test("tabs: the last tab comes back, with the stick sized before it was hidden",
   check(page.canvas.width === 230 && page.canvas.height === 230, `stick canvas ${page.canvas.width}x${page.canvas.height}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 
-  for (const stored of [{ "rover.tab": "nonsense" }, {}]) {
+  for (const stored of [{ "rover.tab": "nonsense" }, {}] as Record<string, string>[]) {
     const fresh = loadPage({ stored });
     check(shown(fresh) === "tabDrive", `${JSON.stringify(stored)}: ${shown(fresh)}`);
   }
-  for (const storage of ["throws", "null"]) {
+  for (const storage of ["throws", "null"] as const) {
     const blocked = loadPage({ storage });
     check(shown(blocked) === "tabDrive", `${storage}: ${shown(blocked)}`);
     blocked.fire(blocked.$("tabProgram"), "click");
@@ -1924,13 +1945,13 @@ test("tabs: the last tab comes back, with the stick sized before it was hidden",
 
 // The box as a resize leaves it, the observer's callbacks, and the settling
 // time after the last of them.
-function resizeStick(page, size, settle = true) {
+function resizeStick(page: Page, size: number, settle = true) {
   page.$("stick").clientWidth = size;
   page.$("stick").clientHeight = size;
   page.resized();
   if (settle) page.clock.advance(page.evalIn("Driver.REFIT_MS"));
 }
-const stickCanvases = (page) => page.$("stick").children.filter((n) => n.tagName === "CANVAS");
+const stickCanvases = (page: Page) => page.$("stick").children.filter((n) => n.tagName === "CANVAS");
 
 test("stick: a resize rebuilds the canvas at the new size once it settles, and sends nothing", () => {
   const { page, ws } = connected(telemetry(), { frames: true, stickSize: 352 }); // exploring: any frame would take control
@@ -1974,9 +1995,9 @@ test("stick: a resize rebuilds the canvas at the new size once it settles, and s
 
 // The held move goes on until the size settles, and the rebuild ends it with
 // one STOP, at once.
-function stoppedByRebuild(page, ws, from, move) {
+function stoppedByRebuild(page: Page, ws: FakeSocket, from: number, move: string) {
   const sent = names(ws, from);
-  return sent.pop() === "STOP" && sent.every((n) => n === move) && ws.sentAt[count(ws) - 1] === page.clock.now();
+  return sent.pop() === "STOP" && sent.every((n: string) => n === move) && ws.sentAt[count(ws) - 1] === page.clock.now();
 }
 
 test("stick: a rebuild under a held stick sends one STOP, then nothing until a fresh press", () => {
@@ -2051,7 +2072,7 @@ test("stick: a rebuild under a held stick sends one STOP, then nothing until a f
 // size unchanged (one that changes the size builds the stick again, which
 // the rebuild tests hold). joy.js measures a thumb against where the box
 // is now.
-function moveStick(page, left, top, id = "stick") {
+function moveStick(page: Page, left: number, top: number, id = "stick") {
   page.$(id).offsetLeft = left;
   page.$(id).offsetTop = top;
   page.fire(page.win, "resize", { bubbles: false });
@@ -2430,7 +2451,7 @@ test("the page runs protocol.ts's values as the file writes them", () => {
   const page = loadPage();
   // A list of names (SONAR_MODES) is the page's own array, so it is
   // compared by what it holds.
-  const same = (a, b) => (Array.isArray(b) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
+  const same = (a: unknown, b: unknown) => (Array.isArray(b) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
   for (const [name, value] of written) check(same(page.evalIn(name), value), `the page's ${name} is ${JSON.stringify(value)}`);
 });
 
@@ -2440,18 +2461,20 @@ test("the page runs protocol.ts's values as the file writes them", () => {
 // never redirects a held stick (app.ts, "control scheme").
 
 const SCHEMES = ["NORMAL", "ADVANCED"];
-const schemeButton = (page, scheme) => all(page.$("schemeChoice")).find((n) => n.dataset.scheme === scheme);
-const familyButton = (page, family) => all(page.$("familyChoice")).find((n) => n.dataset.family === family);
-const isPressed = (button) => button.getAttribute("aria-pressed") === "true";
+const findSchemeButton = (page: Page, scheme: string): Node_ | undefined => all(page.$("schemeChoice")).find((n) => n.dataset.scheme === scheme);
+const schemeButton = (page: Page, scheme: string): Node_ => found(findSchemeButton(page, scheme), `a scheme button for ${scheme}`);
+const findFamilyButton = (page: Page, family: string): Node_ | undefined => all(page.$("familyChoice")).find((n) => n.dataset.family === family);
+const familyButton = (page: Page, family: string): Node_ => found(findFamilyButton(page, family), `a family button for ${family}`);
+const isPressed = (button: Node_) => button.getAttribute("aria-pressed") === "true";
 // The scheme the toggle shows (the target's), or "unknown".
-const shownScheme = (page) => SCHEMES.filter((s) => isPressed(schemeButton(page, s))).join() || "unknown";
-const pendingScheme = (page) => SCHEMES.filter((s) => schemeButton(page, s).dataset.pending === "yes").join() || null;
-const hintMoves = (page) => all(page.$("stickHints")).filter((n) => n.dataset.corner).map((n) => `${n.dataset.corner}:${n.dataset.move}`).join();
+const shownScheme = (page: Page) => SCHEMES.filter((s) => isPressed(schemeButton(page, s))).join() || "unknown";
+const pendingScheme = (page: Page) => SCHEMES.filter((s) => schemeButton(page, s).dataset.pending === "yes").join() || null;
+const hintMoves = (page: Page) => all(page.$("stickHints")).filter((n) => n.dataset.corner).map((n) => `${n.dataset.corner}:${n.dataset.move}`).join();
 
 // Push the stick so that joy.js reports (x, yUp): it reads a deflection of
 // maxMoveStick pixels as 100, and that is (w - (w/2 + 10))/2 + 5 for a
 // canvas w wide.
-function pushTo(page, s, x, yUp) {
+function pushTo(page: Page, s: StickTouch, x: number, yUp: number) {
   const w = page.canvas.width;
   const reach = (w - (w / 2 + 10)) / 2 + 5;
   s.move((x * reach) / 100, (-yUp * reach) / 100);
@@ -2464,14 +2487,14 @@ function pushTo(page, s, x, yUp) {
 test("schemes: until telemetry names a scheme nothing is pressed, both segments take a wish, and nothing is sent", () => {
   const page = loadPage();
   const group = page.$("scheme");
-  const unknown = (when) => {
+  const unknown = (when: string) => {
     check(shownScheme(page) === "unknown", `${when}: shows ${shownScheme(page)}`);
     check(SCHEMES.every((s) => schemeButton(page, s).disabled === false), `${when}: both take a press`);
     check(group.dataset.state === "unknown", `${when}: state ${group.dataset.state}`);
     check(page.evalIn("schemeToggle.scheme") === null, `${when}: no scheme, a wish is not one`);
     check(pivotsState(page) === "off" && page.evalIn("driver.family") === "PIVOT", `${when}: pivots ${pivotsState(page)}, family ${page.evalIn("driver.family")}`);
   };
-  check(SCHEMES.every((s) => schemeButton(page, s) !== undefined), "two segments built");
+  check(SCHEMES.every((s) => findSchemeButton(page, s) !== undefined), "two segments built");
   unknown("at load");
   check(/has not reported its control scheme/.test(schemeButton(page, "NORMAL").title), `the segments say why neither is lit: ${schemeButton(page, "NORMAL").title}`);
 
@@ -2738,13 +2761,13 @@ test("schemes: an unconfirmed request stops showing as pending after CONFIRM_MS"
 
 // The transform that mirrors an icon, drawn for up-and-right in a 16-unit
 // box, into each corner of the stick.
-const MIRROR = {
+const MIRROR: Record<string, string> = {
   upRight: "matrix(1 0 0 1 0 0)",
   upLeft: "matrix(-1 0 0 1 16 0)",
   downRight: "matrix(1 0 0 -1 0 16)",
   downLeft: "matrix(-1 0 0 -1 16 16)",
 };
-let ICONS; // FamilySelector.ICONS, read from the first page loaded below
+let ICONS: Record<string, string>; // FamilySelector.ICONS, read from the first page loaded below
 
 test("schemes: the pivot stick and its family are off under NORMAL and on under ADVANCED; its corners always name its moves", () => {
   const page = loadPage();
@@ -2754,14 +2777,14 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
   const noteSays = () => `${note.textContent}/${note.dataset.tone}`;
   const OFF = `${page.evalIn("FamilySelector.OFF")}/off`;
   const CAVEAT = `${page.evalIn("FamilySelector.CAVEAT")}/caveat`;
-  check(familyButton(page, "PIVOT") && familyButton(page, "PIVOT_SIDEWAYS") && !familyButton(page, "TRANSLATE"), "two segments built, the pivots'");
+  check(findFamilyButton(page, "PIVOT") && findFamilyButton(page, "PIVOT_SIDEWAYS") && !findFamilyButton(page, "TRANSLATE"), "two segments built, the pivots'");
 
   // Each segment is its family's word alone, a sleek segment as every
   // switch on the page is (F8), titled with what the family does. The
   // corners draw the family's icon: drawn, not typed, since the arrow
   // characters fell back to fonts of different weights.
   ICONS = page.evalIn("FamilySelector.ICONS");
-  check(Object.keys(ICONS).join() === "PIVOT,PIVOT_SIDEWAYS" && new Set(Object.values(ICONS)).size === 2 && Object.values(ICONS).every((d) => /^M[\d. ]/.test(d)), `two icons ${JSON.stringify(ICONS)}`);
+  check(Object.keys(ICONS).join() === "PIVOT,PIVOT_SIDEWAYS" && new Set(Object.values(ICONS)).size === 2 && Object.values(ICONS).every((d: string) => /^M[\d. ]/.test(d)), `two icons ${JSON.stringify(ICONS)}`);
   for (const [family, word] of [["PIVOT", "Pivot"], ["PIVOT_SIDEWAYS", "Sideways"]]) {
     const button = familyButton(page, family);
     check(button.children.length === 1 && button.children[0].textContent === word, `${family}: the word ${word} alone, got ${button.children.map((n) => n.tagName + ":" + n.textContent)}`);
@@ -2775,7 +2798,7 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
 
   // Off, and saying why, until the rover reports ADVANCED; shown all the
   // same, with the moves its corners would send.
-  const off = (when) => {
+  const off = (when: string) => {
     check(pivotsState(page) === "off" && noteSays() === OFF, `${when}: pivots ${pivotsState(page)}, note ${noteSays()}`);
     check(page.$("pivotPad").title.length > 0 && !page.$("family").hidden && !page.$("pivotPad").hidden && !page.$("stickHints").hidden, `${when}: shown, with a title`);
     check(page.$("stickLabel").textContent === "Translate", `${when}: caption ${page.$("stickLabel").textContent}`);
@@ -2794,7 +2817,7 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
   for (const [family, hints] of Object.entries(want).reverse()) {
     page.fire(familyButton(page, family), "click");
     check(page.evalIn("driver.family") === family && page.evalIn("familySelector.family") === family, `${family}: driver ${page.evalIn("driver.family")}`);
-    check(["PIVOT", "PIVOT_SIDEWAYS"].every((f) => isPressed(familyButton(page, f)) === (f === family)), `${family}: one segment pressed`);
+    check(["PIVOT", "PIVOT_SIDEWAYS"].every((f: string) => isPressed(familyButton(page, f)) === (f === family)), `${family}: one segment pressed`);
     check(page.$("stickLabel").textContent === "Translate" && noteSays() === CAVEAT, `${family}: caption ${page.$("stickLabel").textContent}, note ${noteSays()}`);
     check(hintMoves(page) === hints, `${family}: hints ${hintMoves(page)}`);
     // Each corner reads as mecanum.ts names the move, beside the family's
@@ -2805,7 +2828,7 @@ test("schemes: the pivot stick and its family are off under NORMAL and on under 
       check(text.textContent === motion.short, `${hint.dataset.corner}: '${text.textContent}'`);
       check(icon.tagName === "SVG" && icon.getAttribute("aria-hidden") === "true", `${hint.dataset.corner}: a hidden svg icon`);
       const drawn = icon.children[0];
-      check(drawn.getAttribute("d") === ICONS[family] && drawn.getAttribute("transform") === MIRROR[hint.dataset.corner],
+      check(drawn.getAttribute("d") === ICONS[family] && drawn.getAttribute("transform") === MIRROR[found(hint.dataset.corner, "corner")],
         `${hint.dataset.corner}: drew ${drawn.getAttribute("d")} with ${drawn.getAttribute("transform")}`);
     }
   }
@@ -2840,8 +2863,8 @@ const WIDE_SHORT = "@media (min-width: 960px) and (min-height: 521px) and (max-h
 const DRIVE_SHELL = ".shell:has(> #driveTab:not([hidden]))";
 const panelCss = () => stylesheet("panel.css");
 // A selector list split at its own commas, not those inside :is() or :not().
-const selectorsOf = (list) => list.replace(/\([^()]*\)/g, (inner) => inner.replace(/,/g, "\u0000")).split(",").map((each) => each.replace(/\u0000/g, ",").trim());
-const mediaRules = (opening) => blockRules(panelCss(), opening);
+const selectorsOf = (list: string): string[] => list.replace(/\([^()]*\)/g, (inner: string) => inner.replace(/,/g, "\u0000")).split(",").map((each: string) => each.replace(/\u0000/g, ",").trim());
+const mediaRules = (opening: string) => blockRules(panelCss(), opening);
 
 // A declaration that makes an element the containing block of positioned
 // descendants, and so the offsetParent of one of them: a position other
@@ -2852,7 +2875,8 @@ const CONTAINING_BLOCK = /(?<![\w-])(?:position\s*:\s*(?:relative|absolute|fixed
 // Whether the last compound of a selector (".a > .b#c.d[e]") could match
 // node. Pseudo-classes are ignored, which can only make it match more; a
 // pseudo-element styles a box of its own, not the node, so never matches.
-function lastCompoundMatches(selector, node) {
+interface MatchedNode { tagName: string; id: string; getAttribute(n: string): string | null; hasAttribute(n: string): boolean }
+function lastCompoundMatches(selector: string, node: MatchedNode) {
   let s = selector;
   while (/\([^()]*\)/.test(s)) s = s.replace(/\([^()]*\)/g, ""); // :not(...), :has(...)
   const last = s.split(/\s*[>+~]\s*|\s+/).filter(Boolean).pop() || "";
@@ -2877,7 +2901,7 @@ test("schemes: the stick hints cannot take a touch from joy.js, and nothing abov
   const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const sheets = [...html.matchAll(/<link\b[^>]*>/g)].map(([tag]) => tag)
     .filter((tag) => /\brel=["']?stylesheet\b/.test(tag))
-    .map((tag) => tag.match(/\bhref=["']([^"']+)["']/)[1]);
+    .map((tag) => matchOf(tag, /\bhref=["']([^"']+)["']/)[1]);
   check(sheets.includes("css/panel.css") && sheets.length >= 1, `stylesheets ${sheets}`);
   check(sheets.every((href) => !/^[a-z]+:/i.test(href)), `a remote stylesheet cannot be checked: ${sheets}`);
   const rules = sheets.flatMap((href) =>
@@ -2897,7 +2921,7 @@ test("schemes: the stick hints cannot take a touch from joy.js, and nothing abov
   // either stick's canvas may become one, by a stylesheet or its own style
   // attribute.
   const page = loadPage();
-  const ancestors = [];
+  const ancestors: Node_[] = [];
   for (const canvas of [page.canvas, page.pivotCanvas]) {
     for (let n = canvas.parentNode; n && n.tagName !== "BODY"; n = n.parentNode) if (!ancestors.includes(n)) ancestors.push(n);
   }
@@ -2918,8 +2942,8 @@ test("schemes: the stick hints cannot take a touch from joy.js, and nothing abov
 
   // The rule reader and matcher themselves, on cases the page does not have
   // today. Each would put joy.js's touches off by the ancestor's offset.
-  const node = { tagName: "SECTION", id: "driveTab", getAttribute: (n) => ({ class: "controls", role: "tabpanel" })[n] ?? null, hasAttribute: (n) => n === "class" || n === "role" };
-  const caught = (css) => cssRules(css).some((r) => CONTAINING_BLOCK.test(r.body) && r.selector.split(",").some((s) => lastCompoundMatches(s.trim(), node)));
+  const node = { tagName: "SECTION", id: "driveTab", getAttribute: (n: string) => ({ class: "controls", role: "tabpanel" } as Record<string, string>)[n] ?? null, hasAttribute: (n: string) => n === "class" || n === "role" };
+  const caught = (css: string) => cssRules(css).some((r) => CONTAINING_BLOCK.test(r.body) && r.selector.split(",").some((s) => lastCompoundMatches(s.trim(), node)));
   for (const css of [
     ".controls { position: relative; }",
     "@media (max-width: 620px) { .controls { transform: translateX(0); } }",
@@ -2948,11 +2972,11 @@ test("motorsReady: the fault trades height with the scan inside the view, never 
   const page = loadPage();
   // In the scan's own card, at its top: a bar of its own over the card read
   // as a third row under the top's two cells (the critic's round 2).
-  const card = page.$("scan").parentNode;
-  check(page.$("motorsFault").parentNode === card && card.getAttribute("class") === "scan", "the fault is in the scan's card");
+  const card = up(page.$("scan"));
+  check(page.$("motorsFault").parentNode === card && attr(card, "class") === "scan", "the fault is in the scan's card");
   check(card.parentNode === page.$("view"), "the card in the view pane");
   const base = cssRules(outside(panelCss(), "@media"));
-  const rule = (selector) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const rule = (selector: string) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
   // The pane's size is the grid's: its content counts for nothing.
   check(/min-height:\s*0;/.test(rule(".view")) && /grid-area:\s*view;/.test(rule(".view")) && /contain:\s*size;/.test(rule(".view")), `the pane sized by its grid area: ${rule(".view")}`);
   // The card is a size container: the fault's row takes height from the
@@ -3013,7 +3037,7 @@ test("readouts: the chip's temperature, then the captions go before a value is c
   // the captions. The chip's cell, out of sight, is 1 px wide and its value
   // wider: counted as cut, it took every caption with it (320 x 568).
   const readouts = page.doc.documentElement.querySelector(".readouts");
-  const measure = (id, widths) => {
+  const measure = (id: string, widths: () => { scroll: number; client: number; cell: number }) => {
     const value = page.$(id);
     Object.defineProperty(value, "scrollWidth", { configurable: true, get: () => widths().scroll });
     Object.defineProperty(value, "clientWidth", { configurable: true, get: () => widths().client });
@@ -3038,8 +3062,8 @@ test("readouts: the chip's temperature, then the captions go before a value is c
 test("on its side: a stick down each edge, Stop between them, and nothing in the middle moves a stick", () => {
   const side = mediaRules(LANDSCAPE_PHONE) || [];
   const narrow = mediaRules("@media (orientation: landscape) and (max-height: 520px) and (max-width: 779.98px) {") || [];
-  const body = (rules, selector) => rules.filter((r) => r.selector.replace(/\s+/g, " ") === selector).map((r) => r.body).join("");
-  const areas = (text) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((row) => row.replace(/\s+/g, " ")).join(" ");
+  const body = (rules: CssRule[], selector: string) => rules.filter((r) => r.selector.replace(/\s+/g, " ") === selector).map((r) => r.body).join("");
+  const areas = (text: string) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((row) => row.replace(/\s+/g, " ")).join(" ");
   // The shell's columns and the dock's are the same three, the dock's
   // middle left empty for the top and the view.
   const columns = "grid-template-columns: var(--stick) minmax(0, 1fr) var(--stick);";
@@ -3078,7 +3102,7 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   const tab = body(side, "#programTab:not([hidden])");
   check(!/grid-(row|column|area|template)/.test(tab) && !/display:/.test(tab), `the tab in its area, a column: ${tab}`);
   const programSide = blockRules(stylesheet("program.css"), LANDSCAPE_PHONE) || [];
-  const where = (selector) => body(programSide, selector);
+  const where = (selector: string) => body(programSide, selector);
   const placed = [...programSide, ...side].filter((r) => /programBar|#programRun|#programStop|menuHolder|#viewToggle|programStage/.test(r.selector) && /grid-|display:/.test(r.body));
   check(placed.length === 0, `the toolbar a row over the editor, as everywhere: ${placed.map((r) => r.selector)}`);
   check(!/flex-direction:\s*row/.test(where(".programStage")) && !programSide.some((r) => /programConsole/.test(r.selector)), `the console under the editor: ${where(".programStage")}`);
@@ -3089,7 +3113,7 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // right, a row a cell's, and the editor's card starts under the cells,
   // the width the view leaves it. Two rows of two, never the four slabs.
   const bands = mediaRules("@media (orientation: landscape) and (max-height: 520px) and (min-width: 568px) {") || [];
-  const banded = (selector) => body(bands, selector);
+  const banded = (selector: string) => body(bands, selector);
   check(/grid-area:\s*1 \/ 1 \/ -1 \/ -1;/.test(banded("#programTab:not([hidden])")) && /grid-template-columns:\s*subgrid;/.test(banded("#programTab:not([hidden])")) && /container-type:\s*normal;/.test(banded("#programTab:not([hidden])")),
     `from 568 px: the tab on the shell's tracks, no container: ${banded("#programTab:not([hidden])")}`);
   check(/grid-area:\s*1 \/ 1 \/ 2 \/ -1;/.test(banded("#programTab .programBar")) && /grid-template-rows:\s*var\(--ctl\) var\(--ctl\);/.test(banded("#programTab .programBar")),
@@ -3183,11 +3207,11 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   // gaps), and 288 px at their tightest under 780 px wide (180 px). The
   // rows' sum is the dock's own tokens': each a fixed height (the schemes'
   // test holds them).
-  const stick = (rules) => (body(rules, ":root").match(/--stick:([^;]*);/) || [])[1] || "";
+  const stick = (rules: CssRule[]) => (body(rules, ":root").match(/--stick:([^;]*);/) || [])[1] || "";
   const height = "100 * var(--svh) - 212px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)";
   check(stick(side).includes(height) && stick(side).includes("50vw - 212px"), `on its side: ${stick(side)}`);
   check(stick(narrow).includes(height) && stick(narrow).includes("50vw - 180px"), `under 780 px wide: ${stick(narrow)}`);
-  const px = (name) => Number((body(cssRules(outside(panelCss(), "@media")), ":root").match(new RegExp(`--${name}:\\s*(\\d+)px;`)) || [])[1]);
+  const px = (name: string) => Number((body(cssRules(outside(panelCss(), "@media")), ":root").match(new RegExp(`--${name}:\\s*(\\d+)px;`)) || [])[1]);
   const rows = px("dock-cap") + px("dock-note") + px("dock-row") + 3 * px("dock-gap");
   const cells = 8 + 2 * px("cell-h") + 6; // the shell's padding above, and the two cells 6 px apart
   check(rows === 102 && cells + 12 + rows + 4 <= 212, `the dock's rows (${rows} px) under the cells (${cells}), 12 px clear of them and 4 over the foot, inside the 212 px kept from the height`);
@@ -3267,7 +3291,7 @@ test("layout: the rotate buttons keep to their area, their words where they fit,
   check(speedNarrower.length === 1 && speedNarrower[0].selector === "#speedOut" && /font-size:\s*var\(--t-ctl\)/.test(speedNarrower[0].body), `under 150 px, the value a size down: ${speedNarrower.map((r) => r.selector)}`);
   check(![...speedNarrow, ...speedNarrower].some((r) => /grid-(area|row|column)/.test(r.body)), "narrow, still one row");
   check(/display:\s*none/.test(base.filter((r) => r.selector === ".speed .icon").map((r) => r.body).join("")), "the gauge only where the caption gives way");
-  const gauge = all(page.$("speed").parentNode).find((n) => n.tagName === "SVG");
+  const gauge = all(up(page.$("speed"))).find((n) => n.tagName === "SVG");
   check(gauge && gauge.getAttribute("aria-hidden") === "true" && page.$("speed").getAttribute("aria-labelledby") === "speedLabel" && page.$("speedLabel").textContent === "Speed", "the slider named by its caption, the gauge silent");
   // One size on every layout (F8: 36 px rows under the sticks), so the
   // one threshold holds everywhere: no layout makes them larger again.
@@ -3289,7 +3313,7 @@ test("Blockly draws the grid in the look's --raised-hi, through var()", () => {
 });
 
 test("schemes: each quadrant of each family sends the move test/vectors/stick_moves.json gives it", () => {
-  const { cases: stickCases } = vectors("stick_moves.json");
+  const { cases: stickCases }: { cases: StickCase[] } = vectors("stick_moves.json");
   // The translate stick under either scheme, the pivot stick in each family.
   const runs = [["NORMAL", "TRANSLATE"], ["ADVANCED", "TRANSLATE"], ["ADVANCED", "PIVOT"], ["ADVANCED", "PIVOT_SIDEWAYS"]];
   for (const [scheme, family] of runs) {
@@ -3299,7 +3323,7 @@ test("schemes: each quadrant of each family sends the move test/vectors/stick_mo
       page.fire(familyButton(page, family), "click");
       check(page.evalIn("driver.family") === family, `${scheme}/${family}: driver ${page.evalIn("driver.family")}`);
     }
-    const cases = stickCases.filter((c) => c.family === family);
+    const cases = stickCases.filter((c: StickCase) => c.family === family);
     check(cases.length >= 5, `${family}: ${cases.length} cases`);
     const s = pivot ? pivotTouch(page, 0) : stickTouch(page, 0);
     for (const { x, yUp, move } of cases) {
@@ -3316,7 +3340,7 @@ test("schemes: each quadrant of each family sends the move test/vectors/stick_mo
   {
     const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "NORMAL" }));
     const s = pivotTouch(page, 0);
-    for (const { x, yUp } of stickCases.filter((c) => c.family === "PIVOT")) {
+    for (const { x, yUp } of stickCases.filter((c: StickCase) => c.family === "PIVOT")) {
       s.start(); pushTo(page, s, x, yUp); page.clock.advance(250); s.end();
     }
     check(count(ws) === 0, `the pivot stick under NORMAL sent ${names(ws)}`);
@@ -3597,12 +3621,12 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
   check(/^Needs? Advanced\b/.test(off) && !/\bbar\b|:/.test(off), `off, it says what the stick needs, not as a label and its value: '${off}'`);
   check(/^Untried: go slow$/.test(page.evalIn("FamilySelector.CAVEAT")), `on, the caveat: '${page.evalIn("FamilySelector.CAVEAT")}'`);
   check(/\bat the top\b/.test(page.evalIn("FamilySelector.OFF_TITLE")) && !/\btop bar\b/.test(page.evalIn("FamilySelector.OFF_TITLE")), `off, the pad's title says where: '${page.evalIn("FamilySelector.OFF_TITLE")}'`);
-  check(page.evalIn("FamilySelector.OFF_SHORT") === undefined && page.doc.getElementById("pivotNoteShort") === null && page.$("pivotNote").parentNode.children.filter((n) => n.tagName === "P").length === 1, "one line, one wording: no short copy");
+  check(page.evalIn("FamilySelector.OFF_SHORT") === undefined && page.doc.getElementById("pivotNoteShort") === null && up(page.$("pivotNote")).children.filter((n) => n.tagName === "P").length === 1, "one line, one wording: no short copy");
   const rules = cssRules(outside(panelCss(), "@media"));
   check(!/@container note\b/.test(panelCss()) && !/\.caveat\.short/.test(panelCss()), "no rule picks other words by the row's width");
   const landscapeLine = (mediaRules(LANDSCAPE_PHONE) || []).filter((r) => r.selector.split(/,\s*/).includes(".noteLine")).map((r) => r.body).join("");
   check(/margin-inline-start:\s*calc\(-1 \* var\(--s-3\)\);/.test(landscapeLine), `on its side, the line reaches over the 12 px gap beside the pivot stick's column: ${landscapeLine}`);
-  const areas = (text) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((row) => row.replace(/\s+/g, " ")).join(" ");
+  const areas = (text: string) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((row) => row.replace(/\s+/g, " ")).join(" ");
   const controls = rules.filter((r) => r.selector === ".controls").map((r) => r.body).join("");
   check(areas(controls) === '"label family" "note note" "move pivot" "spin speed"', `upright and side by side, the line across both sticks: ${areas(controls)}`);
   // Every row of the dock is one fixed height, whatever it says: the
@@ -3620,8 +3644,8 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
   // no band of empty card (one gap of 188 px between the sticks at 1920 x
   // 1080, the review's laptops 3). No other layout sets the rows.
   const rowsSet = cssRules(panelCss()).filter((r) => r.selector.replace(/\s+/g, " ") === ".controls" && /grid-template-rows/.test(r.body));
-  const rowsOf = (r) => ((r.body.match(/grid-template-rows:([^;]*);/) || [])[1] || "").trim();
-  const fixedRows = (value) => value !== "" && value.split(/\s+(?![^(]*\))/).every((row) => /^(auto|var\(--(dock-cap|dock-note|dock-row|s-\d)\)|minmax\((0|var\(--s-\d\)), 1fr\))$/.test(row));
+  const rowsOf = (r: CssRule) => ((r.body.match(/grid-template-rows:([^;]*);/) || [])[1] || "").trim();
+  const fixedRows = (value: string) => value !== "" && value.split(/\s+(?![^(]*\))/).every((row: string) => /^(auto|var\(--(dock-cap|dock-note|dock-row|s-\d)\)|minmax\((0|var\(--s-\d\)), 1fr\))$/.test(row));
   check(rowsSet.length === 2 && rowsSet.every((r) => fixedRows(rowsOf(r))), `no layout sizes a row by what it says: ${rowsSet.map(rowsOf).join(" | ")}`);
   const stacked = blockRules(panelCss(), "@media (min-width: 960px) and (min-height: 564px) {") || [];
   const stackedControls = stacked.filter((r) => r.selector === ".controls").map((r) => r.body).join("");
@@ -3658,7 +3682,7 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
   // stick at its floor.
   check(lineRule && /gap:\s*var\(--s-1\);/.test(lineRule.body), `the caveat's dot close to its words: ${lineRule && lineRule.body.trim()}`);
   const note = page.$("pivotNote");
-  const lines = [];
+  const lines: string[] = [];
   const look = () => lines.push(`${note.hidden ? "hidden" : "shown"} ${note.textContent}/${note.dataset.tone}`);
   look();
   const ws = connectOpen(page);
@@ -3686,7 +3710,7 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
 test("dock: the pivot stick off looks off, grey not blue, and the dock's words and switch keep the page's sizes", () => {
   const css = panelCss();
   const base = cssRules(outside(css, "@media"));
-  const body = (selector, rules = base) => rules.filter((r) => r.selector.split(/,\s*/).includes(selector)).map((r) => r.body).join("");
+  const body = (selector: string, rules = base) => rules.filter((r) => r.selector.split(/,\s*/).includes(selector)).map((r) => r.body).join("");
   // The knob grey: joy.js paints it once, in --live, so the canvas itself
   // is filtered, never an ancestor of it (the stick-ancestor test holds
   // that), and only while the pad is off.
@@ -3700,7 +3724,7 @@ test("dock: the pivot stick off looks off, grey not blue, and the dock's words a
   // their track 4 px more, in the caption row's height; its touch target
   // 44 px as the top's are.
   const root = body(":root");
-  const px = (name) => Number((root.match(new RegExp(`--${name}:\\s*(\\d+)px;`)) || [])[1]);
+  const px = (name: string) => Number((root.match(new RegExp(`--${name}:\\s*(\\d+)px;`)) || [])[1]);
   check(px("seg") === 28 && px("dock-cap") === px("seg") + 4, `the caption row (${px("dock-cap")} px) holds a 28 px segment's track`);
   check(!cssRules(css).some((r) => /\.family/.test(r.selector) && /--seg\s*:/.test(r.body)), "no smaller segment for the family");
   check(/inset:\s*calc\(\(var\(--seg\) - var\(--tap\)\) \/ 2\) 0;/.test(body(".family .segmented button::before")), `its target 44 px: ${body(".family .segmented button::before")}`);
@@ -3745,7 +3769,7 @@ test("dock: the pivot stick off looks off, grey not blue, and the dock's words a
 test("the sticks: sized from the viewport alone, in rows of fixed height, so no scheme, fault, link or target moves either", () => {
   const css = panelCss();
   const rules = cssRules(css);
-  const declared = (name) => rules.filter((r) => new RegExp(`(^|[\\s;{])${name}\\s*:`).test(r.body));
+  const declared = (name: string) => rules.filter((r) => new RegExp(`(^|[\\s;{])${name}\\s*:`).test(r.body));
   for (const name of ["--stick", "--stick-w", "--dock-col", "--drive", "--gutter", "--shell-max", "--svh", "--dock-cap", "--dock-note", "--dock-row", "--dock-gap"]) {
     const where = declared(name);
     check(where.length > 0 && where.every((r) => r.selector === ":root"), `${name} set on :root alone, never per state, tab or target: ${where.map((r) => r.selector)}`);
@@ -3768,7 +3792,7 @@ test("the sticks: sized from the viewport alone, in rows of fixed height, so no 
   const keyedOnState = /data-(?!corner)|aria-|:active|:hover|:disabled|:checked/;
   const paints = /^(color|background(-color)?|border-color|border-style|opacity|box-shadow|outline(-color|-offset)?|animation|pointer-events|touch-action|-webkit-touch-callout|cursor|filter)\s*:/;
   // Each selector of a list on its own: a dock part keyed on a state.
-  const parts = (selector) => {
+  const parts = (selector: string) => {
     const out = [];
     let depth = 0;
     let from = 0;
@@ -3842,7 +3866,7 @@ test("schemes: the pivots' corner labels are short and tell each family's four m
 // Time passes in small steps, with telemetry carrying `fields` every 500 ms,
 // and the program's promises settle between the steps, as they would in a
 // browser.
-async function liveForAsync(page, ws, ms, { step = 50, frames = true, fields = { mode: "MANUAL" } } = {}) {
+async function liveForAsync(page: Page, ws: FakeSocket, ms: number, { step = 50, frames = true, fields = { mode: "MANUAL" } as Record<string, unknown> } = {}) {
   for (let t = step; t <= ms; t += step) {
     page.clock.advance(step);
     if (frames && t % 500 === 0) ws.serverMsg(telemetry(fields));
@@ -3852,18 +3876,18 @@ async function liveForAsync(page, ws, ms, { step = 50, frames = true, fields = {
 
 // Run a hand-written program on the page's runner and RoverTarget. __end is
 // how it ended, once it has.
-function startProgram(page, body = "await api.drive(MOVE_FORWARD, 50, 10); await api.log('after');") {
+function startProgram(page: Page, body = "await api.drive(MOVE_FORWARD, 50, 10); await api.log('after');") {
   page.evalIn(`
     globalThis.__end = null;
     runner.run(async (api) => { ${body} }, targets.rover).then((end) => { __end = end; });
   `);
 }
-const ended = (page) => page.evalIn("__end");
-const logLines = (page) => page.$("programLog").children.map((li) => li.textContent);
-const segments = (page) => page.$("target").children;
+const ended = (page: Page) => page.evalIn("__end");
+const logLines = (page: Page) => page.$("programLog").children.map((li) => li.textContent);
+const segments = (page: Page) => page.$("target").children;
 
 // What app.ts would get from a BlockEditor, reduced to what the tab uses.
-function standInEditor(page, program = "await api.step('b1'); await api.drive(MOVE_FORWARD, 50, 0.5); await api.log('hi');") {
+function standInEditor(page: Page, program = "await api.step('b1'); await api.drive(MOVE_FORWARD, 50, 0.5); await api.log('hi');") {
   page.evalIn(`
     globalThis.__editor = {
       empty: false, stacks: 1, pivots: [], highlighted: [], readOnly: [], resized: 0, restyled: 0, loaded: [], cleared: 0, schemes: [],
@@ -3886,9 +3910,9 @@ function standInEditor(page, program = "await api.step('b1'); await api.drive(MO
 // read it; the one open now, or null; and an answer to it -- "yes" (the
 // button that names the action), "cancel", or "escape", which closes it
 // with no answer at all.
-function questionsAsked(page) {
+function questionsAsked(page: Page) {
   const dialog = page.$("ask");
-  const asked = [];
+  const asked: string[] = [];
   const showModal = dialog.showModal;
   dialog.showModal = function () {
     asked.push(page.$("askText").textContent);
@@ -3896,15 +3920,15 @@ function questionsAsked(page) {
   };
   return asked;
 }
-const openQuestion = (page) => (page.$("ask").open ? page.$("askText").textContent : null);
-async function answer(page, how) {
+const openQuestion = (page: Page) => (page.$("ask").open ? page.$("askText").textContent : null);
+async function answer(page: Page, how?: string) {
   if (how === "escape") page.$("ask").close();
   else page.fire(page.$(how === "yes" ? "askYes" : "askNo"), "click");
   await flush();
 }
 // The File menu's example items, and every item and the button that opens it.
-const exampleItems = (page) => page.$("programExamples").children.filter((n) => n.getAttribute("role") === "menuitem");
-const fileMenu = (page) => [page.$("programMenu"), ...exampleItems(page), page.$("programImport"), page.$("programExport"), page.$("programClear")];
+const exampleItems = (page: Page) => page.$("programExamples").children.filter((n) => n.getAttribute("role") === "menuitem");
+const fileMenu = (page: Page) => [page.$("programMenu"), ...exampleItems(page), page.$("programImport"), page.$("programExport"), page.$("programClear")];
 
 test("program: Blockly loads apart from the rest, so driving never waits for it", () => {
   // A dynamic import: in a build that splits, its own chunk; never in the
@@ -4035,20 +4059,20 @@ test("program: with an editor, Run follows the link, and a run highlights, locks
 });
 
 test("program: a manual press, blur, a hidden page, Stop, Autonomous either way, the tab's Stop, link loss and a stale link each stop it", async () => {
-  const cases = [
+  const cases: Array<[string, (page: Page, ws: FakeSocket) => void, RegExp, string]> = [
     // [what, act, the reason, what goes out after it]
-    ["a rotate press", (page) => press(page, page.$("ccw"), 3), /^the rover was driven by hand\.$/, "ROTATE_COUNTERCLOCKWISE"],
-    ["a stick press", (page) => stickTouch(page, 0).start(), /^the rover was driven by hand\.$/, "STOP"],
-    ["blur", (page) => page.fire(page.win, "blur", { bubbles: false }), /lost focus/, "STOP"],
-    ["a hidden page", (page) => { page.doc.hidden = true; page.fire(page.doc, "visibilitychange", { bubbles: false }); }, /hidden/, "STOP"],
-    ["Stop", (page) => page.fire(page.$("stop"), "click"), /^Stop was pressed\.$/, "STOP"],
-    ["Autonomous", (page) => page.fire(page.$("auto"), "click"), /^Autonomous was pressed\.$/, "RESUME_AUTONOMOUS"],
+    ["a rotate press", (page: Page) => press(page, page.$("ccw"), 3), /^the rover was driven by hand\.$/, "ROTATE_COUNTERCLOCKWISE"],
+    ["a stick press", (page: Page) => stickTouch(page, 0).start(), /^the rover was driven by hand\.$/, "STOP"],
+    ["blur", (page: Page) => page.fire(page.win, "blur", { bubbles: false }), /lost focus/, "STOP"],
+    ["a hidden page", (page: Page) => { page.doc.hidden = true; page.fire(page.doc, "visibilitychange", { bubbles: false }); }, /hidden/, "STOP"],
+    ["Stop", (page: Page) => page.fire(page.$("stop"), "click"), /^Stop was pressed\.$/, "STOP"],
+    ["Autonomous", (page: Page) => page.fire(page.$("auto"), "click"), /^Autonomous was pressed\.$/, "RESUME_AUTONOMOUS"],
     // Turned off, lit by a rover reported exploring: STOP, and the console
     // names the toggle, not Stop.
-    ["Autonomous, lit", (page, ws) => { ws.serverMsg(telemetry({ mode: "AUTONOMOUS" })); page.fire(page.$("auto"), "click"); }, /^Autonomous was pressed\.$/, "STOP"],
-    ["the tab's Stop", (page) => page.fire(page.$("programStop"), "click"), /Program tab/, "STOP"],
-    ["link loss", (page, ws) => ws.serverDrop(), /link to the rover was lost/, ""],
-    ["Disconnect", (page) => page.fire(page.$("connect"), "click"), /disconnected/, "STOP"],
+    ["Autonomous, lit", (page: Page, ws: FakeSocket) => { ws.serverMsg(telemetry({ mode: "AUTONOMOUS" })); page.fire(page.$("auto"), "click"); }, /^Autonomous was pressed\.$/, "STOP"],
+    ["the tab's Stop", (page: Page) => page.fire(page.$("programStop"), "click"), /Program tab/, "STOP"],
+    ["link loss", (page: Page, ws: FakeSocket) => ws.serverDrop(), /link to the rover was lost/, ""],
+    ["Disconnect", (page: Page) => page.fire(page.$("connect"), "click"), /disconnected/, "STOP"],
   ];
   for (const [what, act, reason, after] of cases) {
     const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
@@ -4067,11 +4091,11 @@ test("program: a manual press, blur, a hidden page, Stop, Autonomous either way,
     // phones 25: their own stop read as a warning).
     if (what === "the tab's Stop") {
       check(page.$("programState").textContent === "Stopped." && page.$("programState").dataset.tone === "ended" && end.own === true, `${what}: state ${page.$("programState").textContent} ${page.$("programState").dataset.tone}`);
-      const last = page.$("programLog").children.at(-1);
+      const last = found(page.$("programLog").children.at(-1), "log line");
       check(last.textContent === "Stopped." && last.dataset.tone === "info", `${what}: logged ${last.dataset.tone}: ${last.textContent}`);
     } else {
       check(/^Stopped: /.test(page.$("programState").textContent) && page.$("programState").dataset.tone === "stopped" && !("own" in end), `${what}: state ${page.$("programState").textContent}`);
-      const last = page.$("programLog").children.at(-1);
+      const last = found(page.$("programLog").children.at(-1), "log line");
       check(/^Stopped: /.test(last.textContent) && last.dataset.tone === "stopped", `${what}: logged ${last.dataset.tone}: ${last.textContent}`);
     }
     check(!logLines(page).includes("after"), `${what}: nothing after the drive ran`);
@@ -4131,7 +4155,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
   standInEditor(page);
   // Each segment's word (a narrow cell shows Sim in Simulator's place).
-  const words = (b) => all(b).filter((n) => n.getAttribute && n.getAttribute("class") === "segWord").map((n) => n.textContent).join("");
+  const words = (b: Node_) => all(b).filter((n) => n.getAttribute && n.getAttribute("class") === "segWord").map((n) => n.textContent).join("");
   check(segments(page).map(words).join() === "Rover,Simulator", `segments ${segments(page).map(words)}`);
   check(!page.$("target").hidden && page.$("simSlot").children.length > 0, "both offered, and the simulator's view drawn");
   check(segments(page)[0].getAttribute("aria-pressed") === "true", "the rover chosen");
@@ -4254,7 +4278,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   const logOwn = cssRules(programSheet).filter((r) => r.selector === ".programLog").map((r) => r.body).join("");
   check(/padding:\s*var\(--s-1\) var\(--s-3\) var\(--s-2\);/.test(logOwn) && /font-size:\s*var\(--t-sm\);/.test(logOwn) && /line-height:\s*var\(--lh-loose\);/.test(logOwn) && cssRules(programSheet).some((r) => r.selector === ".programLog:not(:empty)" && /border-top:\s*1px solid/.test(r.body)), `the sum is the log's own: ${logOwn}`);
   check(!cssRules(panel).concat(cssRules(programSheet)).some((r) => r.body !== wideBody && /--console-min:|minmax\(var\(--console-min\)/.test(r.body)) && !wideRules.some((r) => /data-target/.test(r.selector) && /grid-template-rows|--console-min|--view-h:/.test(r.body)), "the same on both targets: no other rule sets the console's room or the rows");
-  const wideTab = (selector) => wideRules.filter((r) => r.selector.replace(/,\n\s*/g, ",") === selector).map((r) => r.body).join("");
+  const wideTab = (selector: string) => wideRules.filter((r) => r.selector.replace(/,\n\s*/g, ",") === selector).map((r) => r.body).join("");
   // The tab and its stage step aside, with the view shown alone, so the
   // toolbar, the editor and the console take the shell's areas; hidden,
   // the tab is one box, its console under the editor.
@@ -4264,7 +4288,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   const logWide = wideTab('#programTab:not([data-view="hidden"]) .programLog');
   check(/grid-area:\s*cons/.test(consoleWide) && /margin-top:\s*var\(--s-4\)/.test(consoleWide) && /flex:\s*1 1 auto/.test(logWide) && /max-height:\s*none/.test(logWide), `the console under the view, its log the rest of it, scrolling: ${consoleWide} | ${logWide}`);
   check(!/padding-top|margin-top/.test(wideTab("#programTab")), "wide: the toolbar at the pane's top, against the editor");
-  const stageSplit = (rules) => rules.filter((r) => /#programTab|programStage|programConsole|programBar|programEditor|programLog/.test(r.selector) && /subgrid|display:\s*contents|grid-(area|row|column)|max-height:\s*none/.test(r.body));
+  const stageSplit = (rules: CssRule[]) => rules.filter((r) => /#programTab|programStage|programConsole|programBar|programEditor|programLog/.test(r.selector) && /subgrid|display:\s*contents|grid-(area|row|column)|max-height:\s*none/.test(r.body));
   // A tablet upright: the view a band over the editor's card, the
   // screen's width, one height whatever the target; the console under the
   // editor there too. Beside the band it was a box as tall as the band
@@ -4290,8 +4314,8 @@ test("program: switching the target mid-run stops the program, and the choice is
   check(band !== "" && !/--v(a|cw|ch)\b/.test(band), `tablet: the band's height the screen's, not what it shows: ${band}`);
   check(!tabletRules.some((r) => /data-target/.test(r.selector)), "tablet: nothing in the band's layout by target");
   // The editor and the console are the stage's; nothing of the simulator's.
-  const consoleBox = folded.$("programState").parentNode.parentNode;
-  check(consoleBox.getAttribute("class") === "programConsole" && consoleBox.parentNode === folded.$("programStage"), "the console is in the stage");
+  const consoleBox = up(up(folded.$("programState")));
+  check(attr(consoleBox, "class") === "programConsole" && consoleBox.parentNode === folded.$("programStage"), "the console is in the stage");
   // The state one line, on every layout: two or three lines of it took
   // the editor's height a run at a time on a phone (the review's phones
   // 7). Whole on hover, and on Run's title while Run is off; the line says
@@ -4307,7 +4331,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // (the critic's round 2: the on-its-side test holds that layout to this).
   const programCss = stylesheet("program.css");
   const programBase = cssRules(outside(programCss, "@"));
-  const baseOf = (selector) => programBase.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const baseOf = (selector: string) => programBase.filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/--bar-h:\s*calc\(var\(--ctl\) \+ 7px\);/.test(baseOf(":root")) && /height:\s*var\(--bar-h\);/.test(baseOf(".programBar")) && /display:\s*flex;/.test(baseOf(".programBar")) && /border-bottom:\s*none;/.test(baseOf(".programBar")) && /border-radius:\s*var\(--r-lg\) var\(--r-lg\) 0 0;/.test(baseOf(".programBar")),
     `the toolbar a row, the card's head: ${baseOf(".programBar")}`);
   check(/border-radius:\s*0 0 var\(--r-lg\) var\(--r-lg\);/.test(baseOf(".programEditor")) && /gap:\s*0;/.test(baseOf("#programTab")), `the editor the card's body, straight under it: ${baseOf(".programEditor")} | ${baseOf("#programTab")}`);
@@ -4323,9 +4347,9 @@ test("program: switching the target mid-run stops the program, and the choice is
   const pills = baseOf('.blocklyToolbox[layout="h"] .blocklyToolboxCategoryGroup');
   check(/flex-wrap:\s*wrap;/.test(pills) && !/overflow|mask/.test(pills), `every category in sight, wrapping: ${pills}`);
   // Every block a query opens, wherever it is in the sheet.
-  const everyBlock = (css, opening) => {
-    const rules = [];
-    for (let rest = css.replace(/\/\*[\s\S]*?\*\//g, ""), at = rest.indexOf(opening); at >= 0; rest = rest.slice(at + opening.length), at = rest.indexOf(opening)) rules.push(...blockRules(rest.slice(at), opening));
+  const everyBlock = (css: string, opening: string) => {
+    const rules: CssRule[] = [];
+    for (let rest = css.replace(/\/\*[\s\S]*?\*\//g, ""), at = rest.indexOf(opening); at >= 0; rest = rest.slice(at + opening.length), at = rest.indexOf(opening)) rules.push(...(blockRules(rest.slice(at), opening) ?? []));
     return rules;
   };
   const shortPills = everyBlock(programCss, "@container editor (max-height: 299.98px) {").filter((r) => /blocklyToolbox:not\(\[layout="h"\]\)/.test(r.selector));
@@ -4343,7 +4367,7 @@ test("program: switching the target mid-run stops the program, and the choice is
   // Variables was cut in half and Output out of sight (the review's
   // phones 4; measured in a browser: all seven in 130 px).
   const shorter = everyBlock(programCss, "@container editor (max-height: 169.98px) {");
-  const tight = (re) => shorter.filter((r) => re.test(r.selector)).map((r) => r.body).join("");
+  const tight = (re: RegExp) => shorter.filter((r) => re.test(r.selector)).map((r) => r.body).join("");
   const tPad = Number((tight(/\.roverCategory$/).match(/padding:\s*(\d+)px/) || [])[1]);
   const tLine = Number((tight(/blocklyToolboxCategoryLabel/).match(/line-height:\s*(\d+)px/) || [])[1]);
   const tEnds = Number((tight(/^\.blocklyToolbox:not\(\[layout="h"\]\)$/).match(/padding:\s*(\d+)px/) || [])[1]);
@@ -4406,11 +4430,12 @@ test("program: a loop of stops, of stops and explores, or of very short drives c
   // Each STOP costs the rover a change of mode and a write of all four motors
   // over I2C, and nothing in the firmware slows a client down. Unpaced, the
   // first of these sent about 200 a second.
-  for (const [what, body, most] of [
+  const paced: Array<[string, string, number]> = [
     ["stops", "await api.stop();", 6], // 0, 200 ... 1000 ms: the same again after REPEAT_MS
     ["stops and explores", "await api.stop(); await api.explore();", 11], // one each STICK_SEND_MS
     ["0.01 s drives", "await api.drive(MOVE_FORWARD, 50, 0.01);", 22], // a move each STICK_SEND_MS, and its STOP
-  ]) {
+  ];
+  for (const [what, body, most] of paced) {
     const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
     startProgram(page, `for (let i = 0; i < 100000; i++) { await api.tick(); ${body} }`);
     await liveForAsync(page, ws, 1000, { step: 5 });
@@ -4523,7 +4548,7 @@ test("program: Run on the rover asks before it drives a pivot unless the rover r
   const questions = questionsAsked(page);
   const asked = () => questions.length;
   const question = () => questions[questions.length - 1];
-  const run = async (how) => {
+  const run = async (how?: string) => {
     page.fire(page.$("programRun"), "click");
     await flush();
     if (openQuestion(page) !== null) await answer(page, how);
@@ -4656,13 +4681,13 @@ test("program: the File menu holds the examples, Import, Export and Clear, and o
   check(menu.getAttribute("role") === "menu" && menu.hidden && button.getAttribute("aria-expanded") === "false", "closed at first");
   check(button.disabled === true && /Loading the block editor/.test(button.title), `off without an editor, saying why: ${button.title}`);
   const items = () => menu.querySelectorAll('[role="menuitem"]');
-  const words = (b) => all(b).map((n) => n.textContent).join(" ").trim();
+  const words = (b: Node_) => all(b).map((n) => n.textContent).join(" ").trim();
   check(items().map(words).join() === "Square,Strafe box,Patrol,Mecanum tour,Import…,Export,Clear", `items ${items().map(words)}`);
   check(menu.querySelectorAll('[role="separator"]').length === 2, "the examples, then the file, then Clear apart");
 
   standInEditor(page);
   const focused = () => words(page.doc.activeElement) || page.doc.activeElement.id;
-  const key = (target, k) => page.fire(target, "keydown", { key: k });
+  const key = (target: Node_, k: string) => page.fire(target, "keydown", { key: k });
   check(button.disabled === false, "on with an editor");
   page.fire(button, "click");
   check(!menu.hidden && button.getAttribute("aria-expanded") === "true" && focused() === "Square", `opened on the first item: ${focused()}`);
@@ -4703,12 +4728,12 @@ test("program: the File menu holds the examples, Import, Export and Clear, and o
   // So does a press on the editor, which Blockly keeps from going any
   // further: the editor is most of the tab.
   key(button, "ArrowDown");
-  page.$("programWorkspace").addEventListener("pointerdown", (event) => event.stopPropagation());
+  page.$("programWorkspace").addEventListener("pointerdown", (event: FakeEvent) => event.stopPropagation?.());
   page.fire(page.$("programWorkspace"), "pointerdown");
   check(menu.hidden, "a press Blockly stops still closes it");
   // A press on its button sends pointerdown before click, as a browser
   // does: the button, not the press, closes it.
-  const press = (target) => {
+  const press = (target: Node_) => {
     page.fire(target, "pointerdown");
     page.fire(target, "click");
   };
@@ -4725,7 +4750,7 @@ test("program: the File menu holds the examples, Import, Export and Clear, and o
     globalThis.Blob = class { constructor(parts) { __exported.push(parts.join("")); } };
     globalThis.URL = { createObjectURL: () => "blob:program", revokeObjectURL() {} };`);
   // A mouse lands on the item's word, not the item.
-  page.fire(page.$("programExport").children.find((c) => c.tagName === "SPAN"), "click");
+  page.fire(found(page.$("programExport").children.find((c) => c.tagName === "SPAN"), "word in Export"), "click");
   check(page.evalIn("__exported.join()") === "{}", `Export saved the program: ${page.evalIn("__exported.join()")}`);
   check(menu.hidden && page.doc.activeElement === button, "and the menu closed, back on its button");
 
@@ -4749,12 +4774,13 @@ test("program: an item that asks leaves the focus on the File button once answer
   standInEditor(page);
   const button = page.$("programMenu");
   // Enter on an item clicks the item; a mouse clicks the word on it.
-  const word = (item) => item.children.find((c) => c.tagName === "SPAN");
-  for (const [name, item, how, at] of [
-    ["an example", () => exampleItems(page)[1], "escape", (b) => b],
+  const word = (item: Node_) => found(item.children.find((c) => c.tagName === "SPAN"), "word in the item");
+  const items: Array<[string, () => Node_, string, (item: Node_) => Node_]> = [
+    ["an example", () => exampleItems(page)[1], "escape", (b: Node_) => b],
     ["Clear", () => page.$("programClear"), "cancel", word],
-    ["Clear", () => page.$("programClear"), "yes", (b) => b],
-  ]) {
+    ["Clear", () => page.$("programClear"), "yes", (b: Node_) => b],
+  ];
+  for (const [name, item, how, at] of items) {
     page.fire(button, "keydown", { key: "ArrowDown" });
     item().focus();
     page.fire(at(item()), "click");
@@ -4836,8 +4862,8 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // view shown, and hidden), the Drive tab's the shell's own.
   const perTab = wide.filter((r) => /^\.shell:has\(> #(programTab|driveTab)[^ ]*\)$/.test(r.selector) && /grid-template/.test(r.body));
   check(perTab.length === 2 && perTab.every((r) => /^\.shell:has\(> #programTab/.test(r.selector)), `a grid of its own beside the Program tab alone: ${perTab.map((r) => r.selector)}`);
-  const body = (selector, from = wide) => (from.find((r) => r.selector === selector) || {}).body || "";
-  const areas = (text) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((a) => a.replace(/\s+/g, " "));
+  const body = (selector: string, from = wide) => (from.find((r) => r.selector === selector) || {}).body || "";
+  const areas = (text: string) => ((text.match(/grid-template-areas:([^;]*);/) || ["", ""])[1].match(/"[^"]*"/g) || []).map((a) => a.replace(/\s+/g, " "));
   check(/grid-template-columns:\s*minmax\(0, 1fr\) var\(--drive\);/.test(body(".shell")), `the view, then the hands: ${body(".shell")}`);
   check(areas(body(".shell")).join(" ") === '"head head" "view main"', `the top across both, and no bar across the foot: ${areas(body(".shell"))}`);
   // The top spans the page beside either tab, so a tab switch moves none of
@@ -4847,7 +4873,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   const programHidden = body('.shell:has(> #programTab[data-view="hidden"]:not([hidden]))');
   check(areas(programHidden).join(" ") === '"head" "main"' && /grid-template-columns:\s*minmax\(0, 1fr\);/.test(programHidden), `the view hidden, the editor the page's width: ${programHidden}`);
   const base = cssRules(outside(css, "@media"));
-  const baseBody = (selector) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const baseBody = (selector: string) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(areas(baseBody(".shell")).join(" ") === '"head" "view" "main"', `a phone: the top, the view, then the hands, and no foot bar: ${areas(baseBody(".shell"))}`);
 
   // The top: stuck to the screen's top when the page scrolls, over
@@ -4908,8 +4934,8 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   // A cell runs over when its last control laid out ends past its content
   // box, not only when it scrolls: a chip in the cell's padding touched
   // its outline (the reviewers' round 2, tablets 3).
-  const runsPast = (cellRight, lastRight) => page0Run(cellRight, lastRight);
-  function page0Run(cellRight, lastRight) {
+  const runsPast = (cellRight: number, lastRight: number) => page0Run(cellRight, lastRight);
+  function page0Run(cellRight: number, lastRight: number) {
     const p = loadPage();
     const cell = p.doc.documentElement.querySelector(".hcell.drives");
     cell.clientWidth = cellRight;
@@ -4927,16 +4953,17 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   const page0 = loadPage();
   check(page0.doc.documentElement.querySelector(".hcell.drives").dataset.fit === "host" && page0.doc.documentElement.querySelector(".hcell.hands").dataset.fit === "words", "a page that cannot measure keeps every word");
   // A box that fits at some steps and not others, and one that fits at none.
-  const box = (fits) => ({ dataset: {}, clientWidth: 100, get scrollWidth() { return fits.includes(this.dataset.fit) ? 100 : 101; } });
+  interface FitBox { dataset: { fit?: string }; clientWidth: number; scrollWidth: number }
+  const box = (fits: string[]): FitBox => ({ dataset: {}, clientWidth: 100, get scrollWidth() { return fits.includes(this.dataset.fit ?? "") ? 100 : 101; } });
   const some = box(["short", "glyphs"]);
   const none = box([]);
-  const fit = { first: fitSteps(some, ["host", "words", "short", "glyphs", "lamp"]), none: fitSteps(none, ["host", "words", "lamp"]) };
+  const fit = { first: fitSteps(some as HTMLElement, ["host", "words", "short", "glyphs", "lamp"]), none: fitSteps(none as HTMLElement, ["host", "words", "lamp"]) };
   check(fit.first === "short" && some.dataset.fit === "short" && fit.none === "lamp" && none.dataset.fit === "lamp", `the first step that fits, or the last: ${JSON.stringify(fit)}`);
   // A row whose parts shrink to fit says it does not fit by its parts.
-  const parts = { dataset: {}, clientWidth: 100, scrollWidth: 100 };
-  check(fitSteps(parts, ["words", "bare"], (b) => b.dataset.fit === "words") === "bare", "its own test of fitting");
+  const parts: FitBox = { dataset: {}, clientWidth: 100, scrollWidth: 100 };
+  check(fitSteps(parts as HTMLElement, ["words", "bare"], (b) => b.dataset.fit === "words") === "bare", "its own test of fitting");
   const wordRules = cssRules(css.replace(/@(media|container)[^{]*\{/g, "")).filter((r) => /\.(chipWord|chipForWord|chipSay|alertWord|segShort|segWord|autoShort|autoWord|roverGlyph)\b/.test(r.selector) && /display\s*:/.test(r.body));
-  const byFit = (pattern) => wordRules.filter((r) => pattern.test(r.selector) && /data-fit/.test(r.selector));
+  const byFit = (pattern: RegExp) => wordRules.filter((r) => pattern.test(r.selector) && /data-fit/.test(r.selector));
   // The address (the chip's --host) drawn after the link's word, and in
   // each sizer, so the word's slot is as wide with it whatever it says and
   // the address 8 px after the word: only at the first cell's first step.
@@ -4964,7 +4991,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   check(/--cell-h:\s*40px;/.test(root) && /--ctl:\s*32px;/.test(root) && /--seg:\s*28px;/.test(root) && /--t-ctl:\s*13px;/.test(root), "40 px cells, 32 px controls, 28 px segments, 13 px words");
   const cell = baseBody(".hcell");
   check(/height:\s*var\(--cell-h\);/.test(cell) && /white-space:\s*nowrap;/.test(cell) && /display:\s*flex;/.test(cell) && !/flex-wrap:\s*wrap/.test(cell), `one line, 40 px: ${cell}`);
-  const cellItself = (selector) => selector.split(",").some((part) => /^\.(hcell|cells)(\.[\w-]+)*$/.test(part.trim()));
+  const cellItself = (selector: string) => selector.split(",").some((part) => /^\.(hcell|cells)(\.[\w-]+)*$/.test(part.trim()));
   const sized = rules.filter((r) => cellItself(r.selector) && /(^|[\s;{])(min-|max-)?height\s*:/.test(r.body));
   check(sized.length === 1 && sized[0].selector === ".hcell", `nothing but the base rule sets a cell's height: ${sized.map((r) => r.selector)}`);
   check(/height:\s*var\(--ctl\);/.test(baseBody(".hcell button")), `its controls 32 px: ${baseBody(".hcell button")}`);
@@ -4973,7 +5000,7 @@ test("the top: two cells, one row from 900 px, Stop beside the gear and Autonomo
   const page = loadPage();
   const html = page.doc.documentElement;
   const cells = html.querySelector(".cells");
-  const kids = (el) => el.children.filter((n) => !(n.tagName === "OUTPUT" && n.hidden)).map((n) => n.id || (n.getAttribute("class") || "").split(" ")[0]);
+  const kids = (el: Node_) => el.children.filter((n) => !(n.tagName === "OUTPUT" && n.hidden)).map((n) => n.id || (n.getAttribute("class") || "").split(" ")[0]);
   check(cells && cells.children.length === 2, `two cells: ${cells && cells.children.length}`);
   const [drives, hands] = cells ? cells.children : [];
   check(drives && kids(drives).join() === "target,auto,linkChip,linkPanel", `the first cell: the target first, Autonomous, then the link chip and its popover: ${drives && kids(drives)}`);
@@ -5048,18 +5075,18 @@ test("safety: where the cells stack, Autonomous sits at the first cell's start, 
   const rules = cssRules(css);
   const page = loadPage();
   const [drives, hands] = page.doc.documentElement.querySelector(".cells").children;
-  const ids = (cell) => cell.children.filter((n) => !n.hidden).map((n) => n.id || (n.getAttribute("class") || "").split(" ")[0]);
+  const ids = (cell: Node_) => cell.children.filter((n) => !n.hidden).map((n) => n.id || (n.getAttribute("class") || "").split(" ")[0]);
   check(ids(drives).indexOf("auto") === 1 && ids(drives)[0] === "target", `Autonomous second, after the target: ${ids(drives)}`);
   check(ids(hands).slice(-2).join() === "stop,menuHolder", `Stop and the gear last in the second cell: ${ids(hands)}`);
   // What each selector in a rule's list picks: its last compound.
-  const picks = (r) => selectorsOf(r.selector).map((each) => each.split(/\s*[\s>+~]\s*/).pop());
+  const picks = (r: CssRule) => selectorsOf(r.selector).map((each) => each.split(/\s*[\s>+~]\s*/).pop() ?? "");
   const child = /^(\.target|#target|\.autoSwitch|#auto|\.linkChip|#linkChip|\.tabs|#tabs|\.scheme|#scheme|#stop|\.menuHolder)([:[.]|$)/;
   const reorders = rules.filter((r) => picks(r).some((each) => child.test(each)) && /(^|[\s;])order\s*:/.test(r.body));
   check(reorders.length === 0, `nothing in the cells reordered: ${reorders.map((r) => r.selector)}`);
   const firsts = /^(\.target|#target|\.autoSwitch|#auto|\.linkChip|#linkChip)([:[.]|$)/;
   const pushed = rules.filter((r) => picks(r).some((each) => firsts.test(each)) && /margin(-left|-inline-start|-inline)?\s*:[^;]*\bauto\b/.test(r.body));
   check(pushed.length === 0, `nothing in the first cell pushed along it: ${pushed.map((r) => r.selector)}`);
-  const cellRule = (r) => picks(r).some((each) => /^(\.hcell|\.drives|\.hcell\.drives)(\[[^\]]*\]|:is\(.*\))*$/.test(each));
+  const cellRule = (r: CssRule) => picks(r).some((each) => /^(\.hcell|\.drives|\.hcell\.drives)(\[[^\]]*\]|:is\(.*\))*$/.test(each));
   const turned = rules.filter((r) => cellRule(r) && (/justify-content\s*:\s*(?!normal|flex-start|start)/.test(r.body) || /flex-direction\s*:\s*row-reverse|(^|[\s;])direction\s*:\s*rtl/.test(r.body)));
   check(turned.length === 0, `the first cell neither justified to its end nor reversed: ${turned.map((r) => r.selector)}`);
   check(/margin-right:\s*auto;/.test((rules.find((r) => r.selector === ".hands > .scheme") || {}).body || ""), "the scheme's auto margin puts Stop and the gear at the far end");
@@ -5091,12 +5118,12 @@ test("every button titled with what it does, in every state of the link and of a
     .filter((n) => !(n.getAttribute("title") || n.title))
     .map((n) => n.id || n.dataset.family || n.dataset.target || n.dataset.scheme || n.textContent);
   check(untitled().length === 0, `untitled with no link: ${untitled()}`);
-  const tabTitle = page.$("tabProgram").getAttribute("title");
+  const tabTitle = attr(page.$("tabProgram"), "title");
   check(/^Program/.test(tabTitle), `the Program tab: ${tabTitle}`);
   page.$("host").value = "10.0.0.7";
   page.fire(page.$("connect"), "click");
   check(page.doc.body.dataset.link === "connecting" && untitled().length === 0 && /^Cancel/.test(page.$("connect").title), `untitled while connecting: ${untitled()}, connect '${page.$("connect").title}'`);
-  const ws = page.sockets.at(-1);
+  const ws = found(page.sockets.at(-1), "socket");
   ws.serverOpen();
   check(untitled().length === 0 && /^Disconnect/.test(page.$("connect").title), `untitled with a link: ${untitled()}, connect '${page.$("connect").title}'`);
   ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "NORMAL" }));
@@ -5117,7 +5144,7 @@ test("every button titled with what it does, in every state of the link and of a
   page.fire(page.$("programRun"), "click");
   await flush();
   check(page.evalIn("runner.state") === "running" && untitled().length === 0, `running: ${untitled()}`);
-  check(/^A program is running/.test(page.$("programRun").title) && /driving the rover/.test(page.$("tabProgram").getAttribute("title")), `running: Run '${page.$("programRun").title}', tab '${page.$("tabProgram").getAttribute("title")}'`);
+  check(/^A program is running/.test(page.$("programRun").title) && /driving the rover/.test(attr(page.$("tabProgram"), "title")), `running: Run '${page.$("programRun").title}', tab '${attr(page.$("tabProgram"), "title")}'`);
   await liveForAsync(page, ws, 2000);
   check(page.evalIn("runner.state") === "idle" && untitled().length === 0 && page.$("tabProgram").getAttribute("title") === tabTitle, `after the run: ${untitled()}, tab '${page.$("tabProgram").getAttribute("title")}'`);
   // A question: Yes says what it answers, Cancel that it answers no.
@@ -5172,10 +5199,10 @@ test("alerts: the chip keeps the link's word, and says No motors and a rover exp
   const { page, ws } = connected(telemetry({ mode: "AUTONOMOUS" }));
   const chip = page.$("linkChip");
   const alerts = () => chip.dataset.alert;
-  const shown = (id) => !page.$(id).hidden;
+  const shown = (id: string) => !page.$(id).hidden;
   const word = () => page.$("linkState").textContent;
   const known = () => page.$("alertExploring").dataset.known;
-  const titleOf = (el) => el.getAttribute("title") || el.title || "";
+  const titleOf = (el: Node_) => el.getAttribute("title") || el.title || "";
   const toSim = () => page.fire(page.$("target").children[1], "click");
   const toRover = () => page.fire(page.$("target").children[0], "click");
   check(alerts() === "" && page.$("linkAlert").hidden && !shown("alertExploring"), "on the rover target the switch says it itself: no alert");
@@ -5273,7 +5300,7 @@ test("alerts: the chip keeps the link's word, and says No motors and a rover exp
   // a slashed circle and a circled needle looked alike at 14 px): a motor
   // struck through, and a route. The rover's own glyph a side view with
   // its aerial, not the simulator's rover seen from above.
-  const shapes = (el) => all(el).filter((n) => ["CIRCLE", "RECT", "PATH"].includes(n.tagName)).map((n) => n.tagName).join();
+  const shapes = (el: Node_) => all(el).filter((n) => ["CIRCLE", "RECT", "PATH"].includes(n.tagName)).map((n) => n.tagName).join();
   check(shapes(page.$("alertMotors")) === "RECT,PATH" && shapes(page.$("alertExploring")) === "PATH", `the alerts' shapes: ${shapes(page.$("alertMotors"))} | ${shapes(page.$("alertExploring"))}`);
   const glyph = all(page.$("chipFor")).find((n) => n.tagName === "SVG");
   check(glyph && shapes(glyph) === "RECT,CIRCLE,CIRCLE,PATH", `the rover's glyph, side on, wheels and aerial: ${glyph && shapes(glyph)}`);
@@ -5362,11 +5389,11 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   check(slots.length === 1 && slots[0] === page.$("simSlot"), `one slot: ${slots.length}`);
   check(!/moveTo/.test(page.evalIn("String(SimView.prototype.constructor)")), "SimView never moves");
   // The readouts are the view's, not a card of their own beside the dock.
-  check(page.doc.documentElement.querySelectorAll(".readouts").length === 1 && page.$("move").parentNode.parentNode.parentNode === view, "the readouts at the view's foot");
+  check(page.doc.documentElement.querySelectorAll(".readouts").length === 1 && up(up(page.$("move"))).parentNode === view, "the readouts at the view's foot");
 
   const css = panelCss();
   const base = cssRules(outside(css, "@media"));
-  const rule = (rules, selector) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const rule = (rules: CssRule[], selector: string) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
   // Its size the grid's alone: size containment, and every part of it
   // giving way inside it but the readouts' one line.
   const v = rule(base, ".view");
@@ -5396,11 +5423,11 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   // moves no stick; anything else that follows the target is a colour.
   // (What the chip says for the rover on the simulator target, app.ts
   // says in a chip as wide whatever it says.)
-  const paintOnly = (body) => body.split(";").map((d) => d.trim()).filter(Boolean).every((d) => /^(color|background|border-style)\s*:/.test(d));
+  const paintOnly = (body: string) => body.split(";").map((d) => d.trim()).filter(Boolean).every((d) => /^(color|background|border-style)\s*:/.test(d));
   const onTarget = cssRules(css).filter((r) => /data-target/.test(r.selector) && !paintOnly(r.body));
   const picks = 'body[data-target="simulator"] .view > :is(.scan, .readouts)';
   const shape = 'body[data-target="simulator"] .shell';
-  const shapeOnly = (body) => body.split(";").map((d) => d.trim()).filter(Boolean).every((d) => /^--(va|vcw|vch)\s*:/.test(d));
+  const shapeOnly = (body: string) => body.split(";").map((d) => d.trim()).filter(Boolean).every((d) => /^--(va|vcw|vch)\s*:/.test(d));
   check(onTarget.length >= 2 && onTarget.some((r) => r.selector.replace(/\s+/g, " ") === picks && /^\s*display:\s*none;\s*$/.test(r.body)) && onTarget.every((r) => r.selector.replace(/\s+/g, " ") === picks || (r.selector === shape && shapeOnly(r.body))),
     `the target picks what fills the view and its shape, and nothing else: ${onTarget.map((r) => r.selector)}`);
   check(base.some((r) => r.selector.replace(/\s+/g, " ") === picks) && base.some((r) => r.selector === shape), "outside every @media: the same on every layout");
@@ -5422,7 +5449,7 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   check(/height:\s*var\(--readouts-h\);/.test(line) && /white-space:\s*nowrap;/.test(line) && /overflow:\s*hidden;/.test(line) && /flex:\s*none;/.test(line) && !/flex-wrap:\s*wrap/.test(line), `one line: ${line}`);
   const value = rule(base, ".cell output");
   check(/overflow:\s*hidden;/.test(value) && /text-overflow:\s*ellipsis;/.test(value), `a value cut short: ${value}`);
-  const inLine = page.$("move").parentNode.parentNode.children.filter((n) => n.tagName && n.tagName !== "#TEXT");
+  const inLine = up(up(page.$("move"))).children.filter((n) => n.tagName && n.tagName !== "#TEXT");
   const cells = inLine.filter((n) => n.getAttribute("class") === "cell");
   check(cells[cells.length - 1] === page.$("phaseCell") && inLine[inLine.length - 1] === page.$("logToggle"), "the phase the last cell, and the log's toggle after it, at the line's end");
   check(!cssRules(css).some((r) => /#phaseCell\[hidden\]/.test(r.selector)) && /display:\s*none;/.test(rule(base, ".cell[hidden]")), "a hidden phase takes no room on the line");
@@ -5478,7 +5505,7 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   check((page.$("linkPanel").getAttribute("class") || "").split(/\s+/).includes("menu"), "the link's popover a .menu");
   check(/position:\s*absolute;/.test(rule(base, ".menu")), `a .menu over the page, in no row: ${rule(base, ".menu")}`);
   const sizers = all(page.$("linkChip")).filter((n) => n.getAttribute && n.getAttribute("class") === "chipSizer").map((n) => n.textContent);
-  const labels = Object.values(page.evalIn("Link.LABEL"));
+  const labels: string[] = Object.values(page.evalIn("Link.LABEL"));
   check(labels.every((label) => sizers.includes(label)), `the chip's word as wide as its longest: ${sizers} of ${labels}`);
   const hidesLink = cssRules(css).filter((r) => /data-(link|target)/.test(r.selector) && /\.(linkChip|linkPanel|hcell|cells|view|dock)\b|#(host|connect|note|view|driveTab)\b/.test(r.selector) && /display:/.test(r.body) && !/\.view > /.test(r.selector));
   check(hidesLink.length === 0, `nothing of the link, the view or the dock shown or hidden by the link's state or the target: ${hidesLink.map((r) => r.selector)}`);
@@ -5506,9 +5533,9 @@ test("program: the File menu opens over the page but under the top, and on a pho
   // the editor and the simulator, and opened under the top stuck over a
   // scrolled phone it scrolls down clear of the top rather than hide under
   // it. Nothing sticks to the foot now, so nothing needs clearing there.
-  const zIndex = (selector) => {
+  const zIndex = (selector: string) => {
     const rule = cssRules(panelCss()).find((r) => r.selector === selector && /z-index/.test(r.body));
-    return rule && Number(/z-index:\s*(\d+)/.exec(rule.body)[1]);
+    return rule ? Number(matchOf(rule.body, /z-index:\s*(\d+)/)[1]) : NaN;
   };
   check(zIndex(".menu") >= 1 && zIndex(".menu") < zIndex(".bar"), `the menu at ${zIndex(".menu")}, the top at ${zIndex(".bar")}`);
   const margin = (mediaRules("@media (max-width: 959.98px), (max-height: 520.98px) {") || [])
@@ -5534,7 +5561,7 @@ test("program: an example, Import and Clear ask in the page before they replace 
   page.evalIn("globalThis.__confirmed = 0; globalThis.confirm = () => { __confirmed++; return true; };");
   const asked = questionsAsked(page);
   const editor = () => page.evalIn("({ loaded: __editor.loaded.length, cleared: __editor.cleared })");
-  const pick = (name) => page.fire(exampleItems(page).find((b) => b.textContent === name), "click");
+  const pick = (name: string) => page.fire(found(exampleItems(page).find((b) => b.textContent === name), `example ${name}`), "click");
 
   // An example over a program: asked, and no keeps the program.
   pick("Patrol");
@@ -5560,7 +5587,7 @@ test("program: an example, Import and Clear ask in the page before they replace 
   const fileInput = page.$("programFile");
   page.fire(page.$("programImport"), "click");
   check(fileInput.pickerOpened === 1, "the press opened the file picker");
-  const choose = async (name, text) => {
+  const choose = async (name: string, text: string) => {
     fileInput.files = [{ name, size: text.length, text: async () => text }];
     page.fire(fileInput, "change");
     await flush();
@@ -5573,7 +5600,7 @@ test("program: an example, Import and Clear ask in the page before they replace 
   await answer(page, "yes");
   check(editor().loaded === 3 && logLines(page).at(-1) === "Imported mine.json.", `imported: ${logLines(page).at(-1)}`);
   await choose("notes.txt", "not a program");
-  check(asked.length === 4 && editor().loaded === 3 && /Kept the program you had\. This file is not JSON/.test(logLines(page).at(-1)), `not JSON: ${logLines(page).at(-1)}`);
+  check(asked.length === 4 && editor().loaded === 3 && /Kept the program you had\. This file is not JSON/.test(logLines(page).at(-1) ?? ""), `not JSON: ${logLines(page).at(-1)}`);
 
   // Clear: asked, with Undo named; Escape keeps every block.
   page.fire(page.$("programClear"), "click");
@@ -5672,7 +5699,7 @@ test("program: the Program tab is marked while a program drives the rover, and o
   check(marked(), "and while the Drive tab shows");
   press(page, page.$("cw"), 1); // any press takes over
   await flush();
-  check(page.evalIn("runner.state") === "idle" && !marked() && /^Program: /.test(tab.getAttribute("title")), `unmarked once it stopped, its own title back: ${tab.getAttribute("title")}`);
+  check(page.evalIn("runner.state") === "idle" && !marked() && /^Program: /.test(attr(tab, "title")), `unmarked once it stopped, its own title back: ${attr(tab, "title")}`);
   lift(page, page.$("cw"), 1);
   if (page.evalIn("'simulator' in targets")) {
     page.evalIn("runner.run(async (api) => { await api.wait(5); }, targets.simulator);");
@@ -5684,7 +5711,7 @@ test("program: the Program tab is marked while a program drives the rover, and o
     check(page.evalIn("runner.target && runner.target.kind") === "simulator" && !marked() && previewing(), `a preview drives no rover: marked as a preview: ${tab.dataset.running} ${tab.getAttribute("title")}`);
     page.evalIn("runner.abort('done')");
     await flush();
-    check(!previewing() && !tab.dataset.running && /^Program: /.test(tab.getAttribute("title")), "unmarked once it ends");
+    check(!previewing() && !tab.dataset.running && /^Program: /.test(attr(tab, "title")), "unmarked once it ends");
     const ring = cssRules(stylesheet("program.css")).find((r) => r.selector === '.tabs [role="tab"][data-running="preview"]::after');
     check(ring && /position:\s*absolute/.test(ring.body) && /border:\s*1\.5px solid var\(--ok\)/.test(ring.body) && !/animation/.test(ring.body), `a still ring in the dot's corner: ${ring && ring.body}`);
   }
@@ -5710,7 +5737,7 @@ test("program: the simulator's word reaches the console while a preview runs, an
   await pageFrames(page, 300, sim);
   const said = lines();
   check(said.filter((l) => /^info: The preview goes on from where the last one left the simulated rover/.test(l)).length === 1, `said where: ${said}`);
-  check(said.indexOf(said.find((l) => /goes on from where/.test(l))) < said.lastIndexOf("info: Started on the simulator."), "before it starts");
+  check(said.indexOf(found(said.find((l) => /goes on from where/.test(l)), "line saying where")) < said.lastIndexOf("info: Started on the simulator."), "before it starts");
   sim.hold(CODES.MOVE_FORWARD, 255);
   sim.explore();
   await pageFrames(page, 100, sim);
@@ -5796,13 +5823,13 @@ test("program: a phone's Log shows with the first line, counts them, and opens o
   check(shut() === "false no" && /^Show/.test(toggle.title), `shut again: ${shut()}`);
   const programCss = stylesheet("program.css");
   const base = cssRules(outside(programCss, "@"));
-  const baseOf = (selector) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const baseOf = (selector: string) => base.filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/display:\s*none;/.test(baseOf(".logToggle")), "Log a phone's alone");
   const logRule = baseOf(".programLog");
   check(/flex:\s*none;/.test(logRule) && /max-height:\s*calc\(5 \* var\(--t-sm\) \* 1\.6 \+ var\(--s-1\) \+ var\(--s-2\)\);/.test(logRule) && /overflow-y:\s*auto;/.test(logRule) && /background:\s*var\(--panel\);/.test(logRule),
     `wider, the log as tall as it needs up to five lines, on the console's ground: ${logRule}`);
   const phone = blockRules(programCss, "@media (max-width: 599.98px), (max-height: 520.98px) {") || [];
-  const phoneOf = (selector) => phone.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const phoneOf = (selector: string) => phone.filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/display:\s*inline-flex;/.test(phoneOf(".logToggle:not([hidden])")), "a phone's Log, once there is a log");
   check(/display:\s*none;/.test(phoneOf('.programLog:not([data-open="yes"])')), "shut, the log takes no room");
   const open = phoneOf('.programLog[data-open="yes"]');
@@ -5816,7 +5843,7 @@ test("program: a phone's Log shows with the first line, counts them, and opens o
 // (the review's tablets 10, laptops 14). Run is the one loud control.
 test("program: the View toggle is quiet, shown or folded", () => {
   const rules = cssRules(outside(stylesheet("program.css"), "@media"));
-  const of = (selector) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const of = (selector: string) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
   check(/color:\s*var\(--readout\);/.test(of('.viewToggle[aria-pressed="true"]')) && /background:\s*var\(--raised\);/.test(of('.viewToggle[aria-pressed="true"]')), `shown: ${of('.viewToggle[aria-pressed="true"]')}`);
   check(/color:\s*var\(--dim\);/.test(of('.viewToggle[aria-pressed="false"]')), `folded: ${of('.viewToggle[aria-pressed="false"]')}`);
   const loud = cssRules(stylesheet("program.css")).filter((r) => /viewToggle/.test(r.selector) && /--chosen|--on-chosen|--live/.test(r.body));
@@ -5854,7 +5881,7 @@ test("program: the connect card is a compact row under the fan in a short view",
 test("the connect card: the verb alone and the address on a line of its own where the button would be cut", () => {
   const page = loadPage();
   const go = page.$("connectGo");
-  const card = go.parentNode;
+  const card = up(go);
   check(card.dataset.fit === "full" && go.textContent === "Connect to 192.168.0.115" && page.$("connectHost").textContent === "192.168.0.115", `wide enough: ${card.dataset.fit} ${go.textContent}`);
   // Cut short: what a browser measures of a pill too narrow for its words.
   Object.defineProperty(go, "scrollWidth", { configurable: true, get: () => (go.textContent.length > 10 ? 200 : 80) });
@@ -5891,7 +5918,7 @@ test("the connect card: the verb alone and the address on a line of its own wher
 
 // Every command the page's simulator takes from the Driver, as move names,
 // with the speed and duration of the last.
-function simCommands(page) {
+function simCommands(page: Page) {
   page.evalIn(`
     globalThis.__simTook = [];
     const simulator = targets.simulator;
@@ -5901,24 +5928,24 @@ function simCommands(page) {
       take(move, speed, duration);
     };
   `);
-  return Object.assign((from = 0) => page.evalIn("__simTook").slice(from).map((c) => NAMES[c.move]), {
+  return Object.assign((from = 0) => page.evalIn("__simTook").slice(from).map((c: { move: number }) => NAMES[c.move]), {
     count: () => page.evalIn("__simTook.length"),
     last: () => page.evalIn("__simTook[__simTook.length - 1]"),
   });
 }
-const toSimulator = (page) => page.fire(segments(page)[1], "click");
-const toRover = (page) => page.fire(segments(page)[0], "click");
+const toSimulator = (page: Page) => page.fire(segments(page)[1], "click");
+const toRover = (page: Page) => page.fire(segments(page)[0], "click");
 
 // The owner's ask (F8): "Rover or simulator should be the first option".
 test("target: one switch, the first thing in the top's first cell, for both tabs", () => {
   const page = loadPage();
   const first = page.doc.documentElement.querySelector(".cells").children[0];
-  check(first.children[0] === page.$("target"), `the first cell starts with the target: ${first.children.map((n) => n.id)}`);
-  const word = (b) => all(b).filter((n) => n.getAttribute && n.getAttribute("class") === "segWord").map((n) => n.textContent).join("");
+  check(first.children[0] === page.$("target"), `the first cell starts with the target: ${first.children.map((n: Node_) => n.id)}`);
+  const word = (b: Node_) => all(b).filter((n) => n.getAttribute && n.getAttribute("class") === "segWord").map((n) => n.textContent).join("");
   check(page.$("target").children.map(word).join(" | ") === "Rover | Simulator", `Rover | Simulator, the rover first: ${page.$("target").children.map(word)}`);
-  check(page.$("target").getAttribute("role") === "group" && /Drive and run programs on/.test(page.$("target").getAttribute("aria-label")),
+  check(attr(page.$("target"), "role") === "group" && /Drive and run programs on/.test(attr(page.$("target"), "aria-label")),
     "named for what it picks");
-  check(!all(page.$("programTab")).some((n) => n.getAttribute("class") === "segmented" && n.parentNode.getAttribute("role") === "toolbar"),
+  check(!all(page.$("programTab")).some((n) => attr(n, "class") === "segmented" && attr(up(n), "role") === "toolbar"),
     "the Program toolbar has no switch of its own");
   check(page.doc.getElementById("programTarget") === null, "the old switch is gone");
   check(page.doc.body.dataset.target === "rover", "the rover at first");
@@ -5967,7 +5994,7 @@ test("target: on the simulator the Drive tab drives it, and nothing but Stop rea
   page.fire(page.$("auto"), "click");
   check(count(ws) === 0 && state().mode === "AUTONOMOUS", `Autonomous: ${names(ws)}, ${state().mode}`);
   check(lit() === "true", "on: the simulated rover explores");
-  check(/exploring is not simulated/.test(page.$("auto").getAttribute("title")), `its title says so: ${page.$("auto").getAttribute("title")}`);
+  check(/exploring is not simulated/.test(attr(page.$("auto"), "title")), `its title says so: ${attr(page.$("auto"), "title")}`);
   page.fire(page.$("auto"), "click");
   check(count(ws) === 0 && sim().slice(-1)[0] === "STOP" && state().mode === "MANUAL" && lit() === "false",
     `off again, the rover left alone: ${names(ws)}, ${sim()}, ${state().mode}, ${lit()}`);
@@ -5985,7 +6012,7 @@ test("target: on the simulator the Drive tab drives it, and nothing but Stop rea
   check(sim().slice(-1)[0] === "STOP", "Stop with the link down");
   check(lit() === "false", "Stop turned the simulated rover's off");
   toRover(page);
-  check(/^Autonomous \(T\): on, the rover explores by itself/.test(page.$("auto").getAttribute("title")), "back on the rover, Autonomous's own title");
+  check(/^Autonomous \(T\): on, the rover explores by itself/.test(attr(page.$("auto"), "title")), "back on the rover, Autonomous's own title");
   check(lit() === "true", "and the mode the rover last reported, kept meanwhile");
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
@@ -6043,7 +6070,7 @@ test("target: a lost or stale link lets go of nothing driving the simulator", ()
   page.clock.advance(3000); // no telemetry meanwhile: the link goes stale
   ws.serverDrop();
   page.clock.advance(400);
-  check(sim().every((m) => m === "ROTATE_COUNTERCLOCKWISE") && sim.count() >= 15, `driving on: ${sim.count()} ${sim().slice(-2)}`);
+  check(sim().every((m: string) => m === "ROTATE_COUNTERCLOCKWISE") && sim.count() >= 15, `driving on: ${sim.count()} ${sim().slice(-2)}`);
   lift(page, page.$("ccw"), 1);
   check(sim().slice(-1)[0] === "STOP", "let go: STOP");
 
@@ -6057,7 +6084,7 @@ test("target: a lost or stale link lets go of nothing driving the simulator", ()
   const mark = sim.count();
   ws2.serverDrop();
   page.clock.advance(1000);
-  check(sim(mark).length >= 4 && sim(mark).every((m) => m === "MOVE_FORWARD"), `driving on: ${sim(mark)}`);
+  check(sim(mark).length >= 4 && sim(mark).every((m: string) => m === "MOVE_FORWARD"), `driving on: ${sim(mark)}`);
   s.end();
   check(sim().slice(-1)[0] === "STOP", "let go: STOP");
   check(page.errors.length === 0, `errors ${page.errors}`);
@@ -6273,10 +6300,9 @@ test("program: the editor warns each pivot that runs, under NORMAL only, and cle
       icons: { IconType: { WARNING: "warning" } },
       BlockSvg: { COLLAPSED_WARNING_ID: "TEMP_COLLAPSED_WARNING_" },
     };
-    globalThis.javascript = { Order: any };
     window.matchMedia = () => ({ matches: false, addEventListener() {} });
     byId("programWorkspace").style.setProperty = () => {};
-    globalThis.__editor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, storageKey: "test.program" });
+    globalThis.__editor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, Order: any, storageKey: "test.program" });
   `);
   const warned = () => JSON.parse(page.evalIn(`JSON.stringify(Object.fromEntries(Object.entries(__blocks).map(([k, b]) => [k, [...b.warnings.keys()].join()])))`));
   const pivots = () => page.evalIn("__editor.pivots.join('; ')");
@@ -6319,10 +6345,9 @@ test("program: the editor marks whether the program runs past its view, and the 
       addChangeListener: (fn) => { globalThis.__changed = fn; },
     }, { get: (t, key) => t[key] || any });
     const stub = { inject: () => workspace, Theme: { defineTheme: (_, theme) => theme } };
-    globalThis.javascript = { Order: any };
     window.matchMedia = () => ({ matches: false, addEventListener() {} });
     byId("programWorkspace").style.setProperty = () => {};
-    globalThis.__editor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, storageKey: "test.program" });
+    globalThis.__editor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, Order: any, storageKey: "test.program" });
   `);
   const mark = () => page.$("programWorkspace").dataset.overflow;
   check(mark() === "no", `empty: nothing past the view: ${mark()}`);
@@ -6375,13 +6400,12 @@ test("program: a loaded program is fitted again as the editor's width changes, u
     // Blockly's own resize may scroll the view itself: not the operator.
     globalThis.__nudge = 0;
     const stub = { inject: () => workspace, Theme: { defineTheme: (_, theme) => theme }, svgResize: () => { target.scrollY += __nudge; __nudge = 0; } };
-    globalThis.javascript = { Order: any };
     window.matchMedia = () => ({ matches: false, addEventListener() {} });
     byId("programWorkspace").style.setProperty = () => {};
-    globalThis.__editor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, storageKey: "test.program" });
+    globalThis.__editor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, Order: any, storageKey: "test.program" });
   `);
   const scale = () => Number(page.evalIn("__ws.scale").toFixed(3));
-  const width = (px) => {
+  const width = (px: number) => {
     page.$("programWorkspace").clientWidth = px;
     page.evalIn("__editor.resize()");
   };
@@ -6454,7 +6478,7 @@ test("target: a drive press takes the simulated rover over from a preview, and o
   check(end && end.outcome === "stopped" && /driven by hand/.test(end.reason), `ended ${JSON.stringify(end)}`);
   const state = page.evalIn("targets.simulator.state");
   check(state.move === CODES.MOVE_FORWARD && state.moving && state.held === null, `the stick's move, not the program's: ${state.move}`);
-  check(sim().every((m) => m === "MOVE_FORWARD"), `the Driver's moves alone: ${sim()}`);
+  check(sim().every((m: string) => m === "MOVE_FORWARD"), `the Driver's moves alone: ${sim()}`);
   s.end();
 
   // The same for a rotate button, which acts before it says it was pressed.
@@ -6486,8 +6510,8 @@ test("target: one view of the simulator, in one slot, held at 1x while the Drive
   const home = page.$("simSlot");
   const sim = page.evalIn("targets.simulator");
   const pick = () => view().querySelectorAll(".sim-speed-pick")[0];
-  const options = () => all(view()).filter((n) => n.tagName === "OPTION" && n.parentNode.getAttribute("class") === "sim-speed-pick");
-  const play = (rate) => {
+  const options = () => all(view()).filter((n) => n.tagName === "OPTION" && attr(up(n), "class") === "sim-speed-pick");
+  const play = (rate: number) => {
     pick().value = String(rate);
     page.fire(pick(), "change");
   };
@@ -6511,7 +6535,7 @@ test("target: one view of the simulator, in one slot, held at 1x while the Drive
   check(!why().hidden && /^Held at 1× on the Drive tab$/.test(why().textContent) && /real time/.test(why().getAttribute("title")), `the settings say why, in a line that fits, the rest in its title: ${why().textContent}`);
   const [one, two, four] = options();
   check(!one.disabled && two.disabled && four.disabled, `2x and 4x refused: ${options().map((o) => o.disabled)}`);
-  check(/real time/.test(two.getAttribute("title")) && /real time/.test(four.getAttribute("title")) && /Play at 1 times/.test(one.getAttribute("title")),
+  check(/real time/.test(attr(two, "title")) && /real time/.test(attr(four, "title")) && /Play at 1 times/.test(attr(one, "title")),
     `and say why: ${two.getAttribute("title")}`);
   check(/real time/.test(pick().getAttribute("title")), "and so does the list");
   play(4);
@@ -6520,7 +6544,7 @@ test("target: one view of the simulator, in one slot, held at 1x while the Drive
   page.fire(page.$("tabProgram"), "click");
   check(slot() === home && sim.playback === 4, `back on the Program tab, at the speed chosen there: ${sim.playback}`);
   check(view().dataset.held === "no" && why().hidden, "the list back on the bar, the line gone");
-  check(!options()[2].disabled && /Play at 4 times/.test(options()[2].getAttribute("title")), "4x offered again");
+  check(!options()[2].disabled && /Play at 4 times/.test(attr(options()[2], "title")), "4x offered again");
   page.fire(page.$("tabDrive"), "click");
   check(slot() === home && sim.playback === 1, "and held again on the Drive tab");
   // A pause left on the Program tab would freeze what the Drive tab drives,
@@ -6549,26 +6573,26 @@ const TEST_LOOKS = `
 [data-look="blueprint-dark"] { --case: #0b1a33; --live: #3fc9b8; --faint: #34507c; }`;
 const { LOOKS } = LookPicker;
 const DEFAULT_CASE = lookBlocks()[0].declared.get("--case");
-const lookRadios = (page) => page.$("lookChoice").querySelectorAll('input[name="look"]');
-const flavourSegments = (page) => page.$("flavourChoice").querySelectorAll("button");
-const checkedTheme = (page) => lookRadios(page).filter((radio) => radio.checked).map((radio) => radio.getAttribute("value")).join();
-const pressedFlavour = (page) => flavourSegments(page).filter((button) => button.getAttribute("aria-pressed") === "true").map((button) => button.textContent).join();
+const lookRadios = (page: Page) => page.$("lookChoice").querySelectorAll('input[name="look"]');
+const flavourSegments = (page: Page) => page.$("flavourChoice").querySelectorAll("button");
+const checkedTheme = (page: Page) => lookRadios(page).filter((radio) => radio.checked).map((radio) => radio.getAttribute("value")).join();
+const pressedFlavour = (page: Page) => flavourSegments(page).filter((button) => button.getAttribute("aria-pressed") === "true").map((button) => button.textContent).join();
 // As the operator picks a theme: its radio checked, the others not, and its
 // change event. A flavour: a click on its segment.
-function pickTheme(page, theme) {
+function pickTheme(page: Page, theme: string) {
   for (const radio of lookRadios(page)) radio.checked = radio.getAttribute("value") === theme;
-  page.fire(lookRadios(page).find((radio) => radio.checked), "change");
+  page.fire(found(lookRadios(page).find((radio) => radio.checked), "checked radio"), "change");
 }
-const pickFlavour = (page, flavour) => page.fire(flavourSegments(page).find((button) => button.textContent === flavour), "click");
+const pickFlavour = (page: Page, flavour: string) => page.fire(found(flavourSegments(page).find((button) => button.textContent === flavour), `segment ${flavour}`), "click");
 // A look, as the operator gets to it: its theme's tile where that differs,
 // then its flavour's segment where that does.
-function pickLook(page, id) {
-  const look = LOOKS.find((each) => each.id === id);
+function pickLook(page: Page, id: string) {
+  const look = found(LOOKS.find((each) => each.id === id), `look ${id}`);
   if (checkedTheme(page) !== look.theme.toLowerCase()) pickTheme(page, look.theme.toLowerCase());
   if (pressedFlavour(page) !== look.flavour) pickFlavour(page, look.flavour);
 }
-const worn = (page) => page.doc.documentElement.getAttribute("data-look");
-const themeColor = (page) => page.doc.querySelector('meta[name="theme-color"]').getAttribute("content");
+const worn = (page: Page) => page.doc.documentElement.getAttribute("data-look");
+const themeColor = (page: Page) => attr(found(page.doc.querySelector('meta[name="theme-color"]'), "theme-color meta"), "content");
 
 // Which looks, and in what order, is looks.test.ts's (against css/looks.css).
 test("look: each theme a Dark and a Light, each look's id its theme and flavour", () => {
@@ -6592,7 +6616,7 @@ test("look: Dark | Light and a tile per theme in the gear's popover, the look in
   check(group.getAttribute("role") === "radiogroup" && page.$(group.getAttribute("aria-labelledby")).textContent === "Theme", "a radiogroup named Theme");
   const tiles = group.children;
   check(tiles.length === 3 && tiles.every((tile) => tile.tagName === "LABEL"), `three tiles, each a label: ${tiles.length}`);
-  const words = (n) => all(n).filter((m) => m.children.length === 0).map((m) => m.textContent).join("");
+  const words = (n: Node_) => all(n).filter((m) => m.children.length === 0).map((m) => m.textContent).join("");
   check(tiles.map(words).join() === "Console,Field,Blueprint", `names ${tiles.map(words)}`);
   tiles.forEach((tile, i) => {
     const theme = ["console", "field", "blueprint"][i];
@@ -6600,7 +6624,7 @@ test("look: Dark | Light and a tile per theme in the gear's popover, the look in
     check(radio && radio.getAttribute("type") === "radio" && radio.getAttribute("name") === "look" && radio.getAttribute("value") === theme, `tile ${i}: a radio for ${theme}`);
     const swatches = tile.querySelectorAll(".lookSwatch");
     check(swatches.length === 1 && swatches[0].getAttribute("data-look") === `${theme}-dark`, `tile ${i}: previewed in ${theme}-dark's own tokens`);
-    check(swatches[0] && swatches[0].parentNode.getAttribute("aria-hidden") === "true", `tile ${i}: the preview is for the eye`);
+    check(swatches[0] && attr(up(swatches[0]), "aria-hidden") === "true", `tile ${i}: the preview is for the eye`);
   });
   check(checkedTheme(page) === "console", `the default checked: ${checkedTheme(page)}`);
   check(worn(page) === "console-dark", `html wears ${worn(page)}`);
@@ -6618,7 +6642,7 @@ test("look: Dark | Light as wide as its words, and a touch screen's Options leav
   check(flavours.some((r) => r.selector === ".options .flavours" && /align-self:\s*flex-start/.test(r.body)), `as wide as its words: ${flavours.map((r) => `${r.selector}{${r.body}}`)}`);
   check(!flavours.some((r) => /(^|[\s;{])(width|flex|flex-grow)\s*:/.test(r.body)), `nothing stretches it: ${flavours.map((r) => r.body)}`);
 
-  const touch = blockRules(panelCss(), "@media (hover: none) and (pointer: coarse) {");
+  const touch = found(blockRules(panelCss(), "@media (hover: none) and (pointer: coarse) {"), "the touch rules");
   const gone = touch.filter((r) => /display:\s*none/.test(r.body)).flatMap((r) => r.selector.split(/\s*,\s*/));
   check(["#keysLabel", "#keyList", ".keysNote"].every((s) => gone.includes(s)), `the keys left out: ${gone}`);
   check(gone.every((s) => ["#keysLabel", "#keyList", ".keysNote"].includes(s)), `nothing else left out: ${gone}`);
@@ -6626,7 +6650,7 @@ test("look: Dark | Light as wide as its words, and a touch screen's Options leav
   // the firmware update.
   const page = loadPage();
   const kids = page.$("optionsPanel").children.map((n) => n.id || (n.getAttribute("class") || ""));
-  const at = (id) => kids.indexOf(id);
+  const at = (id: string) => kids.indexOf(id);
   check(at("lookChoice") < at("keysLabel") && at("keysLabel") + 1 === at("keyList") && at("keyList") + 1 === at("keysNote") && at("keysNote") + 1 === at("firmwareLabel"), `the Keys section, whole: ${kids}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
@@ -6683,7 +6707,7 @@ test("look: the chosen block category is ringed in the ink, not tinted in its co
 
 test("look: what else marks the chosen chip is drawn in its ink, not in blue or green", () => {
   // Blue on the chip fell to 1.9:1 (Blueprint Dark), green to under 3:1.
-  const rule = (file, selector) => (cssRules(stylesheet(file)).find((r) => r.selector === selector) || {}).body || "";
+  const rule = (file: string, selector: string) => (cssRules(stylesheet(file)).find((r) => r.selector === selector) || {}).body || "";
   const pending = rule("panel.css", '.segmented button[aria-pressed="true"][data-pending="yes"]');
   check(/(^|[^-])color:\s*var\(--on-chosen\)/.test(pending) && /outline-color:\s*var\(--on-chosen\)/.test(pending),
     `a chosen scheme also asked for: its word and frame in --on-chosen: ${pending}`);
@@ -6704,7 +6728,7 @@ test("look: what else marks the chosen chip is drawn in its ink, not in blue or 
 });
 
 test("look: a disabled Run keeps the edge its filled state drops", () => {
-  const rule = (selector) => (cssRules(stylesheet("program.css")).find((r) => r.selector === selector) || {}).body || "";
+  const rule = (selector: string) => (cssRules(stylesheet("program.css")).find((r) => r.selector === selector) || {}).body || "";
   check(/border-color:\s*transparent/.test(rule(".programBar .run")), "Run, filled, drops its edge");
   check(/border-color:\s*var\(--edge\)/.test(rule(".programBar .run:disabled")), "disabled, unfilled, it is edged as every other control");
 });
@@ -6743,7 +6767,7 @@ test("look: the link chip keeps its lamp's colour at every width, a link that we
   // There the chip takes the rest of its cell, its word the room left,
   // said only where it fits whole (app.ts, data-word): a lamp and a caret
   // alone left the cell's last 90 px bare (the reviewers' round 2).
-  const bodyOf = (selector) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const bodyOf = (selector: string) => rules.filter((r) => r.selector === selector).map((r) => r.body).join("");
   const lampChip = bodyOf('.drives[data-fit="lamp"] .linkChip');
   const lampWord = bodyOf('.drives[data-fit="lamp"] .chipWord');
   const cut = bodyOf('.linkChip[data-word="cut"] .chipSay');
@@ -6793,7 +6817,7 @@ test("look: Stop's square fills its glyph", () => {
   const glyph = cssRules(outside(panelCss(), "@media")).find((r) => r.selector === "#stop .icon");
   const px = glyph && /width:\s*var\(--glyph\);/.test(glyph.body) ? 16 : NaN;
   const side = rect ? (Number(rect.getAttribute("width")) / box) * px : NaN;
-  check(side >= 14 && side <= 16 && rect.getAttribute("width") === rect.getAttribute("height"), `a square of ${side} px`);
+  check(side >= 14 && side <= 16 && rect && rect.getAttribute("width") === rect.getAttribute("height"), `a square of ${side} px`);
 });
 
 test("look: the chosen segment's word stays on its chip, the only ground its ink reads on, at the narrowest layouts", () => {
@@ -6889,7 +6913,8 @@ test("look: a remembered look is on <html> from the start; an unknown one, or st
   check(page.joyParameters.internalFillColor === "#3fc9b8", `the knob in its --live: ${page.joyParameters.internalFillColor}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 
-  for (const options of [{ stored: { "rover.look": "neon" } }, { stored: { "rover.look": "" } }, { storage: "throws" }, { storage: "null" }]) {
+  const fallbacks: PageOptions[] = [{ stored: { "rover.look": "neon" } }, { stored: { "rover.look": "" } }, { storage: "throws" }, { storage: "null" }];
+  for (const options of fallbacks) {
     const fallback = loadPage(options);
     check(worn(fallback) === "console-dark", `${JSON.stringify(options)}: wears ${worn(fallback)}`);
     check(checkedTheme(fallback) === "console" && pressedFlavour(fallback) === "Dark", `${JSON.stringify(options)}: shows ${checkedTheme(fallback)}, ${pressedFlavour(fallback)}`);
@@ -6932,11 +6957,11 @@ test("look: the gear opens a popover that Escape and a press outside close, and 
   check(menuRule && /position:\s*absolute;/.test(menuRule.body) && /z-index:\s*1;/.test(menuRule.body), `a .menu stacks its own fades: ${menuRule && menuRule.body}`);
   // The last thing in the top's second cell, beside Stop: the hand that
   // reaches for the gear lands, at worst, on Stop.
-  const holder = gear.parentNode;
-  const cell = holder.parentNode;
+  const holder = up(gear);
+  const cell = up(holder);
   check(/\bhands\b/.test(cell.getAttribute("class") || "") && cell.children.at(-1) === holder && cell.children.at(-2) === page.$("stop"),
     `at the end of the second cell, after Stop: ${cell.children.map((n) => n.id || n.getAttribute("class"))}`);
-  const key = (target, k) => page.fire(target, "keydown", { key: k });
+  const key = (target: Node_, k: string) => page.fire(target, "keydown", { key: k });
 
   page.fire(gear, "click");
   check(!panel.hidden && gear.getAttribute("aria-expanded") === "true", "the gear opens it");
@@ -6980,7 +7005,7 @@ test("look: Options hangs from the top below the cells, never runs off the scree
   // the page and the sticks with it; at 844 x 390 its Firmware section was
   // past the foot with nothing to say so (the critic's round 2).
   const base = cssRules(outside(panelCss(), "@media"));
-  const rule = (selector) => base.filter((r) => r.selector.replace(/\s+/g, " ") === selector).map((r) => r.body).join("");
+  const rule = (selector: string) => base.filter((r) => r.selector.replace(/\s+/g, " ") === selector).map((r) => r.body).join("");
   check(/position:\s*static;/.test(rule(".hands > .menuHolder")), `the gear's holder not positioned: the popover hangs from the cells: ${rule(".hands > .menuHolder")}`);
   check(/position:\s*sticky;/.test(rule(".bar")) && /position:\s*relative;/.test(rule(".cells")), "the cells are what it hangs from, in the top stuck to the screen");
   const below = /max-height:\s*calc\(100 \* var\(--svh\) - 100% - var\(--shell-top\) - 6px - var\(--s-2\) - env\(safe-area-inset-bottom, 0px\)\);/;
@@ -7208,7 +7233,7 @@ test("look: each tile's radio stays in the focus order, and its preview shows th
   const rules = cssRules(panelCss());
   const radio = rules.filter((rule) => rule.selector.split(",").some((s) => /\.lookTile input$/.test(s.trim())));
   check(radio.length > 0 && radio.every((rule) => !/\bdisplay:\s*none|\bvisibility:\s*hidden/.test(rule.body)), `hidden from the keyboard: ${radio.map((rule) => rule.body)}`);
-  const shows = (state, property) => rules.some((rule) => rule.selector === `.lookTile input:${state} ~ .lookPreview` && new RegExp(`\\b${property}:[^;]*var\\(--live\\)`).test(rule.body));
+  const shows = (state: string, property: string) => rules.some((rule) => rule.selector === `.lookTile input:${state} ~ .lookPreview` && new RegExp(`\\b${property}:[^;]*var\\(--live\\)`).test(rule.body));
   check(shows("focus-visible", "outline") && shows("checked", "border-color"), "the preview shows the focus and the check");
 });
 
@@ -7221,10 +7246,9 @@ test("look: the block editor is built in the look in force, and takes a new one"
     const any = new Proxy(function () {}, { get: () => any, apply: () => any, construct: () => any });
     const workspace = new Proxy({}, { get: (_, key) => (key === "setTheme" ? (theme) => __themes.push(theme.componentStyles.workspaceBackgroundColour) : any) });
     const stub = { inject: (_, { theme }) => (__themes.push(theme && theme.componentStyles.workspaceBackgroundColour), workspace), Theme: { defineTheme: (_, theme) => theme } };
-    globalThis.javascript = { Order: any };
     window.matchMedia = () => ({ matches: false, addEventListener() {} });
     byId("programWorkspace").style.setProperty = () => {};
-    globalThis.__blockEditor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, storageKey: "test.program" });
+    globalThis.__blockEditor = new BlockEditor(byId("programWorkspace"), { Blockly: new Proxy(stub, { get: (t, key) => t[key] || any }), generator: any, Order: any, storageKey: "test.program" });
   `);
   check(page.evalIn("__themes.join()") === "#0b1a33", `built in ${page.evalIn("__themes.join()")}`);
   page.evalIn('document.documentElement.setAttribute("data-look", "console-light"); __blockEditor.restyle();');
@@ -7252,7 +7276,7 @@ test("every part's on...(fn) returns a function that unsubscribes fn", () => {
     lookPicker.onChange(() => {}), link.onOta(() => {}), firmwareUpdate.onStart(() => {}),
     targets.rover.onTelemetry(() => {}), targets.rover.onLost(() => {}),
   ].map((unsubscribe) => typeof unsubscribe)`);
-  check(kinds.every((kind) => kind === "function"), `returned ${kinds}`);
+  check(kinds.every((kind: string) => kind === "function"), `returned ${kinds}`);
   const ws = connectOpen(page);
   page.evalIn(`
     globalThis.__frames = 0;

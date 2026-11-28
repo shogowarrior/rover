@@ -18,7 +18,7 @@ test("the families are named as the vectors name them", () => {
   const { FAMILY_TRANSLATE, FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, FAMILIES } = mecanum;
   assert.deepEqual([FAMILY_TRANSLATE, FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS], ["TRANSLATE", "PIVOT", "PIVOT_SIDEWAYS"]);
   assert.deepEqual([...FAMILIES], ["TRANSLATE", "PIVOT", "PIVOT_SIDEWAYS"]);
-  const used = new Set(VECTORS.cases.map((c) => c.family));
+  const used = new Set(VECTORS.cases.map((c: { family: string }) => c.family));
   assert.deepEqual([...used].sort(), [...FAMILIES].sort(), "the vectors cover every family, and no other");
 });
 
@@ -38,7 +38,8 @@ test("a pivot family always picks from its own four moves, by quadrant", () => {
     PIVOT: ["PIVOT_RIGHT_FORWARD", "PIVOT_LEFT_FORWARD", "PIVOT_RIGHT_BACKWARD", "PIVOT_LEFT_BACKWARD"],
     PIVOT_SIDEWAYS: ["PIVOT_SIDEWAYS_FORWARD_RIGHT", "PIVOT_SIDEWAYS_FORWARD_LEFT", "PIVOT_SIDEWAYS_BACKWARD_RIGHT", "PIVOT_SIDEWAYS_BACKWARD_LEFT"],
   };
-  for (const [family, [rf, lf, rb, lb]] of Object.entries(families)) {
+  for (const [name, [rf, lf, rb, lb]] of Object.entries(families)) {
+    const family = name as mecanum.Family;
     for (let x = -100; x <= 100; x += 5) {
       for (let yUp = -100; yUp <= 100; yUp += 5) {
         const want = yUp >= 0 ? (x >= 0 ? rf : lf) : (x >= 0 ? rb : lb);
@@ -60,7 +61,8 @@ test("MOTIONS lists all eighteen motions once, in code order, named as the firmw
   }
   assert.equal(new Set(MOTIONS.map((m) => m.label)).size, 18, "labels are distinct");
   assert.equal(new Set(MOTIONS.map((m) => m.glyph)).size, 18, "glyphs are distinct");
-  for (const notMotion of [CODES.STOP, CODES.RESUME_AUTONOMOUS, 20, -1, "1", undefined]) {
+  // Deliberately the wrong type: a string and undefined, to see motionFor() cope.
+  for (const notMotion of [CODES.STOP, CODES.RESUME_AUTONOMOUS, 20, -1, "1", undefined] as unknown as number[]) {
     assert.equal(motionFor(notMotion), undefined, `motionFor(${notMotion})`);
   }
 });

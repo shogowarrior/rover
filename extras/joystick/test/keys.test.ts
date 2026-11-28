@@ -7,61 +7,63 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { afterAll, test as vitestTest } from "vitest";
-import { loadPage, all, connectOpen } from "./fake-dom.ts";
+import { loadPage, all, connectOpen, type Page, type FakeSocket, type Node_, type PageOptions } from "./fake-dom.ts";
 import { CODES, NAMES, REPO, telemetry } from "./firmware.ts";
 
-let failed = null; // the running test's failed checks
+let failed: string[] | null = null; // the running test's failed checks
 let passes = 0;
-function check(cond, what) {
+function check(cond: unknown, what: string) {
   if (cond) passes++;
-  else failed.push(what);
+  else failed!.push(what);
 }
-function test(name, fn) {
+function test(name: string, fn: () => void | Promise<void>) {
   vitestTest(name, async () => {
-    failed = [];
+    const mine: string[] = [];
+    failed = mine;
     await fn();
-    assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
+    assert.deepEqual(mine, [], `${mine.length} check(s) failed:\n  ${mine.join("\n  ")}`);
   });
 }
 afterAll(() => console.log(`keys.test.ts: ${passes} checks passed`));
 
 /* --- helpers ------------------------------------------------------------- */
 
-function connected(frame = telemetry({ mode: "MANUAL" }), options) {
+function connected(frame: unknown = telemetry({ mode: "MANUAL" }), options?: PageOptions) {
   const page = loadPage(options);
   const ws = connectOpen(page);
   ws.serverMsg(frame);
   return { page, ws };
 }
-const names = (ws, from = 0) => ws.moves().slice(from).map((m) => NAMES[m.move]);
-const count = (ws) => ws.sent.length;
+const names = (ws: FakeSocket, from = 0) => ws.moves().slice(from).map((m) => NAMES[m.move]);
+const count = (ws: FakeSocket) => ws.sent.length;
 
 // A key going down, or up, at what has the focus (the body unless a test
 // focuses something), as a browser fires it. Returns the event, to read
 // whether the page cancelled it.
-function down(page, key, extra = {}) {
+type KeyExtra = { target?: Node_; [property: string]: unknown };
+function down(page: Page, key: string, extra: KeyExtra = {}) {
   return page.fire(extra.target || page.doc.activeElement, "keydown", { key, repeat: false, ...extra });
 }
-function up(page, key, extra = {}) {
+function up(page: Page, key: string, extra: KeyExtra = {}) {
   return page.fire(extra.target || page.doc.activeElement, "keyup", { key, ...extra });
 }
-const tap = (page, key, extra) => { down(page, key, extra); up(page, key, extra); };
+const tap = (page: Page, key: string, extra?: KeyExtra) => { down(page, key, extra); up(page, key, extra); };
 
 // Focus an element as a browser would, and make it the target of keys.
-function focus(page, element) {
+function focus(page: Page, element: Node_) {
   element.focus();
   return page.doc.activeElement === element;
 }
 // The address and Connect live in the link chip's popover, so a press on the
 // chip comes first, as it does for the operator.
-function openLink(page) {
+function openLink(page: Page) {
   if (page.$("linkPanel").hidden) page.fire(page.$("linkChip"), "click");
   return !page.$("linkPanel").hidden;
 }
 
-const toSimulator = (page) => page.fire(page.$("target").children[1], "click");
-const toProgram = (page) => page.fire(page.$("tabProgram"), "click");
-const toDrive = (page) => page.fire(page.$("tabDrive"), "click");
+const toSimulator = (page: Page) => page.fire(page.$("target").children[1], "click");
+const toProgram = (page: Page) => page.fire(page.$("tabProgram"), "click");
+const toDrive = (page: Page) => page.fire(page.$("tabDrive"), "click");
 
 // drive.py's KEYS, as {key: move name}, read from the file itself.
 function drivePyKeys() {
@@ -181,7 +183,7 @@ test("keys: the rotate button or key pressed last wins, and letting go hands bac
 
   // A key wins over a held stick, which drives again when the key is let go.
   const c = page.canvas;
-  const touch = (dx, dy) => ({ identifier: 0, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
+  const touch = (dx: number, dy: number) => ({ identifier: 0, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
   page.fire(c, "touchstart", { targetTouches: [touch(0, 0)], changedTouches: [touch(0, 0)] });
   page.fire(c, "touchmove", { targetTouches: [touch(0, -80)], changedTouches: [touch(0, -80)] });
   down(page, "s");
@@ -283,7 +285,7 @@ test("keys: - and + step the speed as drive.py does, and a held key follows", ()
 
 test("keys: a keydown is not the panel's where the focus has keys of its own", () => {
   const { page, ws } = connected(telemetry());
-  const tryAll = (what) => {
+  const tryAll = (what: string) => {
     const from = count(ws);
     const speed = page.$("speed").value;
     const events = ["w", " ", "t", "+"].map((key) => [down(page, key), up(page, key)]);
@@ -305,7 +307,7 @@ test("keys: a keydown is not the panel's where the focus has keys of its own", (
   const more = page.$("simMore");
   check(more && more.getAttribute("data-keys") === "own", "the simulator's settings keep their keys");
   page.fire(page.doc.documentElement.querySelector(".sim-settings"), "click");
-  const toggle = more.querySelector("button");
+  const toggle = more.querySelector("button")!;
   check(focus(page, toggle), "a setting took the focus");
   tryAll("the simulator's settings");
   page.fire(page.doc.documentElement.querySelector(".sim-settings"), "click");
@@ -406,10 +408,10 @@ test("keys: the slider, the tabs and the simulator's rover leave the drive keys 
   const q = down(page, "q");
   up(page, "q");
   check(q.defaultPrevented && page.evalIn("targets.simulator.state.pose.heading") !== heading, "Q turned the simulator's rover");
-  check(page.evalIn("__took").length === 0, `Q drove: ${page.evalIn("__took").map((m) => NAMES[m])}`);
+  check(page.evalIn("__took").length === 0, `Q drove: ${page.evalIn("__took").map((m: number) => NAMES[m])}`);
   down(page, "w");
   up(page, "w");
-  check(page.evalIn("__took").map((m) => NAMES[m]).join() === "MOVE_FORWARD,STOP", `W drove the simulator: ${page.evalIn("__took").map((m) => NAMES[m])}`);
+  check(page.evalIn("__took").map((m: number) => NAMES[m]).join() === "MOVE_FORWARD,STOP", `W drove the simulator: ${page.evalIn("__took").map((m: number) => NAMES[m])}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -598,8 +600,8 @@ test("keys: holdKey() takes a key's name and a motion code, and a key held twice
   page.evalIn("driver.releaseKey('w')");
   page.clock.advance(1000);
   check(names(ws).join() === "MOVE_FORWARD,STOP", `one release lets go: ${names(ws)}`);
-  let threw = null;
-  try { page.evalIn("driver.holdKey(undefined, MOVE_FORWARD)"); } catch (err) { threw = err; }
+  let threw: Error | null = null;
+  try { page.evalIn("driver.holdKey(undefined, MOVE_FORWARD)"); } catch (err) { threw = err as Error; }
   check(threw && threw.name === "TypeError", `holdKey with no name: ${threw}`);
   // A release with no name lets go of no rotate button.
   page.fire(page.$("cw"), "pointerdown", { pointerId: 1, button: 0 });
@@ -607,8 +609,8 @@ test("keys: holdKey() takes a key's name and a motion code, and a key held twice
   check(page.$("cw").dataset.held === "yes" && names(ws).slice(-1)[0] === "ROTATE_CLOCKWISE", `the rotate button: ${names(ws)}`);
   page.fire(page.$("cw"), "pointerup", { pointerId: 1, button: 0 });
   for (const move of [0, 19, 20, "1", null]) {
-    let threw = null;
-    try { page.evalIn(`driver.holdKey("w", ${JSON.stringify(move)})`); } catch (err) { threw = err; }
+    let threw: Error | null = null;
+    try { page.evalIn(`driver.holdKey("w", ${JSON.stringify(move)})`); } catch (err) { threw = err as Error; }
     check(threw && threw.name === "RangeError", `holdKey with ${JSON.stringify(move)}: ${threw}`);
   }
 });

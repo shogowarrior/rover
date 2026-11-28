@@ -129,7 +129,8 @@ if [ "$protocol" = yes ]; then
   printf '%s\n' "$out"
 fi
 
-# The panel's harness (Vitest) runs the real page, built by Vite, against a
+# The panel's type check, then its harness (Vitest), which runs the real
+# page, built by Vite, against a
 # fake DOM; a failed check prints its message under the test's name. Stack
 # frames are dropped: the messages already say what differed. The tests need
 # the panel's packages, which npm ci installs from its lockfile.
@@ -140,6 +141,10 @@ if [ "$panel" = yes ]; then
     echo "node_modules. Run npm ci there." >&2
     exit 2
   fi
+  # Strict types first, the panel's and the tests' (about six seconds): the
+  # tests build the page without checking them.
+  out=$(cd extras/joystick && npx --no-install tsc --noEmit 2>&1 && npx --no-install tsc --noEmit -p test 2>&1) ||
+    fail "Panel type check (npm run typecheck in extras/joystick) FAILED" "$out" 'error TS'
   out=$(cd extras/joystick && npx --no-install vitest run 2>&1) ||
     fail "Panel tests (npm test in extras/joystick) FAILED" \
       "$(printf '%s\n' "$out" | grep -vE '^[[:space:]]*(at |❯ .*:[0-9]+:[0-9]+$)')" \

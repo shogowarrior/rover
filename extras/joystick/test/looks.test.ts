@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
 import { PANEL_ROOT } from "./fake-dom.ts";
-import { stylesheet, cssRules, lookBlocks, tokensOf } from "./css.ts";
+import { stylesheet, cssRules, lookBlocks, tokensOf, type LookBlock } from "./css.ts";
 import { RoverBlocks } from "../src/blocks.ts";
 import { LookPicker } from "../src/look.ts";
 
@@ -29,7 +29,7 @@ const MARK = 3; // WCAG 1.4.11: a mark, or a control's edge, that carries meanin
 const QUIET = 1.1;
 // Field is the look for glare or a bright room, and holds more wherever these
 // are drawn: its ink at 7:1 (WCAG 1.4.6) and its rules strong.
-const FIELD = { "--readout": 7, "--dim": 7, "--rule": 3 };
+const FIELD: Record<string, number> = { "--readout": 7, "--dim": 7, "--rule": 3 };
 
 // Where the panel paints text or a meaningful mark in a token, and on what:
 // [foreground, backgrounds, minimum contrast, where]. "--a over --b" is the
@@ -45,7 +45,7 @@ const FIELD = { "--readout": 7, "--dim": 7, "--rule": 3 };
 // room's floor (--raised); a hovered, pressed or open one, and the Autonomous switch's
 // track (--raised-hi); the chosen segment (--chosen). A tinted chip, badge
 // or button replaces its fill with the tint.
-const AUDIT = [
+const AUDIT: [string, string[], number, string][] = [
   ["--readout", ["--case", "--panel", "--raised", "--raised-hi", "--faint", "--glow over --panel", "--warn-soft over --case", "--warn-soft over --panel"], TEXT,
     "the page's text, the readouts, the chosen block category's ring, buttons, menus, the keys' caps, the open tab and the link chip while all is well, the Autonomous switch's word, Blockly's toolbox and flyout, a hovered flyout button, the fault in the scan's card, the rover's alert in the link's popover"],
   ["--dim", ["--case", "--panel", "--raised", "--raised-hi", "--glow over --panel", "--warn-soft over --panel"], TEXT,
@@ -101,16 +101,21 @@ const AUDIT = [
   ["--sim-grid-major", ["--raised"], QUIET, "the room's grid, every metre"],
 ];
 
+// [r, g, b, alpha]; a function that reads only the channels takes one with more.
+type Rgba = [number, number, number, number];
+type Colour = readonly [number, number, number, ...number[]];
+
 /* --- reading the looks --------------------------------------------------- */
 
 
 // [r, g, b, alpha], from the forms looks.css writes: #rgb, #rrggbb and
 // rgb(r g b / alpha). Anything else fails by name rather than be guessed at.
-function rgba(value, what) {
+function rgba(value: string, what: string): Rgba {
   const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
   if (hex) {
-    const digits = hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join("") : hex[1];
-    return [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16)).concat(1);
+    const hexDigits = hex[1]!;
+    const digits = hexDigits.length === 3 ? [...hexDigits].map((c) => c + c).join("") : hexDigits;
+    return [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16)).concat(1) as Rgba;
   }
   const rgb = value.match(/^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*(?:\/\s*([\d.]+))?\s*\)$/);
   if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])];
@@ -118,45 +123,45 @@ function rgba(value, what) {
 }
 
 // A token's colour in a look, through any var() it is an alias for.
-function colour(look, token) {
+function colour(look: LookBlock, token: string): Rgba {
   const value = look.declared.get(token);
   assert.ok(value !== undefined, `${look.id} declares no ${token}`);
   const alias = value.match(/^var\((--[\w-]+)\)$/);
-  return alias ? colour(look, alias[1]) : rgba(value, `${look.id}'s ${token}`);
+  return alias ? colour(look, alias[1]!) : rgba(value, `${look.id}'s ${token}`);
 }
 
 // top drawn on an opaque under, at its own alpha times opacity.
-function over(top, under, opacity = 1) {
+function over(top: Rgba, under: Rgba, opacity = 1): Rgba {
   const alpha = top[3] * opacity;
-  return [0, 1, 2].map((i) => top[i] * alpha + under[i] * (1 - alpha)).concat(1);
+  return [0, 1, 2].map((i) => top[i]! * alpha + under[i]! * (1 - alpha)).concat(1) as Rgba;
 }
 
 // "--a toward --b by t": two opaque colours mixed, as a gradient between
 // them is drawn t of the way along. Anything else is a token's colour.
-function paint(look, spec) {
+function paint(look: LookBlock, spec: string): Rgba {
   const mix = spec.match(/^(--[\w-]+) toward (--[\w-]+) by ([\d.]+)$/);
   if (!mix) return colour(look, spec);
-  const [from, to] = [colour(look, mix[1]), colour(look, mix[2])];
+  const [from, to] = [colour(look, mix[1]!), colour(look, mix[2]!)];
   assert.ok(from[3] === 1 && to[3] === 1, `${look.id}: ${spec} mixes a tint`);
-  return [0, 1, 2].map((i) => from[i] + (to[i] - from[i]) * Number(mix[3])).concat(1);
+  return [0, 1, 2].map((i) => from[i]! + (to[i]! - from[i]!) * Number(mix[3])).concat(1) as Rgba;
 }
 
 // "--a over --b": each tint laid on the opaque surface under it.
-function surface(look, spec) {
+function surface(look: LookBlock, spec: string): Rgba {
   const layers = spec.split(" over ").map((layer) => paint(look, layer));
-  const ground = layers.pop();
+  const ground = layers.pop()!;
   assert.equal(ground[3], 1, `${look.id}: ${spec} does not end on an opaque surface`);
   return layers.reduceRight((under, top) => over(top, under), ground);
 }
 
 // WCAG 2.x relative luminance, and the contrast ratio of two colours.
-function luminance([r, g, b]) {
-  const linear = (c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+function luminance([r, g, b]: Colour): number {
+  const linear = (c: number) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
-function contrast(a, b) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+function contrast(a: Colour, b: Colour): number {
+  const [hi = 0, lo = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
 
@@ -235,7 +240,7 @@ test("every token the stylesheets and scripts read is declared", () => {
 // (blocks.ts), which Blockly takes as plain values.
 test("no stylesheet but looks.css writes a colour of its own", () => {
   const literal = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|gr[ae]y)(?![\w-])/gi;
-  const found = [];
+  const found: string[] = [];
   for (const file of fs.readdirSync(path.join(PANEL_ROOT, "css")).filter((name) => name.endsWith(".css") && name !== "looks.css")) {
     for (const { selector, body } of cssRules(stylesheet(file))) {
       for (const [colour] of body.matchAll(literal)) found.push(`${colour} in css/${file}'s ${selector}`);
@@ -262,7 +267,7 @@ test("no other stylesheet declares a look's token", () => {
 test("a dark look turns light art light, a light look leaves it, and Blockly's icons take it", () => {
   for (const look of lookBlocks()) {
     const art = look.declared.get("--light-art");
-    assert.ok(look.id.endsWith("-light") ? art === "none" : /^invert\(1\)/.test(art), `${look.id}'s --light-art is ${art}`);
+    assert.ok((look.id ?? "").endsWith("-light") ? art === "none" : /^invert\(1\)/.test(art ?? ""), `${look.id}'s --light-art is ${art}`);
   }
   const icons = cssRules(stylesheet("program.css")).filter((rule) => /\.blockly(Zoom|Trash) > image$/m.test(rule.selector));
   assert.ok(icons.length > 0 && icons.every((rule) => /filter:\s*var\(--light-art\)/.test(rule.body)), "program.css filters the icons by --light-art");
@@ -287,14 +292,14 @@ test("index.html's theme-color is the default look's --case", () => {
   const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const meta = html.match(/<meta name="theme-color" content="([^"]+)">/);
   assert.ok(meta, "index.html has a theme-color");
-  assert.equal(meta[1].toLowerCase(), lookBlocks()[0].declared.get("--case").toLowerCase());
+  assert.equal(meta[1]!.toLowerCase(), lookBlocks()[0]!.declared.get("--case")!.toLowerCase());
 });
 
 // The browser draws its own parts (a select's list, scrollbars, the
 // caret) dark or light by color-scheme.
 test("every look's color-scheme is its flavour", () => {
   for (const look of lookBlocks()) {
-    assert.equal(look.declared.get("color-scheme"), look.id.split("-").pop(), `${look.id}'s color-scheme`);
+    assert.equal(look.declared.get("color-scheme"), look.id!.split("-").pop(), `${look.id}'s color-scheme`);
   }
 });
 
@@ -303,20 +308,20 @@ test("every look's color-scheme is its flavour", () => {
 // #4db8a8, was 171), and a faint green over a blue ground mixes to one, so
 // each green is checked as it is drawn, on what it is drawn on. A grey has
 // no hue to speak of.
-function hueOf([r, g, b]) {
+function hueOf([r, g, b]: Colour): number | null {
   const max = Math.max(r, g, b);
   const chroma = max - Math.min(r, g, b);
   if (chroma < 12) return null;
   const h = max === r ? ((g - b) / chroma) % 6 : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4;
   return (h * 60 + 360) % 360;
 }
-const teal = (rgb) => {
+const teal = (rgb: Colour) => {
   const h = hueOf(rgb);
   return h !== null && h >= 155 && h <= 200;
 };
 
 test("no look draws a teal: its green, its tints and a clear way's body, as drawn", () => {
-  const found = [];
+  const found: string[] = [];
   for (const look of lookBlocks()) {
     const drawn = {
       "--ok on --panel": surface(look, "--ok"),
@@ -331,7 +336,7 @@ test("no look draws a teal: its green, its tints and a clear way's body, as draw
       "--ok-body at 0.5 over --raised": over(paint(look, "--ok-body"), surface(look, "--raised"), 0.5),
     };
     for (const [what, rgb] of Object.entries(drawn)) {
-      if (teal(rgb)) found.push(`${look.id}: ${what} at ${Math.round(hueOf(rgb))} degrees`);
+      if (teal(rgb)) found.push(`${look.id}: ${what} at ${Math.round(hueOf(rgb)!)} degrees`);
     }
   }
   for (const [category, value] of Object.entries(RoverBlocks.PALETTE)) {
@@ -348,7 +353,7 @@ test("no look draws a teal: its green, its tints and a clear way's body, as draw
 // and not tinted, and a link that goes greys the scan's clear ways
 // (panel.test.ts).
 test("no stylesheet fades a colour out over a ground it cannot know", () => {
-  const found = [];
+  const found: string[] = [];
   for (const file of fs.readdirSync(path.join(PANEL_ROOT, "css")).filter((name) => name.endsWith(".css") && name !== "looks.css")) {
     const css = stylesheet(file);
     for (const { selector, body } of cssRules(css)) {
@@ -365,27 +370,27 @@ test("no stylesheet fades a colour out over a ground it cannot know", () => {
 // Colour difference as the eye sees it: sRGB to CIELAB (D65), then
 // CIEDE2000, and Machado, Oliveira and Fernandes's (2009) simulation of
 // protanopia and deuteranopia at full severity, in linear RGB.
-const CVD = {
+const CVD: Record<string, number[][] | null> = {
   normal: null,
   protanopia: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
   deuteranopia: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
 };
-function labSeen([r, g, b], matrix) {
-  const toLinear = (c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+function labSeen([r, g, b]: Colour, matrix: number[][] | null): number[] {
+  const toLinear = (c: number) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
   let rgb = [r, g, b].map(toLinear);
-  if (matrix) rgb = matrix.map((row) => Math.min(1, Math.max(0, row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])));
+  if (matrix) rgb = matrix.map((row) => Math.min(1, Math.max(0, row[0]! * rgb[0]! + row[1]! * rgb[1]! + row[2]! * rgb[2]!)));
   const [lr, lg, lb] = rgb;
   const xyz = [(0.4124 * lr + 0.3576 * lg + 0.1805 * lb) / 0.95047, 0.2126 * lr + 0.7152 * lg + 0.0722 * lb, (0.0193 * lr + 0.1192 * lg + 0.9505 * lb) / 1.08883];
   const [fx, fy, fz] = xyz.map((t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116));
   return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
 }
-function ciede2000([L1, a1, b1], [L2, a2, b2]) {
+function ciede2000([L1, a1, b1]: number[], [L2, a2, b2]: number[]): number {
   const rad = Math.PI / 180;
   const meanC = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2;
   const G = 0.5 * (1 - Math.sqrt(meanC ** 7 / (meanC ** 7 + 25 ** 7)));
   const [a1p, a2p] = [(1 + G) * a1, (1 + G) * a2];
   const [C1, C2] = [Math.hypot(a1p, b1), Math.hypot(a2p, b2)];
-  const hue = (b, a) => ((Math.atan2(b, a) / rad) % 360 + 360) % 360;
+  const hue = (b: number, a: number) => ((Math.atan2(b, a) / rad) % 360 + 360) % 360;
   const [h1, h2] = [hue(b1, a1p), hue(b2, a2p)];
   let dh = h2 - h1;
   if (C1 * C2 === 0) dh = 0;
@@ -415,7 +420,7 @@ function ciede2000([L1, a1, b1], [L2, a2, b2]) {
 // (control and stop, sensors and logic, under deuteranopia) and are left.
 test("the motion blocks keep apart from every other category, for a red-green colour-blind eye too", () => {
   const { motion, ...others } = RoverBlocks.PALETTE;
-  const near = [];
+  const near: string[] = [];
   for (const [vision, matrix] of Object.entries(CVD)) {
     const seen = labSeen(rgba(motion, "motion"), matrix);
     for (const [category, value] of Object.entries(others)) {
@@ -432,10 +437,11 @@ for (const id of LOOKS) {
     const look = lookBlocks().find((each) => each.id === id);
     assert.ok(look, `looks.css has no ${id}`);
     const field = id.startsWith("field-");
-    const short = [];
+    const short: string[] = [];
     for (const [ink, grounds, min, where] of AUDIT) {
-      const [token, opacity = "1"] = ink.split(" at ");
-      const need = field && FIELD[token] ? Math.max(min, FIELD[token]) : min;
+      const [token = "", opacity = "1"] = ink.split(" at ");
+      const floor = FIELD[token];
+      const need = field && floor ? Math.max(min, floor) : min;
       for (const ground of grounds) {
         const under = surface(look, ground);
         const ratio = contrast(over(paint(look, token), under, Number(opacity)), under);

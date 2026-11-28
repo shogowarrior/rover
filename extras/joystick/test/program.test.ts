@@ -4,8 +4,10 @@
 //
 //   cd extras/joystick && npm test
 import assert from "node:assert/strict";
-import { ProgramRunner, RoverTarget } from "../src/program.ts";
+import { ProgramRunner, RoverTarget, type Target, type TargetReady, type RunStateDetail, type Program, type ProgramApi, type RoverTargetDriver, type RoverTargetLink } from "../src/program.ts";
 import * as P from "../src/protocol.ts";
+import type { Telemetry } from "../src/protocol.ts";
+import type { LinkState } from "../src/link.ts";
 import { abortableWait } from "../src/support.ts";
 import { RoverBlocks } from "../src/blocks.ts";
 import { MOTIONS } from "../src/mecanum.ts";
@@ -22,9 +24,9 @@ import { test, vi } from "vitest";
 class FakeClock {
   now = 0;
   paused = false;
-  #timers = []; // {at, fn}
+  #timers: { at: number; fn: () => void }[] = [];
 
-  at(ms, fn) {
+  at(ms: number, fn: () => void): () => void {
     const timer = { at: this.now + ms, fn };
     this.#timers.push(timer);
     return () => {
@@ -37,7 +39,7 @@ class FakeClock {
   }
 
   // Advance in steps, letting the program run between them, as time would.
-  async advance(ms, step = 10) {
+  async advance(ms: number, step = 10) {
     for (let left = ms; left > 0; left -= step) {
       await flush();
       if (this.paused) continue;
@@ -50,43 +52,44 @@ class FakeClock {
   }
 }
 
-class FakeTarget {
+class FakeTarget implements Target {
   kind = "simulator";
-  calls = []; // what the runner asked of it, in order
-  at = []; // the clock's time of each call
-  data = { mode: "MANUAL", distanceFront: 120, distanceLeft: 999 };
+  calls: string[] = []; // what the runner asked of it, in order
+  at: number[] = []; // the clock's time of each call
+  data: Telemetry = { mode: "MANUAL", distanceFront: 120, distanceLeft: 999 };
   fresh = true;
-  readiness = { ok: true, why: "" };
-  #frames = new Set();
-  #lost = new Set();
+  readiness: TargetReady = { ok: true, why: "" };
+  #frames = new Set<(data: Telemetry) => void>();
+  #lost = new Set<(reason: string) => void>();
+  clock: FakeClock;
 
-  constructor(clock) {
+  constructor(clock: FakeClock) {
     this.clock = clock;
   }
 
   ready() { return this.readiness; }
-  hold(move, speed) { this.#call(`hold ${move} ${speed}`); }
+  hold(move: number, speed: number) { this.#call(`hold ${move} ${speed}`); }
   release() { this.#call("release"); }
   stop() { this.#call("stop"); }
   explore() { this.#call("explore"); }
-  #call(what) { this.calls.push(what); this.at.push(this.clock.now); }
+  #call(what: string) { this.calls.push(what); this.at.push(this.clock.now); }
   timeline() { return this.calls.map((call, i) => `${call} @${this.at[i]}`); }
   telemetry() { return { data: this.data, fresh: this.fresh }; }
-  onTelemetry(fn) { this.#frames.add(fn); return () => this.#frames.delete(fn); }
-  onLost(fn) { this.#lost.add(fn); return () => this.#lost.delete(fn); }
+  onTelemetry(fn: (data: Telemetry) => void) { this.#frames.add(fn); return () => this.#frames.delete(fn); }
+  onLost(fn: (reason: string) => void) { this.#lost.add(fn); return () => this.#lost.delete(fn); }
   listeners() { return this.#frames.size + this.#lost.size; }
 
   // The rule both real Targets follow (program.ts, sim.ts).
-  sleep(ms, signal) {
+  sleep(ms: number, signal?: AbortSignal | null) {
     return abortableWait(signal, (done) => this.clock.at(ms, done), (cancel) => cancel());
   }
 
-  frame(extra = {}) {
+  frame(extra: Telemetry = {}) {
     this.data = { ...this.data, ...extra };
     for (const fn of [...this.#frames]) fn(this.data);
   }
 
-  lose(reason) {
+  lose(reason: string) {
     for (const fn of [...this.#lost]) fn(reason);
   }
 }
@@ -95,9 +98,9 @@ function setup() {
   const clock = new FakeClock();
   const target = new FakeTarget(clock);
   const runner = new ProgramRunner();
-  const logs = [];
-  const states = [];
-  const highlights = [];
+  const logs: string[] = [];
+  const states: string[] = [];
+  const highlights: (string | null)[] = [];
   runner.onLog(({ text, tone }) => logs.push(`${tone}: ${text}`));
   runner.onState((state, detail) => states.push(state + (detail.outcome ? ` ${detail.outcome}` : "")));
   runner.onHighlight((id) => highlights.push(id));
@@ -156,7 +159,7 @@ test("abort mid-sleep rejects the wait, releases at once, and logs why", async (
 // tab can say it plainly too; every other stop leaves own out.
 test("abort with own: the operator's own stop logs a plain Stopped., and how it ended says own", async () => {
   const { clock, target, runner, logs, states } = setup();
-  let detail = null;
+  let detail = null as RunStateDetail | null;
   runner.onState((state, d) => { if (state === "idle") detail = d; });
   const done = runner.run(async (api) => { await api.drive(P.MOVE_FORWARD, 100, 30); }, target);
   await clock.advance(300);
@@ -165,7 +168,7 @@ test("abort with own: the operator's own stop logs a plain Stopped., and how it 
   assert.deepEqual(await done, { outcome: "stopped", reason: "Stop was pressed on the Program tab.", own: true });
   assert.equal(logs.at(-1), "info: Stopped.");
   assert.deepEqual(states, ["running", "stopping", "idle stopped"]);
-  assert.equal(detail.own, true);
+  assert.equal(detail!.own, true);
   assert.equal(clock.pending(), 0);
 
   // A stop the panel imposed, after an own one: no own, amber, with why.
@@ -174,7 +177,7 @@ test("abort with own: the operator's own stop logs a plain Stopped., and how it 
   runner.abort("Stop was pressed.");
   assert.deepEqual(await again, { outcome: "stopped", reason: "Stop was pressed." });
   assert.equal(logs.at(-1), "stopped: Stopped: Stop was pressed.");
-  assert.ok(!("own" in detail), "own only when the operator ended it");
+  assert.ok(!("own" in detail!), "own only when the operator ended it");
 });
 
 test("onLost of the target aborts the program with its reason", async () => {
@@ -189,7 +192,7 @@ test("onLost of the target aborts the program with its reason", async () => {
 
 test("stale telemetry aborts a distance read; fresh readings are returned", async () => {
   const { clock, target, runner, logs } = setup();
-  const seen = [];
+  const seen: unknown[] = [];
   const done = runner.run(async (api) => {
     seen.push(await api.distance("distanceFront"));
     seen.push(await api.distance("distanceLeft"));
@@ -208,8 +211,8 @@ test("stale telemetry aborts a distance read; fresh readings are returned", asyn
   assert.equal(runner.state, "idle");
   const end = await done;
   assert.equal(end.outcome, "stopped");
-  assert.match(end.reason, /out of date/);
-  assert.match(logs.at(-1), /^stopped: Stopped: the simulator's readings are out of date/);
+  assert.match(end.reason ?? "", /out of date/);
+  assert.match(logs.at(-1) ?? "", /^stopped: Stopped: the simulator's readings are out of date/);
 });
 
 test("a reading not reported yet is waited for, frame by frame, for a while", async () => {
@@ -233,7 +236,7 @@ test("a reading not reported yet is waited for, frame by frame, for a while", as
   assert.equal(runner.state, "idle", "given up on, in the target's time");
   const end = await late;
   assert.equal(end.outcome, "failed");
-  assert.match(end.reason, /has not sent a distanceRight2 reading yet/);
+  assert.match(end.reason ?? "", /has not sent a distanceRight2 reading yet/);
 
   const bad = await runner.run(async (api) => { await api.distance("mode"); }, target);
   assert.equal(bad.outcome, "failed", "only distances");
@@ -288,14 +291,15 @@ test("speed and seconds are clamped; a non-number fails cleanly", async () => {
   assert.equal(runner.state, "idle", "the wait was capped");
   assert.deepEqual(await waited, { outcome: "done" }, "wait capped at 600 s");
 
-  for (const program of [
+  const bad: Program[] = [
     async (api) => api.drive(P.MOVE_LEFT, undefined, 1),
     async (api) => api.drive(P.MOVE_LEFT, 50, NaN),
     async (api) => api.drive(P.MOVE_LEFT, 50, "soon"),
     async (api) => api.drive(P.STOP, 50, 1),
     async (api) => api.drive(P.RESUME_AUTONOMOUS, 50, 1),
     async (api) => api.wait(Infinity),
-  ]) {
+  ];
+  for (const program of bad) {
     const calls = target.calls.length;
     const end = await runner.run(program, target);
     assert.equal(end.outcome, "failed", `${program}: ${JSON.stringify(end)}`);
@@ -308,14 +312,15 @@ test("an exception in the program ends it cleanly, with its message", async () =
   const done = runner.run(async (api) => {
     await api.step("b7");
     await api.drive(P.MOVE_FORWARD, 50, 0.1);
-    null.boom; // eslint-disable-line no-unused-expressions
+    // Deliberately a read of null, to see the runner end cleanly on a throw.
+    (null as unknown as { boom: unknown }).boom; // eslint-disable-line no-unused-expressions
   }, target);
   await clock.advance(200);
   const end = await done;
   assert.equal(end.outcome, "failed");
-  assert.match(end.reason, /null/);
+  assert.match(end.reason ?? "", /null/);
   assert.equal(target.calls.at(-1), "release");
-  assert.match(logs.at(-1), /^failed: Error: /);
+  assert.match(logs.at(-1) ?? "", /^failed: Error: /);
   assert.equal(highlights.at(-1), null);
   assert.equal(runner.state, "idle");
 });
@@ -408,7 +413,7 @@ test("driveUntil: a condition that throws, or an abort, releases", async () => {
 
 test("sleeps follow the target's clock: a paused clock holds the program", async () => {
   const { clock, target, runner } = setup();
-  const said = [];
+  const said: string[] = [];
   const done = runner.run(async (api) => {
     await api.wait(1);
     said.push("one");
@@ -465,11 +470,12 @@ test("commands are paced: the same stop or explore again after REPEAT_GAP_MS, an
 });
 
 test("a loop of stops, or of very short drives, cannot flood the target", async () => {
-  for (const [what, body, most] of [
+  const floods: [string, (api: ProgramApi) => Promise<unknown>, number][] = [
     ["stops", async (api) => api.stop(), 6], // at 0, 200 ... 1000 ms
     ["stops and explores", async (api) => { await api.stop(); await api.explore(); }, 11],
     ["0.01 s drives", async (api) => api.drive(P.MOVE_FORWARD, 50, 0.01), 22], // a move and a release each 100 ms
-  ]) {
+  ];
+  for (const [what, body, most] of floods) {
     const { clock, target, runner } = setup();
     const done = runner.run(async (api) => {
       for (let i = 0; i < 100000; i++) {
@@ -504,7 +510,7 @@ test("an abort while a command waits for its turn sends nothing more", async () 
 test("rover is exploring reads a mode the target reported after the program's last command", async () => {
   assert.equal(ProgramRunner.MODE_FRAMES, 2);
   const { clock, target, runner } = setup();
-  const seen = [];
+  const seen: unknown[] = [];
   const done = runner.run(async (api) => {
     seen.push(await api.isExploring()); // no command yet: the frame in hand
     await api.explore();
@@ -548,7 +554,7 @@ test("rover is exploring reads a mode the target reported after the program's la
   assert.equal(runner.state, "idle");
   const end = await silent;
   assert.equal(end.outcome, "failed");
-  assert.match(end.reason, /has not sent its mode yet/);
+  assert.match(end.reason ?? "", /has not sent its mode yet/);
 });
 
 test("log shows numbers tidily and caps long text", async () => {
@@ -571,10 +577,22 @@ test("log shows numbers tidily and caps long text", async () => {
 // the real one would, onto `sent`: STOP from endProgram() only when the
 // program was driving, as drive.ts does; and Stop and Autonomous raise their
 // events only when they are not a program's own (byProgram).
+interface FakeDriver extends RoverTargetDriver {
+  held: { move: number; speed: number } | null;
+  byProgram: boolean[];
+  stopRover(options?: { byProgram?: boolean }): void;
+  standDown(reason: string): void;
+  press(): void;
+}
+interface FakeLink extends RoverTargetLink {
+  state: LinkState;
+  frame(data: Telemetry): void;
+  go(state: LinkState): void;
+}
 function rover() {
-  const sent = [];
-  const listeners = { standDown: [], manual: [], telemetry: [], state: [] };
-  const driver = {
+  const sent: string[] = [];
+  const listeners: { standDown: ((reason: string) => void)[]; manual: (() => void)[]; telemetry: ((data: Telemetry) => void)[]; state: ((state: LinkState) => void)[] } = { standDown: [], manual: [], telemetry: [], state: [] };
+  const driver: FakeDriver = {
     held: null,
     byProgram: [], // what each stopRover() and resumeAutonomous() was told
     program(move, speed) { this.held = { move, speed }; sent.push(`${move}@${speed}`); },
@@ -595,7 +613,7 @@ function rover() {
       listeners.manual.forEach((fn) => fn());
       listeners.standDown.forEach((fn) => fn("autonomous"));
     },
-    standDown(reason) {
+    standDown(reason: string) {
       if (this.held) { this.held = null; sent.push("STOP"); }
       listeners.standDown.forEach((fn) => fn(reason));
     },
@@ -603,7 +621,7 @@ function rover() {
     onStandDown(fn) { listeners.standDown.push(fn); },
     onManualInput(fn) { listeners.manual.push(fn); },
   };
-  const link = {
+  const link: FakeLink = {
     state: "up",
     onTelemetry(fn) { listeners.telemetry.push(fn); },
     onState(fn) { listeners.state.push(fn); },
@@ -615,7 +633,7 @@ function rover() {
 }
 
 // RoverTarget sleeps in real time; these keep the waits short.
-const realTime = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const realTime = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("RoverTarget: hold and release are program and endProgram", () => {
   const { sent, target } = rover();
@@ -648,7 +666,7 @@ test("RoverTarget: abort mid-wait sends STOP only when the program drives", asyn
 
 test("RoverTarget: after start exploring, an abort sends nothing, and the program is not lost", async () => {
   const { sent, runner, target } = rover();
-  const lost = [];
+  const lost: string[] = [];
   target.onLost((reason) => lost.push(reason));
   const done = runner.run(async (api) => {
     await api.explore();
@@ -675,14 +693,14 @@ test("RoverTarget: after start exploring, an abort sends nothing, and the progra
 
 test("RoverTarget: onLost fires on every stand-down and on a manual press", async () => {
   const { driver, target } = rover();
-  const lost = [];
+  const lost: string[] = [];
   const unsubscribe = target.onLost((reason) => lost.push(reason));
   for (const reason of ["blur", "hidden", "pagehide", "disconnect", "linkLost", "stale"]) driver.standDown(reason);
   driver.press();
   await flush();
   driver.stopRover();
   await flush();
-  driver.resumeAutonomous();
+  driver.resumeAutonomous({});
   await flush();
   assert.deepEqual(lost, [
     "the panel's window lost focus.", "the page was hidden.", "the page was closed.",
@@ -697,12 +715,13 @@ test("RoverTarget: onLost fires on every stand-down and on a manual press", asyn
 });
 
 test("RoverTarget: a stand-down or a manual press stops a running program, with the first reason", async () => {
-  for (const [act, reason, wire] of [
+  const standDowns: [(d: FakeDriver) => void, string, string[]][] = [
     [(d) => d.standDown("blur"), "the panel's window lost focus.", ["1@128", "STOP"]],
     [(d) => d.press(), "the rover was driven by hand.", ["1@128", "STOP"]],
     [(d) => d.stopRover(), "Stop was pressed.", ["1@128", "STOP"]],
     [(d) => d.standDown("linkLost"), "the link to the rover was lost.", ["1@128", "STOP"]],
-  ]) {
+  ];
+  for (const [act, reason, wire] of standDowns) {
     const { sent, driver, runner, target } = rover();
     const done = runner.run(async (api) => api.drive(P.MOVE_FORWARD, 50, 5), target);
     await realTime(10);
@@ -717,7 +736,7 @@ test("RoverTarget: ready() and telemetry() follow the link", () => {
   assert.deepEqual(target.ready(), { ok: true, why: "" });
   link.frame({ mode: "MANUAL", distanceFront: 50 });
   assert.deepEqual(target.telemetry(), { data: { mode: "MANUAL", distanceFront: 50 }, fresh: true });
-  const seen = [];
+  const seen: unknown[] = [];
   const unsubscribe = target.onTelemetry((data) => seen.push(data.distanceFront));
   link.frame({ distanceFront: 40 });
   unsubscribe();
@@ -739,10 +758,11 @@ test("RoverTarget: ready() and telemetry() follow the link", () => {
   // short enough for a 320 px phone's line beside Connect and Log (about
   // 16 characters): the whole reason there was cut to "Connect t..." (the
   // review's phones 0).
-  for (const [state, brief] of [["down", "Not connected."], ["connecting", "Connecting…"], ["stale", "No telemetry."]]) {
+  const briefs: [LinkState, string][] = [["down", "Not connected."], ["connecting", "Connecting…"], ["stale", "No telemetry."]];
+  for (const [state, brief] of briefs) {
     link.go(state);
     assert.equal(target.ready().brief, brief, state);
-    assert.ok(target.ready().brief.length <= 16, `${state}: short`);
+    assert.ok(target.ready().brief!.length <= 16, `${state}: short`);
   }
   link.go("up");
 });
@@ -774,12 +794,14 @@ test("RoverTarget: sleep is real time and rejects on abort", async () => {
 // blocks.ts loads in Node for its data; Blockly itself never does here.
 
 // Every block in a saved workspace, depth first, with its statement chains.
-function blocksIn(state) {
-  const out = [];
-  const visit = (block) => {
+// A block is JSON of the examples' own shape, read as each test knows it.
+type Json = any;
+function blocksIn(state: Json): Json[] {
+  const out: Json[] = [];
+  const visit = (block: Json): void => {
     if (!block) return;
     out.push(block);
-    for (const input of Object.values(block.inputs || {})) {
+    for (const input of Object.values<Json>(block.inputs || {})) {
       visit(input.block);
       visit(input.shadow);
     }
@@ -789,8 +811,8 @@ function blocksIn(state) {
   return out;
 }
 // A statement chain as [type or "MOVE speed s"] for drives.
-function chainOf(block) {
-  const out = [];
+function chainOf(block: Json): string[] {
+  const out: string[] = [];
   for (let b = block; b; b = b.next && b.next.block) {
     out.push(b.type === "rover_drive_for"
       ? `${b.fields.MOVE} ${b.inputs.SPEED.shadow.fields.NUM} ${b.inputs.SECONDS.shadow.fields.NUM}`
@@ -799,7 +821,7 @@ function chainOf(block) {
   return out;
 }
 // A condition made of sensor and logic blocks, in words.
-function conditionOf(block) {
+function conditionOf(block: Json): string {
   if (block.type === "rover_clear") return `${block.fields.BEARING} > ${block.inputs.LIMIT.shadow.fields.NUM}`;
   if (block.type === "logic_operation") {
     return `${conditionOf(block.inputs.A.block)} ${block.fields.OP.toLowerCase()} ${conditionOf(block.inputs.B.block)}`;
@@ -823,7 +845,7 @@ test("examples: the four, built only from the editor's blocks and real motions",
 });
 
 test("examples: what each one does", () => {
-  const [square, box, patrol, tour] = RoverBlocks.EXAMPLES.map((e) => e.state.blocks.blocks);
+  const [square, box, patrol, tour]: Json[][] = RoverBlocks.EXAMPLES.map((e) => e.state.blocks.blocks);
   assert.equal(square.length, 1);
   assert.equal(square[0].type, "controls_repeat_ext");
   assert.equal(square[0].inputs.TIMES.shadow.fields.NUM, 4);
@@ -854,15 +876,15 @@ test("examples: what each one does", () => {
 
 test("examples: the motion menu lists all eighteen motions once, the pivots last", () => {
   assert.deepEqual([...RoverBlocks.MOTION_MENU].sort(), MOTIONS.map((m) => m.name).sort());
-  const pivots = RoverBlocks.MOTION_MENU.map((name) => MOTIONS.find((m) => m.name === name).advanced);
+  const pivots = RoverBlocks.MOTION_MENU.map((name) => MOTIONS.find((m) => m.name === name)!.advanced);
   assert.deepEqual(pivots, [...Array(10).fill(false), ...Array(8).fill(true)]);
-  for (const key of Object.keys(RoverBlocks.PALETTE)) assert.match(RoverBlocks.PALETTE[key], /^#[0-9a-f]{6}$/);
+  for (const key of Object.keys(RoverBlocks.PALETTE)) assert.match(RoverBlocks.PALETTE[key as keyof typeof RoverBlocks.PALETTE], /^#[0-9a-f]{6}$/);
 });
 
 /* --- checking a program before it is loaded (blocks.ts) -------------------- */
 
 // state with every block's id removed, by the same walk as blocksIn().
-function withoutIds(state) {
+function withoutIds(state: Json) {
   const copy = JSON.parse(JSON.stringify(state));
   for (const block of blocksIn(copy)) delete block.id;
   return copy;
@@ -872,7 +894,7 @@ test("sanitize: every block id goes, at every depth, and the state passed in is 
   // An id is written into the program's code, so a file's own could run as
   // code: this one would have, before ids were dropped.
   const evil = "a');globalThis.__pwned=1;//";
-  const number = (id, n) => ({ shadow: { type: "math_number", id, fields: { NUM: n } } });
+  const number = (id: string, n: number) => ({ shadow: { type: "math_number", id, fields: { NUM: n } } });
   const state = {
     blocks: { languageVersion: 0, blocks: [
       { type: "rover_forever", id: evil, x: 40, y: 40, inputs: { DO: { block: {
@@ -891,7 +913,7 @@ test("sanitize: every block id goes, at every depth, and the state passed in is 
     variables: [{ name: "gap", id: "v1" }],
   };
   const before = JSON.stringify(state);
-  const clean = RoverBlocks.sanitize(state);
+  const clean: Json = RoverBlocks.sanitize(state);
   assert.equal(JSON.stringify(state), before, "the state passed in is unchanged");
   assert.notEqual(clean, state, "a copy");
   assert.equal(blocksIn(clean).length, 12, "every block kept");
@@ -906,11 +928,11 @@ test("sanitize: every block id goes, at every depth, and the state passed in is 
 });
 
 test("sanitize: refuses what is not a rover program, and says why", () => {
-  const program = (...blocks) => ({ blocks: { languageVersion: 0, blocks } });
-  const cyclic = {};
+  const program = (...blocks: unknown[]) => ({ blocks: { languageVersion: 0, blocks } });
+  const cyclic: Record<string, unknown> = {};
   cyclic.self = cyclic;
   const many = Array.from({ length: RoverBlocks.MAX_BLOCKS + 1 }, () => ({ type: "rover_stop" }));
-  for (const [state, why] of [
+  const refused: [unknown, RegExp][] = [
     [null, /not a JSON object/],
     [[], /not a JSON object/],
     ["{}", /not a JSON object/],
@@ -937,11 +959,12 @@ test("sanitize: refuses what is not a rover program, and says why", () => {
     [program({ type: "rover_stop", next: "rover_stop" }), /joined to something that is not a block/],
     [program({ type: "rover_say", inputs: { TEXT: [] } }), /joined to something that is not a block/],
     [program(...many), new RegExp(`more than ${RoverBlocks.MAX_BLOCKS} blocks`)],
-  ]) {
-    assert.throws(() => RoverBlocks.sanitize(state), (err) => err instanceof Error && /^This is not a rover program: /.test(err.message) && why.test(err.message),
+  ];
+  for (const [state, why] of refused) {
+    assert.throws(() => RoverBlocks.sanitize(state), (err: unknown) => err instanceof Error && /^This is not a rover program: /.test(err.message) && why.test(err.message),
       `${state === cyclic ? "a cyclic object" : JSON.stringify(state).slice(0, 120)} should be refused with ${why}`);
   }
-  assert.equal(RoverBlocks.sanitize(program(...many.slice(1))).blocks.blocks.length, RoverBlocks.MAX_BLOCKS, "exactly MAX_BLOCKS is allowed");
+  assert.equal((RoverBlocks.sanitize(program(...many.slice(1))) as Json).blocks.blocks.length, RoverBlocks.MAX_BLOCKS, "exactly MAX_BLOCKS is allowed");
 });
 
 test("tooltips quote the runner's own limits, name the motion, and warn about pivots", () => {
@@ -970,7 +993,8 @@ test("a pivot drive block warns under NORMAL only, and no other motion ever does
       assert.equal(RoverBlocks.schemeWarning(motion.name, scheme), null, `${motion.name} under ${scheme}`);
     }
   }
-  for (const move of ["STOP", "RESUME_AUTONOMOUS", "WARP", undefined, null]) {
+  // Deliberately undefined and null, which are no motion, to see schemeWarning() cope.
+  for (const move of ["STOP", "RESUME_AUTONOMOUS", "WARP", undefined, null] as unknown as string[]) {
     assert.equal(RoverBlocks.schemeWarning(move, P.SCHEME_NORMAL), null, `${move}`);
   }
   assert.match(RoverBlocks.PIVOT_WARNING, /NORMAL/);
@@ -990,30 +1014,42 @@ const PS = String.fromCharCode(0x2029);
 // block's comment before its code as `// ` lines, split at \n alone, then
 // goes on to the next block; quote_ escapes the backslash, \n and the quote.
 // A block is {code, comment, next}; its code calls the program's own spies.
+interface StandInBlock {
+  code: string;
+  comment: string;
+  nextConnection: { targetBlock(): StandInBlock | null };
+}
 class StandInGenerator {
-  blockToCode(block) {
+  blockToCode(block: StandInBlock | null): string {
     return block ? this.scrub_(block, block.code) : "";
   }
 
-  scrub_(block, code, thisOnly = false) {
+  scrub_(block: StandInBlock, code: string, thisOnly = false): string {
     const comment = block.comment ? block.comment.split("\n").map((line) => `// ${line}\n`).join("") : "";
     const next = block.nextConnection && block.nextConnection.targetBlock();
     return comment + code + (thisOnly ? "" : this.blockToCode(next));
   }
 
-  quote_(text) {
+  quote_(text: string): string {
     return `'${text.replace(/\\/g, "\\\\").replace(/\n/g, "\\\n").replace(/'/g, "\\'")}'`;
   }
 }
-const standInBlock = (code, comment, next = null) => ({ code, comment, nextConnection: { targetBlock: () => next } });
+const standInBlock = (code: string, comment: string, next: StandInBlock | null = null): StandInBlock => ({ code, comment, nextConnection: { targetBlock: () => next } });
+
+// harden() takes Blockly's generator and gives it back; the stand-in is the
+// one Blockly's type is not, deliberately, and what comes back is read as one.
+interface HardenedGenerator extends StandInGenerator {
+  injectId(code: string, block: { id: string }): string;
+}
+const harden = (): HardenedGenerator => RoverBlocks.harden(new StandInGenerator() as unknown as Parameters<typeof RoverBlocks.harden>[0]) as unknown as HardenedGenerator;
 
 test("harden: no block comment reaches the code, whatever line breaks it holds", () => {
   const program = standInBlock("ran('a');\n", `note${LS}ran('pwned by LS');//`,
     standInBlock("ran('b');\n", `two${CR}ran('pwned by CR');//`,
       standInBlock("ran('c');\n", `three${PS}ran('pwned by PS');//\nfour`)));
-  const run = (code) => {
-    const calls = [];
-    new Function("ran", code)((what) => calls.push(what));
+  const run = (code: string) => {
+    const calls: string[] = [];
+    new Function("ran", code)((what: string) => calls.push(what));
     return calls;
   };
   // As Blockly writes it, each comment's line break ends its `//` line, and
@@ -1021,7 +1057,7 @@ test("harden: no block comment reaches the code, whatever line breaks it holds",
   assert.deepEqual(run(new StandInGenerator().blockToCode(program)),
     ["pwned by LS", "a", "pwned by CR", "b", "pwned by PS", "c"]);
 
-  const generator = RoverBlocks.harden(new StandInGenerator());
+  const generator = harden();
   const code = generator.blockToCode(program);
   assert.equal(code, "ran('a');\nran('b');\nran('c');\n", "the code alone, every block in order");
   assert.deepEqual(run(code), ["a", "b", "c"]);
@@ -1030,7 +1066,7 @@ test("harden: no block comment reaches the code, whatever line breaks it holds",
 });
 
 test("harden: a text's words compile to themselves, line breaks and quotes included", () => {
-  const generator = RoverBlocks.harden(new StandInGenerator());
+  const generator = harden();
   for (const text of ["plain", "it's", "back\\slash", `cr${CR}here`, `ls${LS}here`, `ps${PS}here`, `${CR}'${LS}\\${PS}'`, ""]) {
     const literal = generator.quote_(text);
     assert.ok(![CR, LS, PS].some((c) => literal.includes(c)), `${JSON.stringify(text)}: ${JSON.stringify(literal)} holds no line break`);
@@ -1050,7 +1086,7 @@ test("sanitize: a comment's line breaks become plain \\n, and the rest of it is 
     icons: { comment: { text: `one${CR}\ntwo${CR}three${LS}four${PS}five\nsix`, pinned: true, height: 90, width: 200 } },
     next: { block: { type: "rover_stop", icons: { comment: { text: "plain" } } } },
   }] } };
-  const clean = RoverBlocks.sanitize(state);
+  const clean: Json = RoverBlocks.sanitize(state);
   assert.deepEqual(clean.blocks.blocks[0].icons.comment, { text: "one\ntwo\nthree\nfour\nfive\nsix", pinned: true, height: 90, width: 200 });
   assert.deepEqual(clean.blocks.blocks[0].next.block.icons.comment, { text: "plain" });
   assert.ok(state.blocks.blocks[0].icons.comment.text.includes(LS), "the state passed in is left alone");
@@ -1064,16 +1100,17 @@ test("sanitize: a comment's line breaks become plain \\n, and the rest of it is 
 // page's computed style, given here as the look's tokens; a stand-in
 // Blockly keeps what defineTheme is given.
 test("theme: built from the look's tokens as they are at the call, under one name every time", () => {
-  const Blockly = { Themes: { Classic: {} }, Theme: { defineTheme: (name, theme) => ({ name, ...theme }) } };
-  const dark = { "--case": "#0b0d11", "--panel": "#14181d", "--raised": "#1c2128", "--readout": "#e8ecf1", "--dim": "#8a94a1", "--live": "#4db8a8", "--sans": "system-ui" };
+  // A stand-in for the Blockly module, which this test deliberately gives theme() in its place.
+  const Blockly = { Themes: { Classic: {} }, Theme: { defineTheme: (name: string, theme: object) => ({ name, ...theme }) } } as unknown as Parameters<typeof RoverBlocks.theme>[0];
+  const dark: Record<string, string> = { "--case": "#0b0d11", "--panel": "#14181d", "--raised": "#1c2128", "--readout": "#e8ecf1", "--dim": "#8a94a1", "--live": "#4db8a8", "--sans": "system-ui" };
   const light = { ...dark, "--case": "#f4f6f8", "--panel": "#ffffff", "--raised": "#e3e8ee", "--readout": "#0d1218", "--dim": "#4a5562", "--live": "#0a6f63" };
   let look = dark;
   vi.stubGlobal("document", { documentElement: {} });
-  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (name) => look[name] }));
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (name: string) => look[name] }));
   try {
-    const first = RoverBlocks.theme(Blockly);
+    const first: Json = RoverBlocks.theme(Blockly);
     look = light;
-    const second = RoverBlocks.theme(Blockly);
+    const second: Json = RoverBlocks.theme(Blockly);
     assert.equal(first.name, second.name, "one name: each look's theme takes the last one's place");
     for (const [theme, tokens] of [[first, dark], [second, light]]) {
       const c = theme.componentStyles;

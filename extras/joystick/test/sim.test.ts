@@ -14,26 +14,29 @@ import { test } from "vitest";
 import * as protocol from "../src/protocol.ts";
 import { MOTIONS, motionNamed } from "../src/mecanum.ts";
 import * as sim from "../src/sim.ts";
-import { ProgramRunner } from "../src/program.ts";
+import { ProgramRunner, type Program, type ProgramApi } from "../src/program.ts";
 const { RoverSim, Room, SimSonar, SimTarget, SIM_WHEEL_MAX_MPS, SIM_DEADBAND_PWM, SIM_CHASSIS } = sim;
+type SimTarget = sim.SimTarget;
 import { RoverBlocks } from "../src/blocks.ts";
 // The panel's own BEARINGS: the simulator takes them as they are, and never
 // keeps a copy.
 import { BEARINGS } from "../src/scan.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { loadPage, all, flush, connectOpen, pageFrames, PANEL_ROOT } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, pageFrames, PANEL_ROOT, type Node_, type PageOptions, found } from "./fake-dom.ts";
 import { src, CODES, telemetry } from "./firmware.ts";
-import { stylesheet, cssRules, blockRules, outside } from "./css.ts";
+import { stylesheet, cssRules, blockRules, outside, type CssRule } from "./css.ts";
 
-const near = (actual, expected, tolerance, what) =>
+// The telemetry a target reports, which it always has: a simulator has no link to lose.
+const dataOf = (target: SimTarget): protocol.Telemetry => found(target.telemetry().data, "the target reported no telemetry");
+const near = (actual: number, expected: number, tolerance: number, what: string) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual} is not within ${tolerance} of ${expected}`);
-const sign = (v) => (Math.abs(v) < 1e-9 ? 0 : Math.sign(v));
+const sign = (v: number) => (Math.abs(v) < 1e-9 ? 0 : Math.sign(v));
 import { radians, degrees } from "../src/support.ts";
 
 // Advance a target by `realMs` of frames, letting a program's promises settle
 // between frames as the page's event loop would.
-async function run(target, realMs, frameMs = 16) {
+async function run(target: SimTarget, realMs: number, frameMs = 16) {
   for (let t = 0; t < realMs; t += frameMs) {
     await target.pump(Math.min(frameMs, realMs - t));
     await flush();
@@ -46,7 +49,7 @@ function openFloor() {
 }
 
 // The world displacement after holding a move for `ms` from heading 0.
-function drive(move, { ms = 1000, speed = protocol.SPEED_MAX, heading = 0, releasedDrag } = {}) {
+function drive(move: number, { ms = 1000, speed = protocol.SPEED_MAX, heading = 0, releasedDrag }: { ms?: number; speed?: number; heading?: number; releasedDrag?: number } = {}) {
   const room = openFloor();
   const rover = new RoverSim({ pose: { x: 50, y: 50, heading }, releasedDrag });
   rover.command(move, speed, ms);
@@ -58,7 +61,7 @@ function drive(move, { ms = 1000, speed = protocol.SPEED_MAX, heading = 0, relea
 /* --- the copy of the firmware ------------------------------------------- */
 
 test("the wheel table is src/MovePatterns.cpp's, row for row", () => {
-  const value = { FWD: 1, BACK: -1, FREE: 0 };
+  const value: Record<string, number> = { FWD: 1, BACK: -1, FREE: 0 };
   const rows = [...src("MovePatterns.cpp").matchAll(/^\s*PATTERN\(\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\)/gm)];
   assert.equal(rows.length, 19, "STOP and the eighteen motions");
   for (const [, name, ...wheels] of rows) {
@@ -72,7 +75,7 @@ test("the wheel table is src/MovePatterns.cpp's, row for row", () => {
 // checks against Explorer's sweep angles.
 test("the sweep timing is ExploreParams' in src/Explorer.h", () => {
   const params = src("Explorer.h");
-  const read = (name) => Number(params.match(new RegExp(`\\b${name}\\s*=\\s*([\\d.]+)f?\\s*;`))[1]);
+  const read = (name: string) => Number(found(params.match(new RegExp(`\\b${name}\\s*=\\s*([\\d.]+)f?\\s*;`)), `Explorer.h has no ${name}`)[1]);
   assert.equal(SimSonar.TIMING.servoBaseMs, read("servoBaseMs"));
   assert.equal(SimSonar.TIMING.servoMsPerDeg, read("servoMsPerDeg"));
   assert.equal(SimSonar.TIMING.pingIntervalMs, read("pingIntervalMs"));
@@ -185,7 +188,7 @@ test("speed maps to wheel speed in proportion above the deadband, up to SIM_WHEE
 // goes that way and turns away from that side. An axle pair strafes its end of
 // the chassis the way it would carry that end in MOVE_RIGHT (verified, code
 // 3) or against it: the rover goes that way, the driven end swinging round.
-function impliedByWheels(wheels) {
+function impliedByWheels(wheels: readonly number[]) {
   const [fl, fr, rr, rl] = wheels;
   const right = RoverSim.WHEELS[CODES.MOVE_RIGHT];
   if (fl && rl && !fr && !rr) return { vx: fl, vy: 0, w: -fl, what: "left side" };
@@ -225,7 +228,7 @@ test("advance() leaves the point a strafing turn turns about where it was", () =
   const start = { x: 1, y: 2, heading: 0.3 };
   for (const name of ["PIVOT_SIDEWAYS_FORWARD_RIGHT", "PIVOT_SIDEWAYS_FORWARD_LEFT",
     "PIVOT_SIDEWAYS_BACKWARD_RIGHT", "PIVOT_SIDEWAYS_BACKWARD_LEFT"]) {
-    const unit = RoverSim.unitTwist(protocol[name]);
+    const unit = RoverSim.unitTwist((protocol as Record<string, unknown>)[name] as number);
     const twist = { vx: unit.vx * SIM_WHEEL_MAX_MPS, vy: unit.vy * SIM_WHEEL_MAX_MPS, w: unit.w * SIM_WHEEL_MAX_MPS };
     assert.ok(twist.vy !== 0 && twist.w !== 0, `${name} strafes and turns: ${JSON.stringify(twist)}`);
     // Where the body's velocity, (vx - w y, vy + w x), is zero: in the
@@ -241,7 +244,7 @@ test("no row of the table needs a released wheel to turn, so releasedDrag leaves
   for (const { move, name } of MOTIONS) {
     const free = RoverSim.unitTwist(move, 0);
     const held = RoverSim.unitTwist(move, 1);
-    for (const k of ["vx", "vy", "w"]) near(held[k], free[k], 1e-5, `${name} ${k}`);
+    for (const k of ["vx", "vy", "w"] as const) near(held[k], free[k], 1e-5, `${name} ${k}`);
   }
 });
 
@@ -261,17 +264,17 @@ test("releasedDrag slows a row whose released wheels would have to turn", () => 
 
 test("a ray meets the nearest surface, at the angle off its normal", () => {
   const room = Room.preset("box"); // 2 x 2 m
-  const straight = room.rayCast({ x: 1, y: 1 }, 0);
+  const straight = found(room.rayCast({ x: 1, y: 1 }, 0), "a ray that meets the wall");
   near(straight.distance, 1, 1e-9, "to the right-hand wall");
   near(straight.incidence, 0, 1e-9, "square on");
   assert.equal(straight.obstacle, "the wall");
-  const slanted = room.rayCast({ x: 1, y: 1 }, Math.PI / 6);
+  const slanted = found(room.rayCast({ x: 1, y: 1 }, Math.PI / 6), "a slanted ray that meets the wall");
   near(slanted.distance, 1 / Math.cos(Math.PI / 6), 1e-9, "at 30 degrees");
   near(degrees(slanted.incidence), 30, 1e-9, "30 degrees off the normal");
   assert.equal(room.rayCast({ x: -1, y: 1 }, Math.PI), null, "a ray that meets nothing");
 
   const course = Room.preset("course");
-  const box = course.rayCast({ x: 3.0, y: 1.0 }, 0); // at the box turned 45 degrees
+  const box = found(course.rayCast({ x: 3.0, y: 1.0 }, 0), "a ray that meets the box"); // at the box turned 45 degrees
   assert.equal(box.obstacle, "the angled box");
   near(degrees(box.incidence), 45, 1e-9, "its face is at 45 degrees");
   near(box.distance, 3.8 - 0.25 * Math.SQRT2 - 3.0, 1e-9, "to its near corner's faces");
@@ -297,13 +300,13 @@ test("no echo beyond 400 cm or off a surface met more than 60 degrees off its no
 
 // The pings a target's sweep makes in the next `ms`, a 5 ms step at a time,
 // in order: [bearing, simulated ms].
-async function pingsDuring(target, ms) {
+async function pingsDuring(target: SimTarget, ms: number) {
   const last = new Map(target.state.readings.map(({ bearing, reading }) => [bearing, reading]));
-  const pings = [];
+  const pings: number[][] = [];
   for (let t = 0; t < ms; t += 5) {
     await target.pump(5);
     for (const { bearing, reading } of target.state.readings) {
-      if (reading !== last.get(bearing)) pings.push([bearing, reading.at]);
+      if (reading !== last.get(bearing)) pings.push([bearing, found(reading, "a ping with no reading").at]);
       last.set(bearing, reading);
     }
   }
@@ -314,9 +317,9 @@ test("the sweep visits the bearings in turn, at Explorer's pace", async () => {
   const target = new SimTarget({ bearings: BEARINGS, room: "box" });
   // Put down as if it had been sweeping: a whole sweep, left to right, that
   // ended as the preview began, 60 + 87 ms a step.
-  assert.deepEqual(target.state.readings.map((r) => [r.bearing, r.reading.at]),
+  assert.deepEqual(target.state.readings.map((r) => [r.bearing, found(r.reading, "a bearing with no reading").at]),
     [[70, -588], [35, -441], [0, -294], [-35, -147], [-70, 0]]);
-  const frames = [];
+  const frames: protocol.Telemetry[] = [];
   target.onTelemetry((frame) => frames.push(frame));
   const pings = await pingsDuring(target, 1500);
   // The next sweep comes back the other way, starting with the bearing just
@@ -362,7 +365,7 @@ test("a reading is as old as its ping, not the rover's position now", async () =
   target.hold(protocol.MOVE_BACKWARD, 128);
   await run(target, 600, 5);
   const { pose, readings } = target.state;
-  const front = readings.find((r) => r.bearing === 0).reading;
+  const front = found(found(readings.find((r) => r.bearing === 0), "no front bearing").reading, "the front has no reading");
   const nowCm = SimSonar.measure(target.room, pose, 0);
   near(front.cm, SimSonar.measure(target.room, front.from, 0), 0.06, "the reading is where it was taken");
   assert.ok(nowCm - front.cm > 2, `the rover has backed away since: ${front.cm} then, ${nowCm} now`);
@@ -375,17 +378,17 @@ test("telemetry carries each bearing's last ping, never a fresh measurement", as
   const target = new SimTarget({ bearings: BEARINGS, room: "box" });
   await run(target, 1200, 5);
   target.hold(protocol.MOVE_BACKWARD, 128);
-  const frames = [];
+  const frames: { frame: protocol.Telemetry; pinged: number[]; now: number }[] = [];
   target.onTelemetry((frame) => {
     const { pose, readings } = target.state;
-    frames.push({ frame, pinged: readings.map((r) => r.reading.cm), now: SimSonar.measure(target.room, pose, 0) });
+    frames.push({ frame, pinged: readings.map((r) => found(r.reading, "a bearing with no reading").cm), now: SimSonar.measure(target.room, pose, 0) });
   });
   await run(target, 2500, 5);
   assert.ok(frames.length >= 4, `${frames.length} frames`);
   let behind = 0;
   for (const { frame, pinged, now } of frames) {
     BEARINGS.forEach((b, i) => assert.equal(frame[b.key], pinged[i], `${b.key}: its own last ping`));
-    if (now - frame.distanceFront > 2) behind++;
+    if (now - frame.distanceFront! > 2) behind++;
   }
   assert.ok(behind > 0, `some frame's front reading lags the rover backing away: ${JSON.stringify(frames.map((f) => [f.frame.distanceFront, f.now]))}`);
 });
@@ -395,7 +398,7 @@ test("telemetry carries each bearing's last ping, never a fresh measurement", as
 test("the chassis stops at a wall, and says what it bumped into", async () => {
   const target = new SimTarget({ bearings: BEARINGS, room: "box" });
   target.place({ x: 1, y: 1, heading: 0 });
-  const said = [];
+  const said: sim.SimLogLine[] = [];
   target.onLog((entry) => said.push(entry));
   target.hold(protocol.MOVE_FORWARD, 255);
   await run(target, 3000);
@@ -407,11 +410,11 @@ test("the chassis stops at a wall, and says what it bumped into", async () => {
   // Its tone says it was a bump, whatever the words: the console and the
   // view's caption read that, not the text.
   assert.deepEqual(said, [{ text: "bumped into the wall", tone: "bump" }], "once, however long it pushes");
-  assert.equal(target.state.log.at(-1).tone, "bump", "and the view's log says so too");
+  assert.equal(found(target.state.log.at(-1), "an empty log").tone, "bump", "and the view's log says so too");
   assert.equal(bumps.length, 1);
-  near(bumps[0].x, 2, 0.002, "the mark is on the wall");
+  near(bumps[0]!.x, 2, 0.002, "the mark is on the wall");
   // The firmware cannot tell: it still reports the move.
-  assert.equal(target.telemetry().data.move, "MOVE_FORWARD");
+  assert.equal(dataOf(target).move, "MOVE_FORWARD");
   // Another move takes it away again.
   target.hold(protocol.MOVE_BACKWARD, 255);
   await run(target, 300);
@@ -441,7 +444,7 @@ test("a rover wedged in a corner marks each place once, however long it pushes",
   // only with the last mark, every push was a new mark and a new line.
   const target = new SimTarget({ bearings: BEARINGS, room: "box" });
   target.playback = 4;
-  const said = [];
+  const said: string[] = [];
   target.onLog(({ text }) => said.push(text));
   const runner = new ProgramRunner();
   runner.run(async (api) => {
@@ -519,8 +522,8 @@ test("the start pose can be set only where the chassis fits", () => {
 
 test("telemetry carries the keys src/Protocol.cpp writes, bar the chip, exploring, the image and the keys sent now and then", async () => {
   // writeTelemetry's body only: writeOtaReply sets keys of its own.
-  const body = src("Protocol.cpp").match(/\bwriteTelemetry\([^)]*\)\s*\{([\s\S]*?)\n\}/)[1];
-  const written = new Set([...body.matchAll(/\bdoc\[\s*"(\w+)"\s*\]\s*=/g)].map((m) => m[1]));
+  const body = found(src("Protocol.cpp").match(/\bwriteTelemetry\([^)]*\)\s*\{([\s\S]*?)\n\}/), "Protocol.cpp has no writeTelemetry")[1]!;
+  const written = new Set([...body.matchAll(/\bdoc\[\s*"(\w+)"\s*\]\s*=/g)].map((m) => m[1]!));
   // No chip to measure, no exploring to report on, and no firmware image: the
   // simulator takes no updates. Nor the keys the firmware sends only now and
   // then: no aim (its sonar only sweeps), no checks, no pad, and nobody
@@ -529,28 +532,29 @@ test("telemetry carries the keys src/Protocol.cpp writes, bar the chip, explorin
   for (const key of notSimulated) assert.ok(written.has(key), `${key} is still one the firmware writes`);
   const target = new SimTarget({ bearings: BEARINGS, room: "living" });
   await run(target, 1500);
-  const { data, fresh } = target.telemetry();
+  const { data: reported, fresh } = target.telemetry();
+  const data = found(reported, "the target reported no telemetry");
   assert.equal(fresh, true);
   assert.deepEqual(Object.keys(data).sort(), [...written].filter((k) => !notSimulated.has(k)).sort());
   assert.deepEqual([data.mode, data.move, data.moving, data.motorsReady, data.scheme, data.sonar],
     ["MANUAL", "STOP", false, true, protocol.SCHEME_NORMAL, "SWEEP"]);
-  assert.ok(protocol.SONAR_MODES.includes(data.sonar), `a sonar mode the firmware names: ${data.sonar}`);
+  assert.ok((protocol.SONAR_MODES as readonly (string | undefined)[]).includes(data.sonar), `a sonar mode the firmware names: ${data.sonar}`);
   for (const b of BEARINGS) assert.equal(typeof data[b.key], "number", b.key);
   target.explore();
   await run(target, 600);
-  assert.equal(target.telemetry().data.mode, "AUTONOMOUS");
-  assert.ok(!("phase" in target.telemetry().data), "no phase: exploring is not simulated");
+  assert.equal(dataOf(target).mode, "AUTONOMOUS");
+  assert.ok(!("phase" in dataOf(target)), "no phase: exploring is not simulated");
   target.setScheme(protocol.SCHEME_ADVANCED);
   target.setScheme("EXPERT"); // ignored, as the rover ignores it
   await run(target, 600);
-  assert.equal(target.telemetry().data.scheme, protocol.SCHEME_ADVANCED);
+  assert.equal(dataOf(target).scheme, protocol.SCHEME_ADVANCED);
 });
 
 test("telemetry comes every 500 ms of simulated time, at any playback", async () => {
   for (const playback of [1, 2, 4]) {
     const target = new SimTarget({ bearings: BEARINGS, room: "box" });
     target.playback = playback;
-    const at = [];
+    const at: number[] = [];
     target.onTelemetry(() => at.push(target.state.now));
     await run(target, 2000 / playback);
     // The first as the preview starts, then one every 500 ms.
@@ -597,7 +601,7 @@ test("a hitch at 4x stalls the page for its real length, not four times it", asy
   // 120 ms frame among them. On the real page a 120 ms hitch only delays the
   // Driver's next repeat, well inside the 400 ms each command lasts; scaled
   // to 480 ms of simulated stall, it ran the command out.
-  const preview = async (frames) => {
+  const preview = async (frames: number[]) => {
     const target = new SimTarget({ bearings: BEARINGS, room: "corridor" });
     target.playback = 4;
     const program = (async () => {
@@ -667,8 +671,8 @@ test("sleep rejects when its signal aborts, and a sleep resolves where it was du
   const slept = target.sleep(500, controller.signal);
   await run(target, 100);
   controller.abort();
-  await assert.rejects(slept, (err) => err.name === "AbortError");
-  await assert.rejects(target.sleep(10, controller.signal), (err) => err.name === "AbortError", "already aborted");
+  await assert.rejects(slept, (err: Error) => err.name === "AbortError");
+  await assert.rejects(target.sleep(10, controller.signal), (err: Error) => err.name === "AbortError", "already aborted");
   // Its timer went with it: one left pending would keep the view from ever
   // resting.
   assert.equal(target.idle, true, "nothing left waiting");
@@ -732,7 +736,7 @@ test("command() takes a command as Rover::command() does", async () => {
   assert.equal(target.state.speed, Math.min(protocol.MOTOR_SPEED_LIMIT, protocol.SPEED_MAX));
   // RESUME_AUTONOMOUS hands the rover to its exploring, which says it is
   // not simulated; any other command, STOP included, takes it back.
-  const said = [];
+  const said: string[] = [];
   target.onLog((entry) => said.push(entry.text));
   target.command(protocol.RESUME_AUTONOMOUS, 0, 400);
   assert.equal(target.state.mode, "AUTONOMOUS");
@@ -761,7 +765,7 @@ test("command() takes over from a program's held motion: its release stops nothi
 
 test("explore() says it is not simulated, reports AUTONOMOUS and stands still", async () => {
   const target = new SimTarget({ bearings: BEARINGS, room: "living" });
-  const said = [];
+  const said: sim.SimLogLine[] = [];
   target.onLog((entry) => said.push(entry));
   target.hold(protocol.MOVE_FORWARD, 128);
   await run(target, 300);
@@ -771,18 +775,18 @@ test("explore() says it is not simulated, reports AUTONOMOUS and stands still", 
   assert.deepEqual(said, [{ text: "exploring is not simulated: the real rover would start exploring here", tone: "info" }]);
   assert.deepEqual(target.state.pose, pose, "it stands still");
   assert.equal(target.state.held, null);
-  assert.equal(target.telemetry().data.mode, "AUTONOMOUS");
-  assert.equal(target.telemetry().data.move, "STOP");
+  assert.equal(dataOf(target).mode, "AUTONOMOUS");
+  assert.equal(dataOf(target).move, "STOP");
   // The next motion takes it back to manual and moves.
   target.hold(protocol.MOVE_FORWARD, 128);
   await run(target, 600);
-  assert.equal(target.telemetry().data.mode, "MANUAL");
+  assert.equal(dataOf(target).mode, "MANUAL");
   assert.notDeepEqual(target.state.pose, pose);
 });
 
 test("mode and onMode: the Autonomous toggle's, told each change at once, and never keeping the preview awake", () => {
   const target = new SimTarget({ bearings: BEARINGS, room: "living" });
-  const heard = [];
+  const heard: string[] = [];
   const unsubscribe = target.onMode((mode) => heard.push(mode));
   assert.equal(target.mode, "MANUAL");
   assert.equal(target.idle, true, "a mode listener is not a telemetry listener");
@@ -801,7 +805,7 @@ test("mode and onMode: the Autonomous toggle's, told each change at once, and ne
 
 test("a reset or a change of room is a loss; both leave a clean state", async () => {
   const target = new SimTarget({ bearings: BEARINGS, room: "living" });
-  const lost = [];
+  const lost: string[] = [];
   const unsubscribe = target.onLost((reason) => lost.push(reason));
   target.hold(protocol.MOVE_FORWARD, 200);
   await run(target, 1500);
@@ -852,11 +856,11 @@ test("drive until a reading stops on the very frame that brings it", async () =>
   const target = new SimTarget({ bearings: BEARINGS, room: "box" });
   target.place({ x: 1, y: 0.5, heading: Math.PI / 2 }); // 1.5 m from the top wall, minus the nose
   target.playback = 4;
-  let brought = null;
+  let brought = null as number | null;
   target.onTelemetry((frame) => {
-    if (brought === null && frame.distanceFront < 60) brought = target.state.now;
+    if (brought === null && (frame.distanceFront ?? Infinity) < 60) brought = target.state.now;
   });
-  let releasedAt = null;
+  let releasedAt = null as number | null;
   const release = target.release.bind(target);
   target.release = () => {
     if (releasedAt === null && target.state.held) releasedAt = target.state.now;
@@ -879,9 +883,11 @@ test("drive until a reading stops on the very frame that brings it", async () =>
 // does (blocks.ts, "their code"), a loop yielding each time round as
 // INFINITE_LOOP_TRAP makes it. It knows only the blocks the examples use, and
 // throws on any other, so that a new example is never previewed half-read.
-function exampleProgram(state) {
-  const input = (block, name) => block.inputs[name] && (block.inputs[name].block || block.inputs[name].shadow);
-  const value = async (api, block) => {
+// A saved block is JSON of the examples' own shape, read as each case knows it.
+type Json = any;
+function exampleProgram(state: Json): Program {
+  const input = (block: Json, name: string) => block.inputs[name] && (block.inputs[name].block || block.inputs[name].shadow);
+  const value = async (api: ProgramApi, block: Json): Promise<Json> => {
     switch (block.type) {
       case "math_number": return block.fields.NUM;
       case "rover_clear": return api.clearBeyond(block.fields.BEARING, await value(api, input(block, "LIMIT")));
@@ -896,9 +902,9 @@ function exampleProgram(state) {
     }
     throw new Error(`exampleProgram() cannot read a ${block.type} block`);
   };
-  const run = async (api, first) => {
+  const run = async (api: ProgramApi, first: Json): Promise<void> => {
     for (let block = first; block; block = block.next && block.next.block) {
-      const move = () => motionNamed(block.fields.MOVE).move;
+      const move = () => found(motionNamed(block.fields.MOVE), `no motion ${block.fields.MOVE}`).move;
       switch (block.type) {
         case "rover_drive_for":
           await api.drive(move(), await value(api, input(block, "SPEED")), await value(api, input(block, "SECONDS")));
@@ -930,7 +936,7 @@ function exampleProgram(state) {
       }
     }
   };
-  return async (api) => {
+  return async (api: ProgramApi) => {
     for (const top of state.blocks.blocks) await run(api, top);
   };
 }
@@ -942,7 +948,7 @@ const SENSING = RoverBlocks.EXAMPLES.filter((e) => /"rover_(clear|distance)"/.te
 // Preview `program` in a room for `ms` of simulated time, at the display's
 // frame rate: a frame later than SimTarget.STALL_MS would be a stalled page,
 // whose time runs with no program reacting.
-async function previewFor(program, room, ms, { playback = 4, frameMs = 16 } = {}) {
+async function previewFor(program: Program, room: string, ms: number, { playback = 4, frameMs = 16 }: { playback?: number; frameMs?: number } = {}) {
   const target = new SimTarget({ bearings: BEARINGS, room });
   target.playback = playback;
   const runner = new ProgramRunner();
@@ -967,7 +973,7 @@ test("every example that steers by the sonar previews in every room for a minute
       const { trail, bumps } = target.state;
       assert.deepEqual(bumps.map((b) => b.obstacle), [], `${what}: bumped`);
       let travelled = 0;
-      for (let i = 1; i < trail.length; i++) travelled += Math.hypot(trail[i].x - trail[i - 1].x, trail[i].y - trail[i - 1].y);
+      for (let i = 1; i < trail.length; i++) travelled += Math.hypot(trail[i]!.x - trail[i - 1]!.x, trail[i]!.y - trail[i - 1]!.y);
       assert.ok(travelled > 1, `${what}: went somewhere, not ${travelled.toFixed(2)} m`);
     }
   }
@@ -977,8 +983,8 @@ test("a program previews the same at any frame rate and any playback", async () 
   // The Patrol example: forward while the way is clear, else turn, for long
   // enough to drive, stop at something and turn.
   const SPAN_MS = 10000;
-  const patrol = exampleProgram(RoverBlocks.EXAMPLES.find((e) => e.id === "patrol").state);
-  const preview = async (playback, frameMs) => {
+  const patrol = exampleProgram(found(RoverBlocks.EXAMPLES.find((e) => e.id === "patrol"), "no patrol example").state);
+  const preview = async (playback: number, frameMs: number) => {
     const { target } = await previewFor(patrol, "course", SPAN_MS, { playback, frameMs });
     // Each stops at the first frame past the span; compare the span.
     const { trail, log } = target.state;
@@ -1002,12 +1008,14 @@ test("a program previews the same at any frame rate and any playback", async () 
 test("a preview never sends: a spy link, socket and driver see nothing", async () => {
   // Whatever the simulator might reach for by name, in the page's one global
   // scope, records instead of sending.
-  const sent = [];
-  const spy = { send: (frame) => sent.push(frame) };
-  const saved = { link: globalThis.link, driver: globalThis.driver, WebSocket: globalThis.WebSocket };
-  globalThis.link = spy;
-  globalThis.driver = new Proxy({}, { get: (_, name) => (...args) => sent.push({ driver: name, args }) });
-  globalThis.WebSocket = class { constructor(url) { sent.push({ socket: url }); } send(d) { sent.push(d); } };
+  const sent: unknown[] = [];
+  const spy = { send: (frame: unknown) => sent.push(frame) };
+  // The page's globals by name, which this test replaces and puts back.
+  const g = globalThis as unknown as Record<string, unknown>;
+  const saved = { link: g.link, driver: g.driver, WebSocket: g.WebSocket };
+  g.link = spy;
+  g.driver = new Proxy({}, { get: (_: object, name: string | symbol) => (...args: unknown[]) => sent.push({ driver: name, args }) });
+  g.WebSocket = class { constructor(url: string) { sent.push({ socket: url }); } send(d: unknown) { sent.push(d); } };
   try {
     const target = new SimTarget({ bearings: BEARINGS, room: "course" });
     target.hold(protocol.MOVE_FORWARD, 255);
@@ -1101,40 +1109,41 @@ test("in the page, a throttled display does not stall the preview", async () => 
 // point (x, y) m is under the pointer at (100 x, -100 y). On the Program tab
 // and the simulator target, where the view pane shows the view at the
 // operator's speed, unless stored says otherwise.
-function pageWithView(options = {}) {
+function pageWithView(options: PageOptions = {}) {
   const page = loadPage({ ...options, stored: { "rover.target": "simulator", "rover.tab": "tabProgram", ...options.stored } });
   page.evalIn(`globalThis.DOMPoint = class {
     constructor(x, y) { this.x = x; this.y = y; }
     matrixTransform() { return { x: this.x, y: this.y }; }
   };`);
   const nodes = () => all(page.$("simSlot"));
-  const byClass = (name) => nodes().filter((n) => (n.getAttribute("class") || "").split(" ").includes(name));
-  byClass("sim-map")[0].getScreenCTM = () => ({ inverse: () => ({}) });
-  const button = (text) => nodes().find((n) => n.tagName === "BUTTON" && n.textContent === text);
+  const byClass = (name: string): Node_[] => nodes().filter((n) => (n.getAttribute("class") || "").split(" ").includes(name));
+  const one = (name: string): Node_ => found(byClass(name)[0], `the view has no ${name}`);
+  const button = (text: string): Node_ => found(nodes().find((n) => n.tagName === "BUTTON" && n.textContent === text), `the view has no ${text} button`);
+  one("sim-map").getScreenCTM = () => ({ inverse: () => ({}) });
   // The playback speed's one list, at every width: a choice from it.
-  const play = (rate) => {
-    const list = byClass("sim-speed-pick")[0];
+  const play = (rate: number) => {
+    const list = one("sim-speed-pick");
     list.value = String(rate);
     page.fire(list, "change");
   };
-  return { page, sim: page.evalIn("targets.simulator"), byClass, button, play };
+  return { page, sim: page.evalIn("targets.simulator"), byClass, one, button, play };
 }
 
 test("the view: a tap on the rover leaves a preview running; a drag places it", async () => {
-  const { page, sim, byClass } = pageWithView();
-  assert.equal(byClass("sim-map")[0].getAttribute("role"), "group", "a group, so the rover in it is still a button");
-  const rover = byClass("sim-rover")[0];
+  const { page, sim, byClass, one } = pageWithView();
+  assert.equal(one("sim-map").getAttribute("role"), "group", "a group, so the rover in it is still a button");
+  const rover = one("sim-rover");
   assert.equal(rover.getAttribute("role"), "button");
-  const lost = [];
-  sim.onLost((reason) => lost.push(reason));
+  const lost: string[] = [];
+  sim.onLost((reason: string) => lost.push(reason));
   sim.hold(protocol.MOVE_FORWARD, 128);
   await pageFrames(page, 600, sim);
   const trail = sim.state.trail.length;
   assert.ok(trail > 5 && sim.state.moving, "a preview under way");
 
   const pose = sim.state.pose;
-  const at = (dx, dy) => ({ clientX: pose.x * 100 + dx, clientY: -pose.y * 100 + dy });
-  const press = { button: 0, ctrlKey: false, pointerId: 3, target: byClass("sim-plate")[0] };
+  const at = (dx: number, dy: number) => ({ clientX: pose.x * 100 + dx, clientY: -pose.y * 100 + dy });
+  const press = { button: 0, ctrlKey: false, pointerId: 3, target: one("sim-plate") };
   // A tap jitters a pixel or two: no placement, so no reset.
   page.fire(rover, "pointerdown", { ...press, ...at(0, 0) });
   page.fire(rover, "pointermove", { ...press, ...at(2, 1) });
@@ -1166,17 +1175,17 @@ test("the view: a tap on the rover leaves a preview running; a drag places it", 
 });
 
 test("the view: the turn handle turns the rover where it stands, and a turned rover is not at its start", async () => {
-  const { page, sim, byClass } = pageWithView();
+  const { page, sim, byClass, one } = pageWithView();
   sim.setRoom("box");
   assert.ok(sim.place({ x: 1, y: 1, heading: 0 }));
-  const lost = [];
-  sim.onLost((reason) => lost.push(reason));
+  const lost: string[] = [];
+  sim.onLost((reason: string) => lost.push(reason));
 
   // The handle, ahead of the nose, dragged round to straight up the screen.
   // Its grip is the one set ahead of the centre; the body has one too.
   const handle = byClass("sim-grip").find((n) => Number(n.getAttribute("cx")) > 0);
   const press = { button: 0, ctrlKey: false, pointerId: 4, target: handle };
-  const rover = byClass("sim-rover")[0];
+  const rover = one("sim-rover");
   page.fire(rover, "pointerdown", { ...press, clientX: 130, clientY: -100 });
   page.fire(rover, "pointermove", { ...press, clientX: 100, clientY: -150 });
   page.fire(rover, "pointerup", { ...press, clientX: 100, clientY: -150 });
@@ -1202,7 +1211,7 @@ test("the view: the turn handle turns the rover where it stands, and a turned ro
 });
 
 test("the view: a bearing to the rover's left reads, and is drawn, on its left", async () => {
-  const { page, sim, byClass, play } = pageWithView();
+  const { page, sim, byClass, play, one } = pageWithView();
   // Facing along the top wall of the 2 x 2 m box, 30 cm from it: near on
   // the left, far on the right.
   sim.setRoom("box");
@@ -1214,19 +1223,19 @@ test("the view: a bearing to the rover's left reads, and is drawn, on its left",
   near(frame.distanceLeft, (0.3 / Math.sin(radians(70))) * 100, 0.1, "distanceLeft: the top wall, 70 degrees left");
 
   play(1); // anything that draws
-  const rays = all(byClass("sim-rays")[0]).filter((n) => n.tagName === "LINE");
-  const end = (ray) => ["x1", "y1", "x2", "y2"].map((name) => Number(ray.getAttribute(name)));
+  const rays = all(one("sim-rays")).filter((n) => n.tagName === "LINE");
+  const end = (ray: Node_) => ["x1", "y1", "x2", "y2"].map((name) => Number(ray.getAttribute(name)));
   const [, leftFromY, , leftToY] = end(rays[0]);
   const [, rightFromY, , rightToY] = end(rays[rays.length - 1]);
   near(leftToY, 200, 0.1, "the left ray ends on the top wall, the rover's left");
   assert.ok(leftToY > leftFromY && rightToY < rightFromY, `left ray up the map, right ray down: ${end(rays[0])} ${end(rays[rays.length - 1])}`);
   // Each ray names its zone as the scan's wedge does, and a near one is
   // drawn heavy, its key too: green and amber share a lightness.
-  const zone = (cm) => (cm >= protocol.FAR_CM ? "none" : cm <= protocol.STOP_CM ? "stop" : cm <= protocol.GO_CM ? "warn" : "clear");
+  const zone = (cm: number) => (cm >= protocol.FAR_CM ? "none" : cm <= protocol.STOP_CM ? "stop" : cm <= protocol.GO_CM ? "warn" : "clear");
   assert.deepEqual(rays.map((ray) => ray.getAttribute("data-zone")), readings.map(zone), `zones for ${readings}`);
   assert.equal(rays[0].getAttribute("data-zone"), "warn", "the top wall, 32 cm away, is closing in");
   const css = stylesheet("sim.css");
-  const heavy = (selector) => (cssRules(css).find((r) => r.selector === selector) || {}).body || "";
+  const heavy = (selector: string) => (cssRules(css).find((r) => r.selector === selector) ?? { body: "" }).body;
   assert.match(heavy('.sim-rays line:is([data-zone="warn"], [data-zone="stop"])'), /stroke-width:\s*3;/, "a near ray heavier than the 1.5 of a clear one");
   assert.match(heavy(".sim-swatch.ray:is(.stop, .warn)"), /border-top-width:\s*4px;/, "its key heavier than the 2 px of a clear one");
   // A clear ray fades as it ages, in --ok-body (a yellower green where the
@@ -1239,9 +1248,9 @@ test("the view: a bearing to the rover's left reads, and is drawn, on its left",
 });
 
 test("the view: paused, Pause is pressed and no playback speed is", () => {
-  const { page, sim, byClass, play } = pageWithView();
-  const pause = byClass("sim-pause")[0];
-  const list = byClass("sim-speed-pick")[0];
+  const { page, sim, byClass, play, one } = pageWithView();
+  const pause = one("sim-pause");
+  const list = one("sim-speed-pick");
   assert.equal(list.tagName, "SELECT");
   assert.deepEqual(list.children.map((o) => o.getAttribute("value")), SimTarget.PLAYBACKS.map(String));
   play(2);
@@ -1275,8 +1284,8 @@ test("the view: paused, Pause is pressed and no playback speed is", () => {
 // the room to be bigger: no row of the bar ever wraps into it. Each list
 // wears the panel's caret, not the browser's arrow.
 test("the view: one row of controls, the same on both tabs, one speed list, and the room's list in the settings", () => {
-  const { page, sim, byClass } = pageWithView();
-  const bar = byClass("sim-bar")[0];
+  const { page, sim, byClass, one } = pageWithView();
+  const bar = one("sim-bar");
   const kinds = bar.children.map((n) => (n.getAttribute("class") || "").split(" ").filter((c) => c !== "sim-tool")[0]);
   assert.deepEqual(kinds, ["sim-pick", "sim-pause", "sim-reset", "sim-status", "sim-settings"], "the bar, in order");
   assert.equal(bar.children[0].children[0].getAttribute("class"), "sim-speed-pick", "the speed's list first");
@@ -1287,16 +1296,16 @@ test("the view: one row of controls, the same on both tabs, one speed list, and 
   rooms[0].value = "corridor";
   page.fire(rooms[0], "change");
   assert.equal(sim.roomKey, "corridor", "it picks the room");
-  page.fire(byClass("sim-tool").find((b) => (b.getAttribute("title") || "").startsWith("Reset")), "click");
+  page.fire(found(byClass("sim-tool").find((b) => (b.getAttribute("title") || "").startsWith("Reset")), "no Reset tool"), "click");
   assert.equal(rooms[0].value, "corridor", "and shows it");
-  for (const list of [rooms[0], byClass("sim-speed-pick")[0]]) {
-    const wrap = list.parentNode;
+  for (const list of [rooms[0], one("sim-speed-pick")]) {
+    const wrap = found(list.parentNode, "a list with no wrap");
     assert.equal(wrap.getAttribute("class"), "sim-pick", "each list in a wrap");
     assert.ok(wrap.children.some((n) => n.getAttribute("class") === "sim-caret" && n.getAttribute("aria-hidden") === "true"), "with the panel's caret");
   }
 
   const css = stylesheet("sim.css");
-  const rule = (rules, selector) => (rules.find((r) => r.selector === selector) || {}).body || "";
+  const rule = (rules: CssRule[], selector: string) => (rules.find((r) => r.selector === selector) ?? { body: "" }).body;
   assert.ok(!/flex-wrap:\s*wrap/.test(rule(cssRules(css), ".sim-bar")), "the bar never wraps");
   assert.match(rule(cssRules(css), ".sim-room,\n.sim-speed-pick"), /appearance:\s*none/, "no browser arrow");
   assert.match(rule(cssRules(css), ".sim-caret"), /pointer-events:\s*none/, "a press on the caret opens the list");
@@ -1308,24 +1317,24 @@ test("the view: one row of controls, the same on both tabs, one speed list, and 
   assert.ok(!/\.sim-(room|pick|pause|reset|settings)\b/.test((outside(css, "@media").match(/@container sim \(max-width[\s\S]*?\n\}/g) || []).join("")), "no width hides a control");
   // The tools the panel's one control height, the top's, on every layout,
   // each reaching over the bar's edges to a full touch target's height.
-  const tools = cssRules(css).filter((r) => /--sim-tool:/.test(r.body)).map((r) => r.body.match(/--sim-tool:\s*([^;]+);/)[1]);
+  const tools = cssRules(css).filter((r) => /--sim-tool:/.test(r.body)).map((r) => found(r.body.match(/--sim-tool:\s*([^;]+);/), "no --sim-tool")[1]);
   assert.deepEqual(tools, ["var(--ctl)"], "the tools one height everywhere");
   const reach = rule(cssRules(css), ".sim-tool::before");
   assert.match(reach, /position:\s*absolute/, "a touch target over the tool");
   assert.match(reach, /inset:\s*calc\(\(var\(--sim-tool\) - var\(--tap\)\) \/ 2\) 0;/, "as tall as a full touch target");
   assert.match(rule(cssRules(css), ".sim-tool"), /position:\s*relative/, "hung from its tool");
-  const settings = cssRules(css).find((r) => r.selector === ".sim-more" && /position:\s*absolute/.test(r.body));
+  const settings = found(cssRules(css).find((r) => r.selector === ".sim-more" && /position:\s*absolute/.test(r.body)), "no .sim-more rule");
   assert.match(settings.body, /top:\s*calc\([^;]*var\(--sim-tool\)/, "the settings open below the bar's one row");
   // Held at 1x (the Drive tab), the list leaves the bar, and the settings
   // say why: a list of one speed is no choice, and greyed-out speeds read
   // as broken.
   assert.match(rule(cssRules(css), '.sim[data-held="yes"] .sim-bar .sim-pick'), /display:\s*none/, "held: no list on the bar");
   page.evalIn('simView.holdPlayback("Driven from the Drive tab, the simulator runs in real time.")');
-  const why = byClass("sim-held")[0];
-  assert.equal(byClass("sim")[0].dataset.held, "yes");
+  const why = one("sim-held");
+  assert.equal(one("sim").dataset.held, "yes");
   assert.ok(!why.hidden && /real time/.test(why.textContent), `the settings say why: ${why.textContent}`);
   page.evalIn("simView.holdPlayback(null)");
-  assert.ok(why.hidden && byClass("sim")[0].dataset.held === "no", "let go: the list back, the line gone");
+  assert.ok(why.hidden && one("sim").dataset.held === "no", "let go: the list back, the line gone");
   // The page's own reason says it in a line that fits a 340 px popover,
   // the rest in its title: "Driven from the Drive tab, the simulator runs
   // in real ti…" (the reviews' laptops 4, tablets 5).
@@ -1345,46 +1354,46 @@ test("the view: one row of controls, the same on both tabs, one speed list, and 
 // that the preview is idealised, are in the settings alone, a line each,
 // what they mean in their titles.
 test("the view: the motion and the clock in the bar's one row, a metre in the room's corner, and the key in the settings", () => {
-  const { page, byClass } = pageWithView();
-  const is = (node, other, what) => assert.ok(node === other, what);
-  const bar = byClass("sim-bar")[0];
-  const status = byClass("sim-status")[0];
+  const { page, byClass, one } = pageWithView();
+  const is = (node: unknown, other: unknown, what: string) => assert.ok(node === other, what);
+  const bar = one("sim-bar");
+  const status = one("sim-status");
   is(status && status.parentNode, bar, "what the rover is doing, in the bar");
   for (const name of ["sim-inset", "sim-move", "sim-twist", "sim-log", "sim-clock"]) {
     is(byClass(name)[0].parentNode, status, `${name} on the bar's one line`);
   }
-  assert.deepEqual(byClass("sim-twist")[0].children.map((n) => n.getAttribute("class")), ["sim-word", "sim-turn", "sim-pace", "sim-pct"], "how fast, in parts, the share of full speed the first to go");
+  assert.deepEqual(one("sim-twist").children.map((n) => n.getAttribute("class")), ["sim-word", "sim-turn", "sim-pace", "sim-pct"], "how fast, in parts, the share of full speed the first to go");
   assert.equal(byClass("sim-badge").length, 0, "no tag on the bar");
-  assert.match(byClass("sim-clock")[0].getAttribute("title"), /^Sim time/, "the clock says what it counts");
-  assert.equal(byClass("sim")[0].children.length, 3, "the view: the bar, the stage, the settings");
-  const stage = byClass("sim-stage")[0];
+  assert.match(one("sim-clock").getAttribute("title") ?? "", /^Sim time/, "the clock says what it counts");
+  assert.equal(one("sim").children.length, 3, "the view: the bar, the stage, the settings");
+  const stage = one("sim-stage");
   assert.deepEqual(stage.children.map((n) => n.getAttribute("class")), ["sim-map"], "the stage holds the room and nothing over it");
   // The metre: in the room's own drawing, over the floor, under the rover.
-  const scale = byClass("sim-scale")[0];
-  const world = scale.parentNode;
-  assert.ok(all(byClass("sim-map")[0]).includes(scale), "the metre in the room's drawing");
+  const scale = one("sim-scale");
+  const world = found(scale.parentNode, "the metre is in no drawing");
+  assert.ok(all(one("sim-map")).includes(scale), "the metre in the room's drawing");
   const order = world.children.map((n) => n.getAttribute("class"));
   assert.ok(order.indexOf("sim-scale") === 1 && order.indexOf("sim-rover") > 1, `over the floor, under the rover: ${order}`);
   assert.equal(scale.getAttribute("aria-hidden"), "true");
-  const [line] = scale.children.filter((n) => n.tagName === "PATH");
-  const across = line.getAttribute("d").match(/^M([\d.]+) .* H([\d.]+)/);
+  const line = found(scale.children.find((n) => n.tagName === "PATH"), "the metre has no line");
+  const across = (line.getAttribute("d") ?? "").match(/^M([\d.]+) .* H([\d.]+)/);
   assert.ok(across && Math.abs(Number(across[2]) - Number(across[1]) - 100) < 0.2, `a metre long, in cm: ${line.getAttribute("d")}`);
-  assert.equal(scale.children.find((n) => n.tagName === "TEXT").textContent, "1 m");
+  assert.equal(found(scale.children.find((n) => n.tagName === "TEXT"), "the metre has no text").textContent, "1 m");
   const keys = byClass("sim-key");
   assert.equal(keys.length, 1, "one key");
   assert.ok(all(page.$("simMore")).includes(keys[0]), "in the settings");
   const panel = page.$("simMore");
   const about = all(panel).filter((n) => (n.getAttribute("class") || "").split(" ").includes("sim-about"));
-  assert.ok(about.some((n) => /^Idealised preview/.test(n.textContent) && /never slip/.test(n.getAttribute("title"))), "idealised: a line, the detail in its title");
+  assert.ok(about.some((n) => /^Idealised preview/.test(n.textContent) && /never slip/.test(n.getAttribute("title") ?? "")), "idealised: a line, the detail in its title");
   assert.ok(about.every((n) => n.textContent.length <= 120), `no paragraphs: ${about.map((n) => n.textContent.length)}`);
   // No wheel drag: no row of the wheel table needs a released wheel, so
   // its slider changed nothing, said so in its title, and stayed (the
   // reviews' laptops 4, tablets 5). The calibration is sim.ts's.
   assert.ok(!all(panel).some((n) => n.tagName === "INPUT" && n.getAttribute("type") === "range"), "no slider that changes nothing");
-  assert.ok(!/drag/i.test(all(panel).map((n) => n.textContent || "").join(" ")) && !/drag/.test(byClass("sim-settings")[0].getAttribute("title")), "nor a word of it");
+  assert.ok(!/drag/i.test(all(panel).map((n) => n.textContent || "").join(" ")) && !/drag/.test(one("sim-settings").getAttribute("title") ?? ""), "nor a word of it");
   assert.equal(typeof page.evalIn("targets.simulator.releasedDrag"), "number", "the calibration kept in the simulator");
   const css = stylesheet("sim.css");
-  const rule = (selector) => cssRules(outside(css, "@container")).filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const rule = (selector: string) => cssRules(outside(css, "@container")).filter((r) => r.selector === selector).map((r) => r.body).join("");
   assert.match(rule(".sim-about"), /white-space:\s*nowrap/, "the settings' words a line each");
   assert.match(rule(".sim-key-row"), /white-space:\s*nowrap/, "the key's rows a line each");
   assert.match(rule(".sim-status"), /white-space:\s*nowrap/, "one line");
@@ -1413,7 +1422,7 @@ test("the view: the motion and the clock in the bar's one row, a metre in the ro
   // The clock with its caption, or not at all: a bare "4.8 s" after "50%"
   // read as how long the move lasts (the reviews' laptops 3, tablets 4).
   assert.ok(!cssRules(css).some((r) => /\.sim-clock \.label/.test(r.selector) && /display:\s*none/.test(r.body)), "no width takes the clock's caption alone");
-  const { PAD } = page.evalIn("({ PAD: SimView.PAD })");
+  const { PAD }: { PAD: Record<string, number> } = page.evalIn("({ PAD: SimView.PAD })");
   assert.ok(Object.values(PAD).every((pad) => pad >= 2 && pad <= 4), `the room's margin its walls' stroke and no more: ${JSON.stringify(PAD)}`);
   assert.deepEqual(page.errors, []);
 });
@@ -1427,9 +1436,9 @@ test("the view: the motion and the clock in the bar's one row, a metre in the ro
 // 2). The room is fitted inside the stage it is given, SimView.PAD kept
 // clear around it.
 test("the view: it fills its slot on every layout, and each room fits whatever stage it is given", () => {
-  const { page, byClass } = pageWithView();
+  const { page, byClass, one } = pageWithView();
   const slot = page.$("simSlot");
-  const shell = slot.parentNode.parentNode;
+  const shell = found(found(slot.parentNode, "the slot has no parent").parentNode, "the slot has no grandparent");
   for (const name of ["--room-aspect", "--room-pad-x", "--room-pad-y"]) {
     assert.equal(slot.style.getPropertyValue(name), "", `${name} not on the slot`);
   }
@@ -1451,7 +1460,7 @@ test("the view: it fills its slot on every layout, and each room fits whatever s
   assert.equal(2 + 3 + 8 + 32 + 4 + pad.top + pad.bottom, 55, "--vch: what it adds down");
   assert.match(cssRules(outside(stylesheet("sim.css"), "@media")).filter((r) => r.selector === ".sim").map((r) => r.body).join(""), /padding:\s*3px var\(--s-2\) var\(--s-2\);/, "the view's padding: 3 px over the bar, 8 round the room");
   assert.equal(blockRules(css, "@media (min-width: 960px) and (min-height: 521px) {"), null, "no layout of its own: one view on every layout");
-  const rule = (selector) => cssRules(outside(css, "@media")).filter((r) => r.selector === selector).map((r) => r.body).join("");
+  const rule = (selector: string) => cssRules(outside(css, "@media")).filter((r) => r.selector === selector).map((r) => r.body).join("");
   const view = rule(".sim");
   assert.match(view, /container:\s*sim \/ size/, "a size container, so its height queries apply wherever the pane is short");
   assert.match(view, /width:\s*100%/, "the slot's width");
@@ -1459,9 +1468,9 @@ test("the view: it fills its slot on every layout, and each room fits whatever s
   assert.match(view, /position:\s*relative/, "the settings' containing block");
   assert.match(rule(".sim-stage"), /flex:\s*1 1 auto/, "the stage takes what the bar and the status leave");
 
-  const stage = byClass("sim-stage")[0];
-  const map = byClass("sim-map")[0];
-  const room = byClass("sim-room")[0];
+  const stage = one("sim-stage");
+  const map = one("sim-map");
+  const room = one("sim-room");
   const { PAD, CM } = page.evalIn("({ PAD: SimView.PAD, CM: SimView.CM })");
   for (const [w, h] of [[400, 300], [720, 260], [300, 520]]) {
     stage._clientWidth = w;
@@ -1470,14 +1479,14 @@ test("the view: it fills its slot on every layout, and each room fits whatever s
       room.value = key;
       page.fire(room, "change");
       page.resized();
-      const [left, top, vw] = map.getAttribute("viewBox").split(" ").map(Number);
+      const [left = 0, top = 0, vw = 1] = found(map.getAttribute("viewBox"), "the map has no viewBox").split(" ").map(Number);
       const { width, height } = page.evalIn("targets.simulator.room");
       // The floor spans 0 to width across and -height to 0 down, in cm.
       const px = w / vw;
-      const edges = { left: -left * px, right: w - (width * CM - left) * px, top: (-height * CM - top) * px, bottom: h - -top * px };
+      const edges: Record<string, number> = { left: -left * px, right: w - (width * CM - left) * px, top: (-height * CM - top) * px, bottom: h - -top * px };
       const at = `${key} in ${w} x ${h}: ${JSON.stringify(edges)}`;
-      for (const side of ["left", "right", "top", "bottom"]) assert.ok(edges[side] >= PAD[side] - 0.5, `${at}: PAD clear on the ${side}`);
-      const tight = (a, b) => Math.abs(edges[a] - PAD[a]) < 1 && Math.abs(edges[b] - PAD[b]) < 1;
+      for (const side of ["left", "right", "top", "bottom"]) assert.ok(edges[side]! >= PAD[side]! - 0.5, `${at}: PAD clear on the ${side}`);
+      const tight = (a: string, b: string) => Math.abs(edges[a]! - PAD[a]!) < 1 && Math.abs(edges[b]! - PAD[b]!) < 1;
       assert.ok(tight("left", "right") || tight("top", "bottom"), `${at}: as large as fits`);
       assert.equal(shell.style.getPropertyValue("--room-aspect"), shape(), `${key}: its shape on the shell`);
     }
@@ -1487,10 +1496,10 @@ test("the view: it fills its slot on every layout, and each room fits whatever s
 
 test("the view: its settings open from their button, and Escape or a press outside folds them away", () => {
   // On its tab: hidden, nothing can take the focus.
-  const { page, byClass } = pageWithView({ stored: { "rover.tab": "tabProgram" } });
+  const { page, byClass, one } = pageWithView({ stored: { "rover.tab": "tabProgram" } });
   const more = byClass("sim-tool").find((b) => b.getAttribute("aria-controls") === "simMore");
   const panel = page.$("simMore");
-  const press = (target) => {
+  const press = (target: Node_) => {
     page.fire(target, "pointerdown");
     page.fire(target, "click");
   };
@@ -1523,50 +1532,50 @@ test("the view: its settings open from their button, and Escape or a press outsi
   // A press on the block editor too, which Blockly keeps from going any
   // further.
   press(more);
-  page.$("programWorkspace").addEventListener("pointerdown", (event) => event.stopPropagation());
+  page.$("programWorkspace").addEventListener("pointerdown", (event) => event.stopPropagation!());
   page.fire(page.$("programWorkspace"), "pointerdown");
   assert.ok(panel.hidden, "a press Blockly stops still folds them");
   assert.deepEqual(page.errors, []);
 });
 
 test("the view: one mark per bump, gone with the trail; and where the next preview starts", async () => {
-  const { page, sim, byClass, button, play } = pageWithView();
-  const twist = () => byClass("sim-twist")[0].children.map((n) => n.textContent).filter(Boolean).join(" · ");
+  const { page, sim, byClass, button, play, one } = pageWithView();
+  const twist = () => one("sim-twist").children.map((n) => n.textContent).filter(Boolean).join(" · ");
   // Where the next preview starts, in the move's title (the bar had no
   // room for it: the review's phones 2).
-  const goesOn = () => /next preview begins/.test(byClass("sim-move")[0].getAttribute("title"));
+  const goesOn = () => /next preview begins/.test(one("sim-move").getAttribute("title") ?? "");
   sim.hold(protocol.MOVE_BACKWARD, 255); // into the wall behind the start
   await pageFrames(page, 2000, sim);
   sim.release();
   play(1); // anything that draws
   assert.equal(sim.state.bumps.length, 1);
   assert.equal(byClass("sim-bump").length, 1, "one mark drawn");
-  const caption = byClass("sim-log")[0];
+  const caption = one("sim-log");
   assert.equal(caption.dataset.tone, "bump", "the caption is in the bump's colour");
   assert.ok(goesOn() && twist() === "", "stopped away from its start");
   const listening = sim.onTelemetry(() => {}); // as a running program is
   play(1);
   assert.ok(!goesOn(), "mid-run, a wait is only a stop");
-  assert.equal(byClass("sim-move")[0].textContent, "Stopped");
+  assert.equal(one("sim-move").textContent, "Stopped");
   listening();
   play(1);
   assert.ok(goesOn());
   page.fire(button("Clear trail"), "click");
   assert.equal(byClass("sim-bump").length, 0, "removed, not hidden");
-  page.fire(byClass("sim-tool").find((b) => (b.getAttribute("title") || "").startsWith("Reset")), "click");
+  page.fire(found(byClass("sim-tool").find((b) => (b.getAttribute("title") || "").startsWith("Reset")), "no Reset tool"), "click");
   play(1);
   assert.ok(!goesOn() && twist() === "", "back at its start");
   sim.explore(); // said, but not a bump
   play(1);
-  assert.equal(caption.dataset.tone, "", `in plain colour: ${byClass("sim-log-text")[0].textContent}`);
+  assert.equal(caption.dataset.tone, "", `in plain colour: ${one("sim-log-text").textContent}`);
   assert.deepEqual(page.errors, []);
 });
 
 test("the view's frames: none while hidden or idle out of sight, and no jump after", async () => {
   const { page, sim } = pageWithView({ frames: true, stored: { "rover.target": "rover", "rover.tab": "tabDrive" } });
-  const pumps = [];
+  const pumps: number[] = [];
   const pump = sim.pump.bind(sim);
-  sim.pump = (ms) => {
+  sim.pump = (ms: number) => {
     pumps.push(ms);
     return pump(ms);
   };
@@ -1629,17 +1638,17 @@ test("the view's frames: none while hidden or idle out of sight, and no jump aft
 // hides the room and shows the wheels and the motion: shown is the view's,
 // not the room's, or a drive there drew nothing.
 test("the view's frames: with the room hidden, the view still draws the motion", async () => {
-  const { page, sim, byClass } = pageWithView({ frames: true });
-  assert.ok(byClass("sim")[0].resizeObserved, "the view's own box is watched, as well as the room's");
+  const { page, sim, byClass, one } = pageWithView({ frames: true });
+  assert.ok(one("sim").resizeObserved, "the view's own box is watched, as well as the room's");
   page.fire(page.$("tabProgram"), "click");
-  byClass("sim-map")[0].hidden = true;
-  byClass("sim-stage")[0].hidden = true;
+  one("sim-map").hidden = true;
+  one("sim-stage").hidden = true;
   page.resized();
   await pageFrames(page, 100);
-  assert.equal(byClass("sim-move")[0].textContent, "Stopped");
+  assert.equal(one("sim-move").textContent, "Stopped");
   sim.command(protocol.ROTATE_CLOCKWISE, 128, 400);
   await pageFrames(page, 160);
-  assert.equal(byClass("sim-move")[0].textContent, "Rotate clockwise", "drawn");
+  assert.equal(one("sim-move").textContent, "Rotate clockwise", "drawn");
   assert.deepEqual(page.errors, []);
 });
 
@@ -1650,10 +1659,10 @@ test("the view's frames: with the room hidden, the view still draws the motion",
 // the share of full speed goes first, then the travel (the critic's round
 // 3: the turn, the one number that matters while rotating, was cut).
 test("the view: the move by its name, and how fast in the parts that say something", async () => {
-  const { page, sim, byClass, play } = pageWithView();
-  const parts = () => byClass("sim-twist")[0].children.map((n) => [n.getAttribute("class"), n.textContent]).filter(([, text]) => text);
-  const move = () => byClass("sim-move")[0].textContent;
-  const drive = async (code) => {
+  const { page, sim, byClass, play, one } = pageWithView();
+  const parts = () => one("sim-twist").children.map((n): [string | null, string] => [n.getAttribute("class"), n.textContent]).filter(([, text]) => text);
+  const move = () => one("sim-move").textContent;
+  const drive = async (code: number) => {
     sim.command(code, 128, 400);
     await pageFrames(page, 160, sim);
     play(1);
@@ -1661,15 +1670,15 @@ test("the view: the move by its name, and how fast in the parts that say somethi
   await drive(protocol.MOVE_FORWARD);
   assert.equal(move(), "Forward");
   assert.deepEqual(parts().map(([c]) => c), ["sim-pace", "sim-pct"], `forward: ${parts()}`);
-  assert.match(parts()[0][1], /^\d\.\d\d m\/s$/);
+  assert.match(parts()[0]![1], /^\d\.\d\d m\/s$/);
   await drive(protocol.ROTATE_CLOCKWISE);
   assert.equal(move(), "Rotate clockwise");
   assert.deepEqual(parts().map(([c]) => c), ["sim-turn", "sim-pct"], `a rotation: ${parts()}`);
-  assert.match(parts()[0][1], /^\d+°\/s$/, "its turn, unsigned: the name says which way");
+  assert.match(parts()[0]![1], /^\d+°\/s$/, "its turn, unsigned: the name says which way");
   await drive(protocol.PIVOT_RIGHT_FORWARD);
   assert.equal(move(), "Pivot right, forward");
   assert.deepEqual(parts().map(([c]) => c), ["sim-turn", "sim-pace", "sim-pct"], `a pivot: ${parts()}`);
-  assert.equal(byClass("sim-twist")[0].dataset.fit, "yes", "a page that cannot measure shows it all");
+  assert.equal(one("sim-twist").dataset.fit, "yes", "a page that cannot measure shows it all");
   sim.command(protocol.STOP, 0, 400);
   await pageFrames(page, 600, sim);
   play(1);
@@ -1678,7 +1687,7 @@ test("the view: the move by its name, and how fast in the parts that say somethi
   play(1);
   assert.equal(move(), "Exploring");
   assert.deepEqual(parts(), [["sim-word", "not simulated"]]);
-  const names = page.evalIn("MOTIONS.map((m) => m.label)");
+  const names: string[] = page.evalIn("MOTIONS.map((m) => m.label)");
   assert.ok(names.every((n) => !/_/.test(n)), "every name the blocks' words");
   assert.deepEqual(page.errors, []);
 });
@@ -1691,13 +1700,13 @@ test("the view: the move by its name, and how fast in the parts that say somethi
 // attribute read from dataset, as the fake DOM keeps it), under
 // descendant and child combinators. A selector with anything else
 // (:empty, a sibling) is passed over, and so is every @media block.
-function displayIn(css, el, sizes) {
-  const attr = (node, name) => (name.startsWith("data-") ? node.dataset[name.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase())] : node.getAttribute(name) === null ? undefined : node.getAttribute(name));
+function displayIn(css: string, el: Node_, sizes: Record<string, Record<string, number> | undefined>): string {
+  const attr = (node: Node_, name: string) => (name.startsWith("data-") ? node.dataset[name.slice(5).replace(/-(\w)/g, (_: string, c: string) => c.toUpperCase())] : node.getAttribute(name) === null ? undefined : node.getAttribute(name));
   // The compound's specificity where node matches it, false where it does
   // not, null where it is more than this reads.
-  const compound = (text, node) => {
+  const compound = (text: string, node: Node_ | null): number | false | null => {
     if (!/^(?:\.[\w-]+|\[[\w-]+(?:="[^"]*")?\])+$/.test(text)) return null;
-    if (!node || !node.getAttribute) return false;
+    if (!node || typeof node.getAttribute !== "function") return false;
     const classes = (node.getAttribute("class") || "").split(" ");
     let count = 0;
     for (const [, cls, name, value] of text.matchAll(/\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)) {
@@ -1707,15 +1716,15 @@ function displayIn(css, el, sizes) {
     }
     return count;
   };
-  const specificity = (selector) => {
+  const specificity = (selector: string): number | false | null => {
     const parts = selector.split(/\s*(>)\s*|\s+/).filter(Boolean);
-    let node = el;
-    let total = compound(parts.pop(), node);
+    let node: Node_ | null = el;
+    let total = compound(parts.pop() ?? "", node);
     while (total && parts.length) {
       const child = parts[parts.length - 1] === ">" && parts.pop();
-      const text = parts.pop();
-      let found = false;
-      for (node = node.parentNode; node && node.getAttribute && found === false; node = child ? null : node.parentNode) {
+      const text = parts.pop() ?? "";
+      let found: number | false | null = false;
+      for (node = node ? node.parentNode : null; node && typeof node.getAttribute === "function" && found === false; node = child ? null : node.parentNode) {
         found = compound(text, node);
         if (found === null) return null;
         if (found !== false) break;
@@ -1726,19 +1735,19 @@ function displayIn(css, el, sizes) {
     return total || null;
   };
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const holds = [];
-  let best = null;
+  const holds: boolean[] = [];
+  let best: { spec: number; value: string } | null = null;
   for (const m of text.matchAll(/@container\s+([\w-]+)\s+\((min|max)-(width|height):\s*([\d.]+)px\)\s*\{|@[^{]+\{|([^{}@]+)\{([^{}]*)\}|\}/g)) {
     if (m[1]) {
-      const size = (sizes[m[1]] || {})[m[3]];
+      const size = (sizes[m[1]] ?? {})[m[3]!];
       holds.push(size !== undefined && (m[2] === "max" ? size <= Number(m[4]) : size >= Number(m[4])));
     } else if (m[0].startsWith("@")) holds.push(false);
     else if (m[0] === "}") holds.pop();
     else if (holds.every(Boolean)) {
-      const display = /(?:^|;)\s*display:\s*([^;]+);/.exec(m[6]);
-      for (const selector of display ? m[5].split(",") : []) {
+      const display = /(?:^|;)\s*display:\s*([^;]+);/.exec(m[6] ?? "");
+      for (const selector of display ? (m[5] ?? "").split(",") : []) {
         const spec = specificity(selector.trim());
-        if (spec && (!best || spec >= best.spec)) best = { spec, value: display[1].trim() };
+        if (spec && (!best || spec >= best.spec)) best = { spec, value: display![1]!.trim() };
       }
     }
   }
@@ -1751,11 +1760,11 @@ function displayIn(css, el, sizes) {
 // hidden move as fitting, so through a preview at 640 x 360 (a 65 px
 // status) the bar read "0.30 m/s" alone (the reviewers' round 3).
 test("the view: at a 65 px status neither the move nor how fast shows, by the stylesheet and by #fitTwist", async () => {
-  const { page, sim, byClass, play } = pageWithView();
+  const { page, sim, byClass, play, one } = pageWithView();
   const css = stylesheet("sim.css");
   const [move, twist] = ["sim-move", "sim-twist"].map((name) => byClass(name)[0]);
   for (const n of [move, twist]) n.dataset.fit = "yes";
-  const at = (width) => [move, twist].map((n) => displayIn(css, n, { simstatus: { width }, sim: { width: 300, height: 200 } }));
+  const at = (width: number) => [move, twist].map((n) => displayIn(css, n, { simstatus: { width }, sim: { width: 300, height: 200 } }));
   assert.deepEqual(at(65), ["none", "none"], "at 65 px: neither");
   assert.deepEqual(at(69.98), ["none", "none"], "nor at the query's edge");
   assert.deepEqual(at(70), ["inline", "flex"], "from 70 px, both, as measured");
@@ -1786,12 +1795,12 @@ test("the view: at a 65 px status neither the move nor how fast shows, by the st
 // "B" (the review's phones 2). Stopped where the next preview begins, the
 // move's title says so: on the bar an 11 px note was cut to "a preview …".
 test("the view: the move whole or not at all, and where a preview goes on in its title", async () => {
-  const { page, sim, byClass, play } = pageWithView();
+  const { page, sim, byClass, play, one } = pageWithView();
   const [move, twist, clock] = ["sim-move", "sim-twist", "sim-clock"].map((name) => byClass(name)[0]);
   let room = 200;
   Object.defineProperty(move, "scrollWidth", { configurable: true, get: () => 72 });
   Object.defineProperty(move, "clientWidth", { configurable: true, get: () => Math.min(72, room) });
-  const drive = async (code) => {
+  const drive = async (code: number) => {
     sim.command(code, 128, 400);
     await pageFrames(page, 160, sim);
     play(1);
@@ -1807,11 +1816,11 @@ test("the view: the move whole or not at all, and where a preview goes on in its
   sim.command(protocol.STOP, 0, 400);
   await pageFrames(page, 600, sim);
   play(1);
-  assert.ok(!sim.state.atStart && /next preview begins/.test(move.getAttribute("title")), `stopped away from its start: ${move.getAttribute("title")}`);
-  assert.ok(!byClass("sim-word")[0].textContent, "nothing more on the bar");
+  assert.ok(!sim.state.atStart && /next preview begins/.test(move.getAttribute("title") ?? ""), `stopped away from its start: ${move.getAttribute("title")}`);
+  assert.ok(!one("sim-word").textContent, "nothing more on the bar");
   sim.reset();
   play(1);
-  assert.doesNotMatch(move.getAttribute("title"), /next preview/, "reset: back at its start");
+  assert.doesNotMatch(move.getAttribute("title") ?? "", /next preview/, "reset: back at its start");
   assert.deepEqual(page.errors, []);
 });
 

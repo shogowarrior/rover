@@ -468,12 +468,14 @@ export interface Page {
   // fails there, saying which.
   $(id: string | null): Node_;
   headThemeColor: string | null;
-  readonly canvas: Node_ | undefined;
+  // Each stick's canvas, its JoyStick and the parameters it was built
+  // with; a test that reads one the page has not built fails there.
+  readonly canvas: Node_;
   readonly joy: JoyStickInstance;
-  readonly joyParameters: JoyStickParameters | undefined;
-  readonly pivotCanvas: Node_ | undefined;
+  readonly joyParameters: JoyStickParameters;
+  readonly pivotCanvas: Node_;
   readonly pivotJoy: JoyStickInstance;
-  readonly pivotJoyParameters: JoyStickParameters | undefined;
+  readonly pivotJoyParameters: JoyStickParameters;
   // Code run in the page: whatever it evaluates to, of the page's own types,
   // which the test reads as it knows them.
   evalIn(code: string): any;
@@ -559,6 +561,10 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   // The browser's bar as the scripts in <head> leave it: the first paint's.
   const headThemeColor = doc.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null;
   panel().runInContext(ctx);
+  const built = <T>(value: T | undefined, what: string): T => {
+    if (value === undefined) throw new Error(`the page has not built ${what}`);
+    return value;
+  };
   const spied = ctx as { __joys: Record<string, JoyStickInstance>; __joyParameters: Record<string, JoyStickParameters | undefined> };
 
   const $ = (id: string | null): Node_ => {
@@ -571,12 +577,12 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     // The translate stick's, and the pivot stick's: each the newest
     // JoyStick built in its box, and the parameters it was built with, its
     // colours among them (joy-spy.ts).
-    get canvas() { return stick.children.find((c: Node_) => c.tagName === "CANVAS"); },
-    get joy() { return spied.__joys.stick!; },
-    get joyParameters() { return spied.__joyParameters.stick; },
-    get pivotCanvas() { return pivotStick.children.find((c: Node_) => c.tagName === "CANVAS"); },
-    get pivotJoy() { return spied.__joys.pivotStick!; },
-    get pivotJoyParameters() { return spied.__joyParameters.pivotStick; },
+    get canvas() { return built(stick.children.find((c: Node_) => c.tagName === "CANVAS"), "the translate stick's canvas"); },
+    get joy() { return built(spied.__joys.stick, "the translate stick"); },
+    get joyParameters() { return built(spied.__joyParameters.stick, "the translate stick's parameters"); },
+    get pivotCanvas() { return built(pivotStick.children.find((c: Node_) => c.tagName === "CANVAS"), "the pivot stick's canvas"); },
+    get pivotJoy() { return built(spied.__joys.pivotStick, "the pivot stick"); },
+    get pivotJoyParameters() { return built(spied.__joyParameters.pivotStick, "the pivot stick's parameters"); },
     // code run in the page, with every module's exports in reach by name, as
     // the classic scripts' globals once were (page-entry.ts).
     evalIn: (code) => vm.runInContext(`with (__panel) {\n${code}\n}`, ctx),
@@ -592,6 +598,13 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
 }
 
 /* --- driving a page --------------------------------------------------------- */
+
+// What a test has just established is there (an element, a match, a
+// table's row), or a failure saying what was missing.
+export function found<T>(value: T | null | undefined, what: string): T {
+  if (value === null || value === undefined) throw new Error(`not found: ${what}`);
+  return value;
+}
 
 // One turn of Node's event loop: every promise that can settle, settles.
 export const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));

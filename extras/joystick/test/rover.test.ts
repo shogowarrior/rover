@@ -8,21 +8,22 @@
 // only the first, so one run shows the whole of a regression.
 import assert from "node:assert/strict";
 import { afterAll, test as vitestTest } from "vitest";
-import { loadPage, all, flush, connectOpen } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, type Page, type FakeSocket, type Node_, type PageOptions, found } from "./fake-dom.ts";
 import { src, vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
 import { stylesheet, cssRules, outside } from "./css.ts";
 
-let failed = null; // the running test's failed checks
+let failed: string[] | null = null; // the running test's failed checks
 let passes = 0;
-function check(cond, what) {
+function check(cond: unknown, what: string) {
   if (cond) passes++;
-  else failed.push(what);
+  else failed!.push(what);
 }
-function test(name, fn) {
+function test(name: string, fn: () => void | Promise<void>) {
   vitestTest(name, async () => {
-    failed = [];
+    const mine: string[] = [];
+    failed = mine;
     await fn();
-    assert.deepEqual(failed, [], `${failed.length} check(s) failed:\n  ${failed.join("\n  ")}`);
+    assert.deepEqual(mine, [], `${mine.length} check(s) failed:\n  ${mine.join("\n  ")}`);
   });
 }
 afterAll(() => console.log(`rover.test.ts: ${passes} checks passed`));
@@ -35,7 +36,7 @@ const MANUAL = telemetry({ mode: "MANUAL" });
 
 // A page whose link is up, with a first telemetry frame and, unless told
 // otherwise, the rover's settings first, as the firmware sends them.
-function connected({ frame = MANUAL, settings = DEFAULTS, options } = {}) {
+function connected({ frame = MANUAL, settings = DEFAULTS, options }: { frame?: unknown; settings?: unknown; options?: PageOptions } = {}) {
   const page = loadPage(options);
   // The page's wall clock follows its virtual one, for the history's times.
   page.evalIn("Date.now = () => 1.7e12 + performance.now();");
@@ -45,44 +46,44 @@ function connected({ frame = MANUAL, settings = DEFAULTS, options } = {}) {
   return { page, ws };
 }
 // What the panel sent, parsed: its commands' move names, and its settings.
-const sent = (ws, from = 0) => ws.moves().slice(from);
-const commands = (ws, from = 0) => sent(ws, from).filter((m) => "move" in m).map((m) => NAMES[m.move]);
-const settingsSent = (ws, from = 0) => sent(ws, from).filter((m) => "settings" in m).map((m) => m.settings);
-const count = (ws) => ws.sent.length;
+const sent = (ws: FakeSocket, from = 0) => ws.moves().slice(from);
+const commands = (ws: FakeSocket, from = 0) => sent(ws, from).filter((m) => "move" in m).map((m) => NAMES[m.move]);
+const settingsSent = (ws: FakeSocket, from = 0) => sent(ws, from).filter((m) => "settings" in m).map((m) => m.settings);
+const count = (ws: FakeSocket) => ws.sent.length;
 // A segment of one of the Rover section's controls, by the value it sends.
-const seg = (page, id, value) => page.$(id).children.find((b) => b.dataset.value === String(value));
-const pressed = (page, id) => {
+const seg = (page: Page, id: string, value: unknown): Node_ => found(page.$(id).children.find((b) => b.dataset.value === String(value)), `${id} has no segment ${value}`);
+const pressed = (page: Page, id: string) => {
   const on = page.$(id).children.filter((b) => b.getAttribute("aria-pressed") === "true");
-  return on.length === 1 ? on[0].dataset.value : on.length ? "several" : null;
+  return on.length === 1 ? on[0]!.dataset.value : on.length ? "several" : null;
 };
-const click = (page, el) => page.fire(el, "click");
-const press = (page, el, pointerId) => page.fire(el, "pointerdown", { pointerId, button: 0 });
-const lift = (page, el, pointerId) => page.fire(el, "pointerup", { pointerId, button: 0 });
-const toSimulator = (page) => click(page, page.$("target").children[1]);
-const toRover = (page) => click(page, page.$("target").children[0]);
+const click = (page: Page, el: Node_) => page.fire(el, "click");
+const press = (page: Page, el: Node_, pointerId?: number) => page.fire(el, "pointerdown", { pointerId, button: 0 });
+const lift = (page: Page, el: Node_, pointerId?: number) => page.fire(el, "pointerup", { pointerId, button: 0 });
+const toSimulator = (page: Page) => click(page, page.$("target").children[1]);
+const toRover = (page: Page) => click(page, page.$("target").children[0]);
 // The priority as the section shows it, and a row's arrows.
-const priority = (page) => page.$("priorityList").children.map((li) => li.children[1].textContent).join(",");
-const arrows = (page, rank) => {
-  const buttons = page.$("priorityList").children[rank].children.filter((n) => n.tagName === "BUTTON");
+const priority = (page: Page) => page.$("priorityList").children.map((li) => li.children[1]!.textContent).join(",");
+const arrows = (page: Page, rank: number) => {
+  const buttons = page.$("priorityList").children[rank]!.children.filter((n) => n.tagName === "BUTTON");
   return { up: buttons[0], down: buttons[1] };
 };
-async function answer(page, how) {
+async function answer(page: Page, how: string) {
   page.fire(page.$(how === "yes" ? "askYes" : "askNo"), "click");
   await flush();
 }
 // The checks started, held by this panel, on a rover that reports its
 // settings.
-async function startChecks(frame = MANUAL) {
+async function startChecks(frame: unknown = MANUAL) {
   const { page, ws } = connected({ frame });
   click(page, page.$("runChecks"));
   await answer(page, "yes");
   return { page, ws };
 }
-const checksSent = (ws, from = 0) => commands(ws, from).filter((n) => n === "RUN_CHECKS").length;
+const checksSent = (ws: FakeSocket, from = 0) => commands(ws, from).filter((n) => n === "RUN_CHECKS").length;
 // A thumb on the translate stick's canvas, (dx, dy) from its centre.
-function stickTouch(page) {
+function stickTouch(page: Page) {
   const c = page.canvas;
-  const touch = (dx, dy) => ({ identifier: 0, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
+  const touch = (dx: number, dy: number) => ({ identifier: 0, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
   return {
     start(dx = 0, dy = 0) { page.fire(c, "touchstart", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
     end() { page.fire(c, "touchend", { targetTouches: [], changedTouches: [{ identifier: 0 }] }); },
@@ -91,17 +92,17 @@ function stickTouch(page) {
 // The scan's svg laid out at its wide shape, so a pointer on it has a
 // bearing, and a pointer at a bearing and distance (in the drawing's
 // units) from the rover.
-function fanAt(page) {
+function fanAt(page: Page) {
   const svg = page.$("scan");
   svg.clientWidth = 420;
   svg.clientHeight = 200;
   const [CX, CY] = [page.evalIn("ScanView.CX"), page.evalIn("ScanView.CY")];
-  return (bearing, r = 100) => {
+  return (bearing: number, r = 100) => {
     const a = ((90 + bearing) * Math.PI) / 180;
     return { clientX: CX + r * Math.cos(a), clientY: CY - r * Math.sin(a) };
   };
 }
-const shown = (node) => node.getAttribute("display") !== "none";
+const shown = (node: Node_) => node.getAttribute("display") !== "none";
 
 /* --- frames by their key ------------------------------------------------- */
 
@@ -152,7 +153,7 @@ test("readouts: the check under way in the phase's place, captioned Check", () =
 test("settings: off, saying why, with no link, before the rover's settings, and on the simulator", () => {
   const page = loadPage();
   const why = page.evalIn("RoverSettings.WHY_OFF");
-  const offEverywhere = (what) => {
+  const offEverywhere = (what: string) => {
     const buttons = all(page.$("roverSettings")).filter((n) => n.tagName === "BUTTON");
     check(buttons.length >= 3 + 2 + 2 + 6 + 1, `${what}: the section's buttons, ${buttons.length}`);
     check(buttons.every((b) => b.disabled), `${what}: every button off: ${buttons.filter((b) => !b.disabled).map((b) => b.textContent)}`);
@@ -257,7 +258,7 @@ test("settings: a press asks the rover in a settings message of its own, never a
 test("settings: while a priority is pending, its rows show it, so each arrow moves the controller it names", () => {
   const { page, ws } = connected(); // reported: USB, PAD, WIFI
   const confirmMs = page.evalIn("RoverSettings.CONFIRM_MS");
-  const named = (label) => all(page.$("priorityList")).find((n) => n.tagName === "BUTTON" && n.getAttribute("aria-label") === label);
+  const named = (label: string): Node_ => found(all(page.$("priorityList")).find((n) => n.tagName === "BUTTON" && n.getAttribute("aria-label") === label), `no button ${label}`);
   click(page, named("Move WiFi up"));
   check(JSON.stringify(settingsSent(ws)) === '[{"priority":["USB","WIFI","PAD"]}]', `WiFi up: ${JSON.stringify(settingsSent(ws))}`);
   check(page.$("priorityList").dataset.pending === "yes" && priority(page) === "USB,WiFi,Pad", `pending, dashed, in the order asked: ${priority(page)}`);
@@ -291,7 +292,7 @@ test("aim: a drag on the fan and the slider aim the sonar, as a setting, at most
   const at = fanAt(page);
   const svg = page.$("scan");
   check(svg.dataset.aim === "yes", "the fan aims while the settings can change");
-  const wish = all(svg).find((n) => n.getAttribute("class") === "aimWish");
+  const wish = found(all(svg).find((n) => n.getAttribute("class") === "aimWish"), "the scan has no aimWish");
 
   page.fire(svg, "pointerdown", { pointerId: 1, button: 0, ...at(0) });
   check(JSON.stringify(settingsSent(ws)) === '[{"sonar":"AIM","aim":0}]', `straight ahead, at once: ${JSON.stringify(settingsSent(ws))}`);
@@ -335,7 +336,7 @@ test("aim: a drag on the fan and the slider aim the sonar, as a setting, at most
 test("aim: the rover's reply to an earlier aim leaves the slider under the thumb while a newer one waits to go", () => {
   const { page, ws } = connected({ settings: AIMING }); // the rover aims at -80
   const slider = page.$("aim");
-  const slide = (value) => {
+  const slide = (value: number) => {
     slider.value = String(value);
     page.fire(slider, "input");
   };
@@ -376,11 +377,11 @@ test("aim: the rover's reply to an earlier aim leaves the slider under the thumb
 test("aim: the fan draws where the rover aims and what it reads there, and dims the bearings it no longer measures", () => {
   const { page, ws } = connected({ frame: FRAMES.aiming });
   const svg = page.$("scan");
-  const part = (name) => all(svg).find((n) => n.getAttribute("class") === name);
+  const part = (name: string): Node_ => found(all(svg).find((n) => n.getAttribute("class") === name), `the scan has no ${name}`);
   const group = part("aim");
   check(shown(group) && group.getAttribute("data-deg") === "-30", "the rover's aim drawn");
   check(part("aimReading").textContent === "42cm" && part("aimHit").getAttribute("d") !== "", `its reading: ${part("aimReading").textContent}`);
-  const ray = part("aimRay").getAttribute("d").match(/-?[\d.]+/g).map(Number);
+  const ray = found(found(part("aimRay").getAttribute("d"), "aimRay has no path").match(/-?[\d.]+/g), "aimRay has no numbers").map(Number);
   const [CX, CY] = [page.evalIn("ScanView.CX"), page.evalIn("ScanView.CY")];
   const bearing = (Math.atan2(CY - ray[3], ray[2] - CX) * 180) / Math.PI - 90;
   check(Math.abs(bearing - -30) < 0.5, `the ray at the aim, to the right: ${bearing}`);
@@ -403,26 +404,26 @@ test("aim: the fan draws where the rover aims and what it reads there, and dims 
 // The checks' steps as src/SelfTest.cpp names them in telemetry's check:
 // each sonar step with the Explorer bearing it holds, and the drive steps.
 const SELF_TEST = src("SelfTest.cpp");
-const stepsIn = (table) => {
+const stepsIn = (table: string) => {
   const body = SELF_TEST.match(new RegExp(`${table}\\[\\]\\s*=\\s*\\{([\\s\\S]*?)\\n\\};`));
-  return body ? body[1] : "";
+  return body ? body[1]! : "";
 };
-const SONAR_STEPS = [...stepsIn("SONAR_STEPS").matchAll(/\{\s*Explorer::([A-Z_]+),\s*"([^"]+)"/g)].map(([, bearing, name]) => ({ bearing, name }));
-const DRIVE_STEPS = [...stepsIn("DRIVE_STEPS").matchAll(/\{\s*"([^"]+)",/g)].map(([, name]) => name);
+const SONAR_STEPS = [...stepsIn("SONAR_STEPS").matchAll(/\{\s*Explorer::([A-Z_]+),\s*"([^"]+)"/g)].map(([, bearing = "", name = ""]) => ({ bearing, name }));
+const DRIVE_STEPS = [...stepsIn("DRIVE_STEPS").matchAll(/\{\s*"([^"]+)",/g)].map(([, name = ""]) => name);
 // Explorer's bearings (src/Explorer.h) by the label the scan gives them.
-const LABELS = { LEFT: "L", FRONT_LEFT: "FL", FRONT: "F", FRONT_RIGHT: "FR", RIGHT: "R" };
+const LABELS: Record<string, string> = { LEFT: "L", FRONT_LEFT: "FL", FRONT: "F", FRONT_RIGHT: "FR", RIGHT: "R" };
 
 test("aim: the checks' sonar steps hold the sonar at their own bearing; their drive steps leave it to the setting", () => {
   const { page, ws } = connected({ frame: FRAMES.aiming, settings: AIMING });
   const svg = page.$("scan");
-  const part = (name) => all(svg).find((n) => n.getAttribute("class") === name);
+  const part = (name: string): Node_ => found(all(svg).find((n) => n.getAttribute("class") === name), `the scan has no ${name}`);
   const group = part("aim");
-  const nodes = () => all(svg).filter((n) => ["wedge", "reading"].includes(n.getAttribute("class")));
+  const nodes = () => all(svg).filter((n) => ["wedge", "reading"].includes(n.getAttribute("class") ?? ""));
   const held = () => nodes().filter((n) => n.getAttribute("data-held") === "yes").length;
   // Which wedges are dimmed, L to R, and which of them is measured.
   const wedges = () => all(svg).filter((n) => n.getAttribute("class") === "wedge").map((n) => n.getAttribute("data-held") === "yes");
-  const labels = page.evalIn("BEARINGS.map((b) => b.label)");
-  const liveAt = (label) => labels.map((l) => l !== label).join();
+  const labels: string[] = page.evalIn("BEARINGS.map((b) => b.label)");
+  const liveAt = (label: string | undefined) => labels.map((l) => l !== label).join();
   check(shown(group) && held() === 10, "aiming in manual mode: the aim drawn, the five bearings held");
 
   check(SONAR_STEPS.length === 5 && SONAR_STEPS.every((s) => s.bearing in LABELS),
@@ -521,7 +522,7 @@ test("checks: let go of when no frame shows them within 1.5 s, sending nothing m
 });
 
 test("checks: every let-go of a held move lets go of them, sending nothing more", async () => {
-  const lettingGo = [
+  const lettingGo: [string, (page: Page, ws: FakeSocket) => void, string[]][] = [
     ["a blur", (page) => page.fire(page.win, "blur", { bubbles: false }), []],
     ["a hidden page", (page) => { page.doc.hidden = true; page.fire(page.doc, "visibilitychange", { bubbles: false }); }, []],
     ["a page closing", (page) => page.fire(page.win, "pagehide", { bubbles: false }), []],
@@ -702,7 +703,7 @@ test("log: each line once, by seq, newest last, whose and warnings marked, filte
   check(lines().map((li) => li.children[0].textContent).join() === "0:00.3,0:00.3,1:01.2,1193:02:47,1:02.0,1:02.1", `the rover's clock: ${lines().map((li) => li.children[0].textContent)}`);
   check(lines().map((li) => li.children[1].textContent).join() === "Rover,Rover,Rover,WiFi,Pad,USB", `whose: ${lines().map((li) => li.children[1].textContent)}`);
   const warned = lines().filter((li) => li.dataset.warn === "yes");
-  check(warned.length === STREAM.log.filter((f) => f.warn).length && warned.every((li) => /^Warning/.test(li.children[2].children[0].textContent)), "a warning marked, in words");
+  check(warned.length === STREAM.log.filter((f: { warn?: boolean }) => f.warn).length && warned.every((li) => /^Warning/.test(li.children[2]!.children[0]!.textContent)), "a warning marked, in words");
   check(texts.includes(`Warning ${STREAM.log[3].log}`), "the text as sent, quotes and backslash too");
 
   // Log's count of warnings while the drawer is closed.
@@ -711,7 +712,7 @@ test("log: each line once, by seq, newest last, whose and warnings marked, filte
   click(page, page.$("logToggle"));
   check(!page.$("roverLog").hidden && page.$("logToggle").getAttribute("aria-expanded") === "true" && page.$("logBadge").hidden, "open: the count gone");
 
-  const filter = (value) => click(page, page.$("logFilter").children.find((b) => b.textContent === value || b.children.some((s) => s.textContent === value)));
+  const filter = (value: string) => click(page, found(page.$("logFilter").children.find((b) => b.textContent === value || b.children.some((s) => s.textContent === value)), `no filter ${value}`));
   filter("Pad");
   check(visible().length === 1 && visible()[0].dataset.src === "PAD", "Pad's alone");
   filter("Rover");
@@ -756,9 +757,9 @@ test("log: Save hands over every line and sample, by when it came, as recorder.p
     globalThis.Blob = class { constructor(parts, options) { this.text = parts.join(""); this.type = options.type; } };
     globalThis.URL = { createObjectURL(blob) { __saved.push(blob); return "blob:rover"; }, revokeObjectURL() {} };
   `);
-  const clicked = [];
+  const clicked: (string | null)[] = [];
   for (const frame of STREAM.log) ws.serverMsg(frame);
-  const frames = [];
+  const frames: unknown[] = [];
   for (let t = 0; t < 3000; t += 250) {
     const frame = telemetry({ mode: "MANUAL", distanceFront: 100 + t / 10 });
     ws.serverMsg(frame);
@@ -769,25 +770,25 @@ test("log: Save hands over every line and sample, by when it came, as recorder.p
   ws.serverMsg(SWEEPING);
   click(page, page.$("logToggle"));
   check(!page.$("logSave").disabled, "Save on");
-  page.$("roverLog").appendChild = ((append) => function (child) {
+  page.$("roverLog").appendChild = ((append: (child: Node_) => Node_) => function (this: Node_, child: Node_): Node_ {
     if (child.tagName === "A") clicked.push(child.getAttribute("download"));
     return append.call(this, child);
   })(page.$("roverLog").appendChild);
   click(page, page.$("logSave"));
   const saved = page.evalIn("__saved");
   check(saved.length === 1 && saved[0].type === "application/x-ndjson", `one file: ${saved.length}`);
-  check(clicked.length === 1 && /^rover-\d{8}-\d{6}\.jsonl$/.test(clicked[0]), `named for when: ${clicked}`);
+  check(clicked.length === 1 && /^rover-\d{8}-\d{6}\.jsonl$/.test(String(clicked[0])), `named for when: ${clicked}`);
   check(page.$("roverLog").querySelectorAll("a").length === 0, "the link gone after");
-  const entries = saved[0].text.trim().split("\n").map((line) => JSON.parse(line));
+  const entries: { at: number; frame: Record<string, unknown> }[] = saved[0].text.trim().split("\n").map((line: string) => JSON.parse(line));
   check(entries.every((e) => Object.keys(e).join() === "at,frame" && typeof e.at === "number" && e.frame && typeof e.frame === "object"), "each {at, frame}");
-  check(entries.every((e, i) => i === 0 || e.at >= entries[i - 1].at), "by when it came");
+  check(entries.every((e, i) => i === 0 || e.at >= entries[i - 1]!.at), "by when it came");
   check(entries.every((e) => e.at > 1.6e12), "at in ms since 1970");
-  const kinds = (key) => entries.filter((e) => key in e.frame);
+  const kinds = (key: string) => entries.filter((e) => key in e.frame);
   check(kinds("log").length === STREAM.log.length, `every line: ${kinds("log").length}`);
   check(JSON.stringify(kinds("log").map((e) => e.frame)) === JSON.stringify(STREAM.log), "each line as received");
   check(kinds("metrics").length === 2 && kinds("settings").length === 2, `every metrics and settings frame: ${kinds("metrics").length} ${kinds("settings").length}`);
   const samples = kinds("mode");
-  const gaps = samples.slice(1).map((e, i) => e.at - samples[i].at);
+  const gaps = samples.slice(1).map((e, i) => e.at - samples[i]!.at);
   check(samples.length === 3 && gaps.every((g) => g >= 1000), `telemetry at most once a second: ${samples.length}, ${gaps}`);
   check(samples.every((e) => frames.some((f) => JSON.stringify(f) === JSON.stringify(e.frame))), "each sample as received");
 });
@@ -795,9 +796,9 @@ test("log: Save hands over every line and sample, by when it came, as recorder.p
 test("graphs: five charts over the last 10 minutes, a line broken where nothing came or no echo", () => {
   const { page, ws } = connected({ frame: null });
   click(page, page.$("logToggle"));
-  const chart = (key) => page.$("graphs").children.find((f) => f.getAttribute("data-key") === key);
-  const now = (key) => chart(key).children[0].children[1].textContent;
-  const line = (key) => all(chart(key)).find((n) => n.getAttribute("class") === "graphLine").getAttribute("d");
+  const chart = (key: string): Node_ => found(page.$("graphs").children.find((f) => f.getAttribute("data-key") === key), `no chart ${key}`);
+  const now = (key: string) => chart(key).children[0]!.children[1]!.textContent;
+  const line = (key: string): string => found(found(all(chart(key)).find((n) => n.getAttribute("class") === "graphLine"), `no line in ${key}`).getAttribute("d"), `no path in ${key}`);
   check(page.$("graphs").children.map((f) => f.getAttribute("data-key")).join() === "loopHz,heap,rssi,temperature,distanceFront", "the five");
   check(now("loopHz") === "—" && line("loopHz") === "" && /nothing received/.test(chart("loopHz").title), "nothing yet");
   for (let t = 0; t < 20000; t += 500) {
@@ -810,11 +811,11 @@ test("graphs: five charts over the last 10 minutes, a line broken where nothing 
   check(now("loopHz") === "418 Hz" && now("heap") === "197 KB" && now("rssi") === "-58 dBm", `metrics: ${now("loopHz")} ${now("heap")} ${now("rssi")}`);
   // Telemetry sampled once a second: the last sample is the frame at 19 s.
   check(now("temperature") === "41.9°C" && now("distanceFront") === "99 cm", `telemetry: ${now("temperature")} ${now("distanceFront")}`);
-  const pieces = (d) => (d.match(/M/g) || []).length;
+  const pieces = (d: string) => (d.match(/M/g) || []).length;
   check(pieces(line("distanceFront")) === 3, `the front's line broken by the no echo and by the quiet: ${line("distanceFront")}`);
   check(pieces(line("temperature")) === 2 && pieces(line("loopHz")) === 2, `the others by the quiet alone: ${pieces(line("temperature"))} ${pieces(line("loopHz"))}`);
-  check(/from 400 Hz to 418 Hz/.test(chart("loopHz").title) && all(chart("loopHz")).find((n) => n.tagName === "SVG").getAttribute("aria-label") === chart("loopHz").title, chart("loopHz").title);
-  const xs = line("loopHz").match(/[ML]-?[\d.]+/g).map((s) => Number(s.slice(1)));
+  check(/from 400 Hz to 418 Hz/.test(chart("loopHz").title) && found(all(chart("loopHz")).find((n) => n.tagName === "SVG"), "no svg in the chart").getAttribute("aria-label") === chart("loopHz").title, chart("loopHz").title);
+  const xs = found(line("loopHz").match(/[ML]-?[\d.]+/g), "no points").map((s) => Number(s.slice(1)));
   check(xs.every((x) => x >= 0 && x <= page.evalIn("RoverGraphs.W")), "inside the window");
   // 20 s of samples span the chart's last minute, not a sliver of ten.
   check(Math.min(...xs) > 0.6 * page.evalIn("RoverGraphs.W"), `a fresh link fills the last minute: ${Math.min(...xs)}`);
@@ -824,7 +825,7 @@ test("graphs: five charts over the last 10 minutes, a line broken where nothing 
     ws.serverMsg({ metrics: { ...STREAM.metrics[0].metrics, loopHz: 400 } });
     page.clock.advance(2000);
   }
-  const xs2 = line("loopHz").match(/[ML]-?[\d.]+/g).map((s) => Number(s.slice(1)));
+  const xs2 = found(line("loopHz").match(/[ML]-?[\d.]+/g), "no points").map((s) => Number(s.slice(1)));
   check(Math.min(...xs2) < 1 && /over the last 2 minutes/.test(chart("loopHz").title), `${Math.min(...xs2)} ${chart("loopHz").title}`);
 
   // Ten minutes on, the old samples are gone.
@@ -839,7 +840,7 @@ test("the drawer: under the scan, in the view, taking its height from the scan's
   const view = page.$("view");
   const kids = view.children.map((n) => n.id || (n.getAttribute("class") || "").split(" ")[0]);
   check(kids.indexOf("roverLog") === kids.indexOf("readouts") + 1, `after the readouts: ${kids}`);
-  check(page.$("logToggle").parentNode === page.$("move").parentNode.parentNode, "Log in the readouts' line");
+  check(page.$("logToggle").parentNode === page.$("move").parentNode!.parentNode, "Log in the readouts' line");
   check(page.$("logToggle").getAttribute("aria-controls") === "roverLog", "it controls the drawer");
   const rules = cssRules(outside(stylesheet("rover.css"), "@container"));
   const body = rules.filter((r) => r.selector === ".roverLog").map((r) => r.body).join("");

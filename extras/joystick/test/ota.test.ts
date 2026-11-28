@@ -9,18 +9,18 @@ import crypto from "node:crypto";
 // Time-limited: a file is read and a program run through promises, which a
 // regression could leave unsettled (vitest.config.ts).
 import { test } from "vitest";
-import { loadPage, all, flush, connectOpen } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, type Page, type FakeSocket } from "./fake-dom.ts";
 import { telemetry } from "./firmware.ts";
 import { md5 } from "../src/md5.ts";
 
-const hex = (bytes) => crypto.createHash("md5").update(bytes).digest("hex");
+const hex = (bytes: crypto.BinaryLike) => crypto.createHash("md5").update(bytes).digest("hex");
 const HEX32 = /^[0-9a-f]{32}$/;
 const ANSWER_MS = 10000; // FirmwareUpdate.ANSWER_MS, which the timeout test reads
 
 // An ESP32 app image as far as the panel and the rover look at one: the
 // image's magic byte, chip 0 (the ESP32), and the app description's magic
 // word at 32. The rest is made up, and not a multiple of a piece.
-function appImage(size = 4321) {
+function appImage(size = 4321): Uint8Array {
   const bytes = new Uint8Array(size);
   for (let i = 0; i < size; i++) bytes[i] = (i * 151 + 7) & 0xff;
   bytes[0] = 0xe9;
@@ -36,7 +36,18 @@ const RUNNING = hex("the build the rover runs now");
 // answer() answers each message in turn, and each answer may draw another,
 // until the panel sends nothing more, or `pieces` pieces have been answered.
 class FakeRover {
-  constructor(ws, { password = null } = {}) {
+  ws: FakeSocket;
+  secret: string | null;
+  state: string;
+  text: number;
+  pieces: number;
+  received: Uint8Array[];
+  heard: Record<string, any>[]; // JSON of the panel's own shape
+  size = 0;
+  md5 = "";
+  nonce = "";
+
+  constructor(ws: FakeSocket, { password = null }: { password?: string | null } = {}) {
     this.ws = ws;
     this.secret = password === null ? null : hex(password);
     this.state = "idle";
@@ -46,33 +57,33 @@ class FakeRover {
     this.heard = []; // every message about an update, in order
   }
 
-  answer({ pieces = Infinity } = {}) {
+  answer({ pieces = Infinity }: { pieces?: number } = {}): void {
     for (let answered = 0; ;) {
       if (this.text < this.ws.sent.length) {
-        const message = JSON.parse(this.ws.sent[this.text++]);
+        const message = JSON.parse(this.ws.sent[this.text++]!);
         if (typeof message.ota === "string") this.#message(message);
       } else if (this.pieces < this.ws.binary.length && answered++ < pieces) {
-        this.#piece(this.ws.binary[this.pieces++]);
+        this.#piece(this.ws.binary[this.pieces++]!);
       } else {
         return;
       }
     }
   }
 
-  get image() {
+  get image(): Uint8Array {
     return Uint8Array.from(this.received.flatMap((piece) => [...piece]));
   }
 
-  #reply(message) {
+  #reply(message: unknown) {
     this.ws.serverMsg(message);
   }
 
-  #fail(reason) {
+  #fail(reason: string) {
     this.state = "idle";
     this.#reply({ ota: "failed", reason });
   }
 
-  #message(message) {
+  #message(message: Record<string, any>) {
     this.heard.push(message);
     if (message.ota === "begin") {
       if (this.state === "done") return this.#fail("The rover is about to restart into new firmware.");
@@ -97,7 +108,7 @@ class FakeRover {
     this.#reply({ ota: "next", offset: 0 });
   }
 
-  #piece(piece) {
+  #piece(piece: Uint8Array) {
     if (this.state !== "receiving") return;
     const have = this.received.reduce((sum, each) => sum + each.length, 0);
     if (piece.length === 0 || piece.length > 1000 || have + piece.length > this.size) return this.#fail("A piece did not fit.");
@@ -110,7 +121,7 @@ class FakeRover {
 }
 
 // A page linked to a rover that takes updates, with its first frame.
-function linked(frame = {}) {
+function linked(frame: Record<string, unknown> = {}) {
   const page = loadPage();
   const ws = connectOpen(page);
   ws.serverMsg(telemetry({ firmware: RUNNING, ...frame }));
@@ -119,7 +130,7 @@ function linked(frame = {}) {
 
 // Pick a file through the Choose button, as the operator would; resolves
 // once the panel has read it.
-async function choose(page, bytes, name = "firmware.bin") {
+async function choose(page: Page, bytes: Uint8Array, name = "firmware.bin") {
   page.fire(page.$("firmwareChoose"), "click");
   const input = page.$("firmwareFile");
   input.files = [{ name, size: bytes.length, arrayBuffer: async () => bytes.slice().buffer }];
@@ -127,11 +138,11 @@ async function choose(page, bytes, name = "firmware.bin") {
   await flush();
 }
 
-const ota = (ws) => ws.moves().filter((m) => typeof m.ota === "string");
-const status = (page) => page.$("firmwareStatus");
-const start = (page) => page.$("firmwareStart");
-const cancel = (page) => page.$("firmwareCancel");
-const progress = (page) => page.$("firmwareProgress");
+const ota = (ws: FakeSocket) => ws.moves().filter((m) => typeof m.ota === "string");
+const status = (page: Page) => page.$("firmwareStatus");
+const start = (page: Page) => page.$("firmwareStart");
+const cancel = (page: Page) => page.$("firmwareCancel");
+const progress = (page: Page) => page.$("firmwareProgress");
 
 /* --- md5.ts ------------------------------------------------------------- */
 
@@ -216,11 +227,11 @@ test("link: sendBinary sends the bytes as they are, and nothing without an open 
 // empty line said nothing (the reviewer's round 1).
 test("Update stays off, saying why, until the link is up, the rover reports its firmware and a file is chosen; a press then sends nothing", async () => {
   const page = loadPage();
-  const pressSends = (ws) => {
+  const pressSends = (ws: FakeSocket | null) => {
     page.fire(start(page), "click");
     return ws ? ota(ws).length : 0;
   };
-  const off = (why) => start(page).disabled && start(page).title === why && status(page).textContent === why && status(page).dataset.tone === "";
+  const off = (why: string) => start(page).disabled && start(page).title === why && status(page).textContent === why && status(page).dataset.tone === "";
   assert.ok(off("Connect to the rover first."), start(page).title);
   assert.equal(page.$("firmwareBuild").textContent, "—");
   assert.equal(pressSends(null), 0);
@@ -229,7 +240,7 @@ test("Update stays off, saying why, until the link is up, the rover reports its 
 
   page.$("host").value = "10.0.0.7";
   page.fire(page.$("connect"), "click");
-  const ws = page.sockets.at(-1);
+  const ws = page.sockets.at(-1)!;
   assert.ok(off("Waiting for the rover to answer."), start(page).title);
   ws.serverOpen();
   assert.ok(off("Waiting for the rover's first report."), start(page).title);
@@ -280,7 +291,8 @@ test("choosing: Choose opens the picker; only an ESP32 app image is offered, wit
   partitions.set([0xaa, 0x50]);
   const s3 = appImage(); // an app, for another chip
   s3[12] = 9;
-  for (const [what, bytes] of [["bootloader.bin", bootloader], ["partitions.bin", partitions], ["s3.bin", s3], ["tiny.bin", appImage().slice(0, 35)]]) {
+  const candidates: [string, Uint8Array][] = [["bootloader.bin", bootloader], ["partitions.bin", partitions], ["s3.bin", s3], ["tiny.bin", appImage().slice(0, 35)]];
+  for (const [what, bytes] of candidates) {
     await choose(page, bytes, what);
     assert.equal(status(page).textContent, notFirmware, what);
     assert.equal(status(page).dataset.tone, "bad");
@@ -300,7 +312,7 @@ test("choosing: Choose opens the picker; only an ESP32 app image is offered, wit
 test("choosing: a read that ends after a later pick does not replace it, and a file that cannot be read says so", async () => {
   const { page } = linked();
   const input = page.$("firmwareFile");
-  let finishFirst;
+  let finishFirst: () => void = () => { throw new Error("the first read never began"); };
   const first = appImage(2000);
   input.files = [{ name: "old.bin", size: first.length, arrayBuffer: () => new Promise((resolve) => { finishFirst = () => resolve(first.slice().buffer); }) }];
   page.fire(input, "change");
@@ -388,7 +400,7 @@ test("a rover back on the build it had is looked at again on the next link; one 
   assert.equal(status(page).dataset.tone, "");
   assert.ok(!start(page).disabled && progress(page).hidden, start(page).title);
   // A press now reaches a rover still about to restart, which says so.
-  const ws2 = page.sockets.at(-1);
+  const ws2 = page.sockets.at(-1)!;
   const again = new FakeRover(ws2);
   again.state = "done";
   page.fire(start(page), "click");
@@ -400,7 +412,7 @@ test("a rover back on the build it had is looked at again on the next link; one 
   assert.equal(status(page).textContent, "The rover is running the firmware you sent.");
 
   // Another update, and a rover back on neither build.
-  const ws3 = page.sockets.at(-1);
+  const ws3 = page.sockets.at(-1)!;
   const third = new FakeRover(ws3);
   page.fire(start(page), "click");
   third.answer();
@@ -477,7 +489,7 @@ test("a password: answered as ArduinoOTA's is, and never stored, logged or sent"
   const second = new FakeRover(again, { password });
   page.fire(start(page), "click");
   second.answer();
-  assert.notEqual(second.heard.find((m) => m.ota === "auth").cnonce, auth.cnonce);
+  assert.notEqual(second.heard.find((m) => m.ota === "auth")!.cnonce, auth.cnonce);
 });
 
 test("a wrong password, and a rover that refuses, end the update with the rover's reason", async () => {
@@ -599,7 +611,8 @@ test("a rover that asks for the wrong part of the file: the panel cancels", asyn
   const { page, ws } = linked();
   await choose(page, appImage(2500));
   page.fire(start(page), "click");
-  for (const [answer, sentBefore] of [[{ ota: "next", offset: 5 }, 0], [{ ota: "next", offset: 2500 }, 3], [{ ota: "next" }, 1]]) {
+  const wrongParts: [Record<string, unknown>, number][] = [[{ ota: "next", offset: 5 }, 0], [{ ota: "next", offset: 2500 }, 3], [{ ota: "next" }, 1]];
+  for (const [answer, sentBefore] of wrongParts) {
     if (sentBefore > 0) {
       ws.serverMsg({ ota: "failed", reason: "Cancelled." });
       page.fire(start(page), "click");
