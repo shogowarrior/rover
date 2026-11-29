@@ -544,14 +544,6 @@ export interface Page {
   // fails there, saying which.
   $(id: string | null): Node_;
   firstPaintThemeColor: string | null;
-  // Each stick's canvas, its JoyStick and the parameters it was built
-  // with; a test that reads one the page has not built fails there.
-  readonly canvas: Canvas;
-  readonly joy: JoyStickInstance;
-  readonly joyParameters: JoyStickParameters;
-  readonly pivotCanvas: Canvas;
-  readonly pivotJoy: JoyStickInstance;
-  readonly pivotJoyParameters: JoyStickParameters;
   // Code run in the page: whatever it evaluates to, of the page's own types,
   // which the test reads as it knows them.
   evalIn(code: string): any;
@@ -629,16 +621,6 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   // panel's module runs: the first paint's.
   const firstPaintThemeColor = doc.querySelector('meta[name="theme-color"]')?.getAttribute("content") ?? null;
   panel().runInContext(ctx);
-  const built = <T>(value: T | undefined, what: string): T => {
-    if (value === undefined) throw new Error(`the page has not built ${what}`);
-    return value;
-  };
-  const canvasIn = (box: Node_, what: string): Canvas => {
-    const canvas = built(box.children.find((c) => c.tagName === "CANVAS"), what);
-    if (!isSized(canvas)) throw new Error(`joy.js has not sized ${what}`);
-    return canvas;
-  };
-  const spied = ctx as { __joys: Record<string, JoyStickInstance>; __joyParameters: Record<string, JoyStickParameters | undefined> };
 
   const $ = (id: string | null): Node_ => {
     const element = doc.getElementById(id);
@@ -647,15 +629,6 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   };
   const page: Page = {
     doc, win, clock, sockets, store, $, firstPaintThemeColor,
-    // The translate stick's, and the pivot stick's: each the newest
-    // JoyStick built in its box, and the parameters it was built with, its
-    // colours among them (joy-spy.ts).
-    get canvas() { return canvasIn(stick, "the translate stick's canvas"); },
-    get joy() { return built(spied.__joys.stick, "the translate stick"); },
-    get joyParameters() { return built(spied.__joyParameters.stick, "the translate stick's parameters"); },
-    get pivotCanvas() { return canvasIn(pivotStick, "the pivot stick's canvas"); },
-    get pivotJoy() { return built(spied.__joys.pivotStick, "the pivot stick"); },
-    get pivotJoyParameters() { return built(spied.__joyParameters.pivotStick, "the pivot stick's parameters"); },
     // Code run in the page's global scope inside with (__panel), so that
     // every module's exports (page-entry.ts) are in reach by their bare
     // names, as a test names them, while a global the code sets
@@ -715,18 +688,88 @@ export function connected(frame: Record<string, unknown> = telemetry({ mode: "MA
 export const names = (ws: FakeSocket, from = 0): string[] => ws.moves().slice(from).map((m) => NAMES[m.move]);
 export const count = (ws: FakeSocket): number => ws.sent.length;
 
-// A thumb on a stick's canvas as it is now, the translate stick's unless
-// another is given; (dx, dy) is from its centre.
-export function stickTouch(page: Page, id = 0, c: Canvas = page.canvas) {
-  const touch = (dx: number, dy: number) => ({ identifier: id, target: c, pageX: c.width / 2 + dx, pageY: c.height / 2 + dy });
+/* --- the sticks ------------------------------------------------------------- */
+
+// What the page built in a stick's box (the translate stick's unless
+// another is given) to draw the stick in, the newest last: a rebuild puts
+// a new one in the old one's place.
+export function sticksBuilt(box: Node_): Node_[] {
+  return box.children.filter((n) => n.tagName === "CANVAS");
+}
+export function stickBuilt(page: Page, box: Node_ = page.$("stick")): Node_ {
+  return found(sticksBuilt(box).at(-1), `the stick built in #${box.id}`);
+}
+
+// How far a push reaches full deflection from the stick's centre, in px:
+// the travel the stick was built with, a quarter of its box.
+export function reach(page: Page, box: Node_ = page.$("stick")): number {
+  const canvas = stickBuilt(page, box);
+  if (!isSized(canvas)) throw new Error(`joy.js has not sized #${box.id}'s canvas`);
+  return canvas.width / 4;
+}
+
+// Where the knob is drawn, from the stick's centre: 0, 0 at rest.
+export function knob(page: Page, box: Node_ = page.$("stick")): { x: number; y: number } {
+  const joy = page.evalIn(`__joys[${JSON.stringify(box.id)}]`) as JoyStickInstance;
+  return { x: Number(joy.GetX()), y: Number(joy.GetY()) };
+}
+
+// The colours the stick was built in.
+export function knobColours(page: Page, box: Node_ = page.$("stick")): JoyStickParameters {
+  return page.evalIn(`__joyParameters[${JSON.stringify(box.id)}]`) as JoyStickParameters;
+}
+
+// The stick's centre on the page now.
+function centreOf(box: Node_): { x: number; y: number } {
+  const { left, top, width, height } = box.getBoundingClientRect();
+  return { x: left + width / 2, y: top + height / 2 };
+}
+
+// A thumb on a stick, the translate stick's unless another box is given;
+// (dx, dy) is from the stick's centre where it was when the thumb pressed,
+// so a thumb resting on a stick that has moved since stays where it was on
+// the screen.
+export function stickTouch(page: Page, id = 0, box: Node_ = page.$("stick")) {
+  let at: { x: number; y: number } | null = null;
+  let target: Node_ | null = null;
+  const touch = (dx: number, dy: number) => {
+    at ??= centreOf(box);
+    target ??= stickBuilt(page, box);
+    return { identifier: id, target, pageX: at.x + dx, pageY: at.y + dy };
+  };
   return {
-    start(dx = 0, dy = 0) { page.fire(c, "touchstart", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
-    move(dx: number, dy: number) { page.fire(c, "touchmove", { targetTouches: [touch(dx, dy)], changedTouches: [touch(dx, dy)] }); },
-    end() { page.fire(c, "touchend", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
-    cancel() { page.fire(c, "touchcancel", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
+    box,
+    start(dx = 0, dy = 0) {
+      at = null;
+      target = null;
+      const t = touch(dx, dy);
+      page.fire(t.target, "touchstart", { targetTouches: [t], changedTouches: [t] });
+    },
+    move(dx: number, dy: number) { const t = touch(dx, dy); page.fire(t.target, "touchmove", { targetTouches: [t], changedTouches: [t] }); },
+    end() { page.fire(touch(0, 0).target, "touchend", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
+    cancel() { page.fire(touch(0, 0).target, "touchcancel", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
   };
 }
 export type StickTouch = ReturnType<typeof stickTouch>;
+
+// A mouse on a stick, the translate stick's unless another box is given;
+// (dx, dy) is from the stick's centre where it was as the button went down.
+// The stick follows a drag on the document, as it does the release.
+export function mouseStick(page: Page, box: Node_ = page.$("stick")) {
+  let at: { x: number; y: number } | null = null;
+  const point = (dx: number, dy: number) => {
+    at ??= centreOf(box);
+    return { pageX: at.x + dx, pageY: at.y + dy };
+  };
+  return {
+    down(extra: Record<string, unknown> = {}) {
+      at = null;
+      page.fire(stickBuilt(page, box), "mousedown", { button: 0, ...point(0, 0), ...extra });
+    },
+    move(dx: number, dy: number) { page.fire(page.doc, "mousemove", point(dx, dy)); },
+    up() { page.fire(page.doc, "mouseup", { button: 0 }); },
+  };
+}
 
 // A pointer, by its id, going down on an element (the main button unless
 // extra says otherwise), and coming up off it (or the type given instead,

@@ -1,6 +1,6 @@
 // joy.js as the page tests load it (global-setup.ts puts this in its place):
 // each JoyStick the panel builds, and the parameters it was built with,
-// kept by its box's id, the newest last, for page.joy and page.joyParameters
+// kept by its box's id, the newest last, for knob() and knobColours()
 // (fake-dom.ts) to read its knob and its colours.
 import RealJoyStick from "../src/vendor/joy.js";
 import type { JoyStickParameters, StickStatus } from "../src/vendor/joy.js";

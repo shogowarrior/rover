@@ -8,8 +8,8 @@
 // only the first, so one run shows the whole of a regression.
 import fs from "node:fs";
 import path from "node:path";
-import { loadPage, all, flush, connectOpen, pageFrames, found, title, attribute, connected, names, count, stickTouch, press, lift, toSimulator, toRover, answer } from "./fake-dom.ts";
-import type { Page, Node_, Canvas, FakeSocket, FakeEvent, PageOptions, StickTouch, Answer } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, pageFrames, found, title, attribute, connected, names, count, stickTouch, mouseStick, stickBuilt, sticksBuilt, reach, knob, knobColours, press, lift, toSimulator, toRover, answer } from "./fake-dom.ts";
+import type { Page, Node_, FakeSocket, FakeEvent, PageOptions, StickTouch, Answer } from "./fake-dom.ts";
 import { vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
 import { stylesheet, cssRules, blockRules, outside, bodyOf, firstBodyOf, listBodyOf, defaultLook, tokensOf, type CssRule } from "./css.ts";
 import { PANEL_ROOT, checked } from "./harness.ts";
@@ -40,8 +40,8 @@ function matchOf(text: string, re: RegExp): RegExpMatchArray {
 }
 // A case of test/vectors/stick_moves.json.
 interface StickCase { family: string; x: number; yUp: number; [field: string]: unknown }
-// A thumb on the pivot stick's canvas.
-const pivotTouch = (page: Page, id = 0) => stickTouch(page, id, page.pivotCanvas);
+// A thumb on the pivot stick.
+const pivotTouch = (page: Page, id = 0) => stickTouch(page, id, page.$("pivotStick"));
 // Whether the pivot stick and its selector are on, every way the page says
 // so: "on", "off", or what disagrees.
 function pivotsState(page: Page): string {
@@ -81,7 +81,7 @@ test("loads clean from the HTML: one script, ids, initial state", () => {
   check(page.$("phaseCell").hidden === true, "phase hidden at load");
   const wedges = all(page.$("scan")).filter((n) => n.getAttribute("class") === "wedge");
   check(wedges.length === 5, `5 wedges, got ${wedges.length}`);
-  check(page.canvas !== undefined, "joy.js canvas inside #stick");
+  check(sticksBuilt(page.$("stick")).length === 1, "a stick built in #stick");
   check(page.sockets.length === 0, "no socket until asked");
 });
 
@@ -396,12 +396,12 @@ test("touchcancel on the stick stops the repeat and recentres the knob", () => {
   s.start(); s.move(0, -50);
   page.clock.advance(1000);
   check(names(ws).every((n) => n === "MOVE_FORWARD") && count(ws) >= 5, `drove ${names(ws)}`);
-  check(page.joy.GetY() !== "0", "knob deflected");
+  check(knob(page).y !== 0, "knob deflected");
   const before = count(ws);
   s.cancel(); // dispatched on the canvas, bubbles to #stick
   page.clock.advance(3000);
   check(names(ws, before).join() === "STOP", `after cancel ${names(ws, before)}`);
-  check(page.joy.GetX() === "0" && page.joy.GetY() === "0", `knob at ${page.joy.GetX()},${page.joy.GetY()}`);
+  check(knob(page).x === 0 && knob(page).y === 0, `knob at ${JSON.stringify(knob(page))}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -424,7 +424,7 @@ test("touchcancel with an empty changedTouches still releases", () => {
   const s = stickTouch(page, 0);
   s.start(); s.move(0, -50);
   const before = count(ws);
-  page.fire(page.canvas, "touchcancel", { targetTouches: [], changedTouches: [] });
+  page.fire(page.$("stick"), "touchcancel", { targetTouches: [], changedTouches: [] });
   page.clock.advance(1000);
   check(names(ws, before).join() === "STOP", `after ${names(ws, before)}`);
 });
@@ -476,29 +476,18 @@ test("both rotate buttons: the latest wins, releasing it falls back", () => {
 test("mouse-driven stick: hovering a rotate button mid-drag does not stop it", () => {
   const page = loadPage({ touch: false });
   const ws = connectOpen(page);
-  page.fire(page.canvas, "mousedown", { button: 0 });
-  page.fire(page.canvas, "mousemove", { pageX: 115, pageY: 60 });
+  const m = mouseStick(page);
+  m.down(); m.move(0, -55);
   page.fire(page.$("cw"), "pointerleave", { pointerId: 1, button: -1 });
   page.clock.advance(600);
   check(!names(ws).includes("STOP") && count(ws) >= 3, `drag ${names(ws)}`);
   const mark = count(ws);
-  page.fire(page.doc, "mouseup", {});
+  m.up();
   page.clock.advance(600);
   check(names(ws, mark).join() === "STOP", `mouseup ${names(ws, mark)}`);
 });
 
 /* --- the stick latches, primary presses only, repeat phase ---------------- */
-
-// A mouse on a stick's canvas, the translate stick's unless another is
-// given; (dx, dy) is from its centre. joy.js follows a drag on the
-// document, as it does the release.
-function mouseStick(page: Page, c: Canvas = page.canvas) {
-  return {
-    down(extra = {}) { page.fire(c, "mousedown", { button: 0, ...extra }); },
-    move(dx: number, dy: number) { page.fire(page.doc, "mousemove", { pageX: c.width / 2 + dx, pageY: c.height / 2 + dy }); },
-    up() { page.fire(page.doc, "mouseup", { button: 0 }); },
-  };
-}
 
 test("mouse: blur mid-drag with the mouseup lost, then a bare mousemove sends nothing", () => {
   const page = loadPage({ touch: false });
@@ -572,7 +561,7 @@ test("right-click and ctrl-click on the stick never drive, menu suppressed", () 
     const { page, ws } = connected(telemetry(), { touch: false });
     const m = mouseStick(page);
     m.down(press);
-    const menu = page.fire(page.canvas, "contextmenu", { button: 2 });
+    const menu = page.fire(page.$("stick"), "contextmenu", { button: 2 });
     check(menu.defaultPrevented, `${JSON.stringify(press)}: context menu suppressed`);
     // The worst case: the release is lost and the mouse wanders over the page.
     m.move(185, 85);
@@ -973,16 +962,16 @@ test("stick speed is its deflection times the slider, capped at the slider, and 
   const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
   page.$("speed").value = "128";
   page.fire(page.$("speed"), "input");
-  const reach = page.canvas.width / 4; // joy.js's full travel (pushTo)
+  const full = reach(page);
   const s = stickTouch(page);
   const last = () => ws.moves().slice(-1)[0];
-  s.start(); s.move(0, -reach);
+  s.start(); s.move(0, -full);
   check(last().move === CODES.MOVE_FORWARD && last().speed === 128, `full push ${NAMES[last().move]}@${last().speed}`);
   page.clock.advance(300);
-  s.move(reach, -reach);
+  s.move(full, -full);
   check(last().move === CODES.MOVE_DIAGONAL45 && last().speed === 128, `full diagonal ${NAMES[last().move]}@${last().speed}, not over the slider`);
   page.clock.advance(300);
-  s.move(0, -reach / 2);
+  s.move(0, -full / 2);
   check(last().move === CODES.MOVE_FORWARD && Math.abs(last().speed - 64) <= 2, `half push ${NAMES[last().move]}@${last().speed}`);
   s.end();
   page.clock.advance(300);
@@ -990,10 +979,10 @@ test("stick speed is its deflection times the slider, capped at the slider, and 
   // Just inside the deadzone, nothing; just outside it, its share.
   const deadzone = page.evalIn("Driver.DEADZONE");
   const mark = count(ws);
-  s.start(); s.move((reach * (deadzone - 2)) / 100, 0);
+  s.start(); s.move((full * (deadzone - 2)) / 100, 0);
   page.clock.advance(1000);
   check(count(ws) === mark, `a ${deadzone - 2}/100 push sent ${names(ws, mark)}`);
-  s.move((reach * (deadzone + 2)) / 100, 0);
+  s.move((full * (deadzone + 2)) / 100, 0);
   const share = Math.round(((deadzone + 2) / 100) * 128);
   check(last().move === CODES.MOVE_RIGHT && Math.abs(last().speed - share) <= 2, `a ${deadzone + 2}/100 push ${NAMES[last().move]}@${last().speed}, not ${share}`);
   s.end();
@@ -1699,10 +1688,10 @@ test("onManualInput: an armed stick press and a rotate press, never a hover or a
   page.fire(page.$("auto"), "click");
   check(heard.presses() === 4, `Stop and Autonomous: ${heard.presses()}`);
   // The pivot stick takes no press while it is off, and names itself once on.
-  mouseStick(page, page.pivotCanvas).down();
+  mouseStick(page, page.$("pivotStick")).down();
   page.fire(page.doc, "mouseup", { button: 0 });
   ws.serverMsg(telemetry({ scheme: "ADVANCED" }));
-  mouseStick(page, page.pivotCanvas).down();
+  mouseStick(page, page.$("pivotStick")).down();
   check(heard.pressed() === "move,-,-,-,pivot", `named: ${heard.pressed()}`);
 
   const touch = loadPage();
@@ -1880,7 +1869,7 @@ test("tabs: leaving the Drive tab lets go of a held stick: one STOP, then nothin
 test("tabs: the last tab comes back, with the stick sized before it was hidden", () => {
   const page = loadPage({ stored: { "rover.tab": "tabProgram" } });
   check(shown(page) === "tabProgram" && page.$("driveTab").hidden && !page.$("programTab").hidden, `restored ${shown(page)}`);
-  check(page.canvas.width === 230 && page.canvas.height === 230, `stick canvas ${page.canvas.width}x${page.canvas.height}`);
+  check(reach(page) === 230 / 4, `the stick built for a box ${reach(page) * 4} px wide`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 
   for (const stored of [{ "rover.tab": "nonsense" }, {}] as Record<string, string>[]) {
@@ -1910,12 +1899,11 @@ function resizeStick(page: Page, size: number, settle = true) {
   page.resized();
   if (settle) page.clock.advance(page.evalIn("Driver.REFIT_MS"));
 }
-const stickCanvases = (page: Page) => page.$("stick").children.filter((n) => n.tagName === "CANVAS");
 
-test("stick: a resize rebuilds the canvas at the new size once it settles, and sends nothing", () => {
+test("stick: a resize rebuilds the stick at the new size once it settles, and sends nothing", () => {
   const { page, ws } = connected(telemetry(), { frames: true, stickSize: 352 }); // exploring: any frame would take control
-  const first = page.canvas;
-  check(first.width === 352 && first.height === 352, `built at ${first.width}x${first.height}`);
+  const first = stickBuilt(page);
+  check(reach(page) === 352 / 4, `built for ${reach(page) * 4} px`);
 
   // A window edge dragged for longer than REFIT_MS, a new size every half of
   // it: nothing is rebuilt until the last size has held for REFIT_MS, and
@@ -1924,15 +1912,14 @@ test("stick: a resize rebuilds the canvas at the new size once it settles, and s
   for (const size of [300, 280, 260, 230]) {
     resizeStick(page, size, false);
     page.clock.advance(refitMs / 2);
-    check(page.canvas === first, `rebuilt while the size was still changing, at ${page.canvas.width}`);
+    check(stickBuilt(page) === first, `rebuilt while the size was still changing, for ${reach(page) * 4} px`);
   }
   page.clock.advance(refitMs / 2 - 1);
-  check(page.canvas === first, `rebuilt before the last size had held for REFIT_MS, at ${page.canvas.width}`);
+  check(stickBuilt(page) === first, `rebuilt before the last size had held for REFIT_MS, for ${reach(page) * 4} px`);
   page.clock.advance(1);
-  const [second] = stickCanvases(page);
-  check(stickCanvases(page).length === 1 && second !== first && first.parentNode === null, `one new canvas in place of the old: ${stickCanvases(page).length}`);
-  check(second.width === 230 && second.height === 230, `rebuilt at ${second.width}x${second.height}`);
-  check(page.joy.GetWidth() === 230, "the JoyStick drawing it is the new one");
+  const [second] = sticksBuilt(page.$("stick"));
+  check(sticksBuilt(page.$("stick")).length === 1 && second !== first && first.parentNode === null, `one new stick in place of the old: ${sticksBuilt(page.$("stick")).length}`);
+  check(reach(page) === 230 / 4, `rebuilt for ${reach(page) * 4} px`);
 
   // Hidden behind the Program tab the box has no size, and shown again it
   // has the one it had: neither is a new canvas.
@@ -1940,15 +1927,15 @@ test("stick: a resize rebuilds the canvas at the new size once it settles, and s
   resizeStick(page, 230);
   page.fire(page.$("tabDrive"), "click");
   resizeStick(page, 230);
-  check(page.canvas === second, "not rebuilt for a tab switch");
+  check(stickBuilt(page) === second, "not rebuilt for a tab switch");
   page.clock.advance(1000);
   check(count(ws) === 0, `an idle rebuild sent ${names(ws)}`);
 
-  // The new canvas drives, by touch.
+  // The new stick drives, by touch.
   const s = stickTouch(page, 0);
   s.start(); s.move(0, -50);
   s.end();
-  check(names(ws).join() === "MOVE_FORWARD,STOP", `the new canvas drove ${names(ws)}`);
+  check(names(ws).join() === "MOVE_FORWARD,STOP", `the new stick drove ${names(ws)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -1971,7 +1958,7 @@ test("stick: a rebuild under a held stick sends one STOP, then nothing until a f
     let mark = count(ws);
     resizeStick(page, 180);
     check(stoppedByRebuild(page, ws, mark, "MOVE_FORWARD"), `rebuilt under the thumb ${names(ws, mark)}`);
-    check(page.canvas.width === 180, `rebuilt at ${page.canvas.width}`);
+    check(reach(page) === 180 / 4, `rebuilt for ${reach(page) * 4} px`);
     mark = count(ws);
     thumb.move(30, -60); thumb.move(0, -80);
     page.clock.advance(1000);
@@ -2051,7 +2038,7 @@ test("stick: a resize that moves the stick under a held stick sends one STOP at 
     let mark = count(ws);
     moveStick(page, 8, -100);
     check(names(ws, mark).join() === "STOP" && ws.sentAt[count(ws) - 1] === page.clock.now(), `turned under the thumb ${names(ws, mark)}`);
-    check(page.canvas.width === 230, "the same size: no rebuild");
+    check(reach(page) === 230 / 4, "the same size: no rebuild");
     mark = count(ws);
     thumb.move(0, -50); thumb.move(0, -60);
     page.clock.advance(1000);
@@ -2060,7 +2047,7 @@ test("stick: a resize that moves the stick under a held stick sends one STOP at 
     check(count(ws) === mark, `lifting it sent ${names(ws, mark)}`);
     // A fresh press is measured where the stick is now.
     const fresh = stickTouch(page, 1);
-    fresh.start(); fresh.move(0, -50 - 100);
+    fresh.start(); fresh.move(0, -50);
     check(names(ws, mark).join() === "MOVE_FORWARD", `a fresh press drove ${names(ws, mark)}`);
     check(page.errors.length === 0, `errors ${page.errors}`);
   }
@@ -2081,7 +2068,7 @@ test("stick: a resize that moves the stick under a held stick sends one STOP at 
     m.up();
     check(count(ws) === mark, `the mouseup sent ${names(ws, mark)}`);
     const fresh = mouseStick(page);
-    fresh.down(); fresh.move(150, -95);
+    fresh.down(); fresh.move(0, -95);
     check(names(ws, mark).join() === "MOVE_FORWARD", `a fresh click drove ${names(ws, mark)}`);
     check(page.errors.length === 0, `errors ${page.errors}`);
   }
@@ -2142,7 +2129,7 @@ test("stick: a resize that changes the stick's size lets go of a held stick at o
   page.fire(page.win, "resize", { bubbles: false });
   check(names(ws, mark).join() === "STOP" && ws.sentAt[count(ws) - 1] === page.clock.now(), `resized under the thumb ${names(ws, mark)}`);
   page.clock.advance(page.evalIn("Driver.REFIT_MS"));
-  check(page.canvas.width === 180, `rebuilt at ${page.canvas.width}`);
+  check(reach(page) === 180 / 4, `rebuilt for ${reach(page) * 4} px`);
   check(names(ws, mark).join() === "STOP", `the rebuild sent ${names(ws, mark)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
@@ -2174,7 +2161,7 @@ test("stick: a move no resize reports lets go of a held stick at its next report
     check(count(ws) === mark, `lifting it sent ${names(ws, mark)}`);
     // A fresh press is measured where the stick is now.
     const fresh = stickTouch(page, 1);
-    fresh.start(); fresh.move(0, -50 - 25);
+    fresh.start(); fresh.move(0, -50);
     check(names(ws, mark).join() === "MOVE_FORWARD", `a fresh press drove ${names(ws, mark)}`);
     check(page.errors.length === 0, `errors ${page.errors}`);
   }
@@ -2290,7 +2277,7 @@ test("sticks: a touchcancel lets go of its own stick, and the other drives on", 
   let mark = count(ws);
   pivot.cancel();
   check(names(ws, mark).join() === "MOVE_FORWARD", `the pivot touch taken away ${names(ws, mark)}`);
-  check(page.pivotJoy.GetX() === "0" && page.joy.GetY() !== "0", `the pivot knob recentred, the translate knob held: ${page.pivotJoy.GetX()} ${page.joy.GetY()}`);
+  check(knob(page, page.$("pivotStick")).x === 0 && knob(page).y !== 0, `the pivot knob recentred, the translate knob held: ${JSON.stringify(knob(page, page.$("pivotStick")))} ${JSON.stringify(knob(page))}`);
   mark = count(ws);
   page.clock.advance(450);
   check(names(ws, mark).join() === "MOVE_FORWARD,MOVE_FORWARD", `the translate stick drives on ${names(ws, mark)}`);
@@ -2309,7 +2296,7 @@ test("sticks: a touchcancel lets go of its own stick, and the other drives on", 
     pivot.cancel();
     page.clock.advance(450);
     check(names(ws, mark).join() === "MOVE_FORWARD,MOVE_FORWARD", `the pivot touch taken away while the translate stick drove: ${names(ws, mark)}`);
-    check(page.pivotJoy.GetX() === "0" && page.joy.GetY() !== "0", `the pivot knob recentred, the translate knob held: ${page.pivotJoy.GetX()} ${page.joy.GetY()}`);
+    check(knob(page, page.$("pivotStick")).x === 0 && knob(page).y !== 0, `the pivot knob recentred, the translate knob held: ${JSON.stringify(knob(page, page.$("pivotStick")))} ${JSON.stringify(knob(page))}`);
   }
 });
 
@@ -2378,14 +2365,14 @@ test("sticks: a rebuild of either stick lets go of both: one STOP, then nothing 
   const pivot = pivotTouch(page, 1);
   move.start(); pushTo(page, move, 0, 70);
   pivot.start(); pushTo(page, pivot, 60, 60);
-  const translateCanvas = page.canvas;
+  const translateStick = stickBuilt(page);
   let mark = count(ws);
   page.$("pivotStick").clientWidth = 180;
   page.$("pivotStick").clientHeight = 180;
   page.resized();
   page.clock.advance(page.evalIn("Driver.REFIT_MS"));
   check(stoppedByRebuild(page, ws, mark, "PIVOT_RIGHT_FORWARD"), `rebuilt under both thumbs ${names(ws, mark)}`);
-  check(page.pivotCanvas.width === 180 && page.canvas === translateCanvas, "the pivot stick alone built again");
+  check(reach(page, page.$("pivotStick")) === 180 / 4 && stickBuilt(page) === translateStick, "the pivot stick alone built again");
   check(page.$("stick").resizeObserved && page.$("pivotStick").resizeObserved, "both boxes watched for a new size");
   mark = count(ws);
   move.move(-60, 0); pivot.move(40, -40);
@@ -2430,13 +2417,11 @@ const shownScheme = (page: Page) => SCHEMES.filter((s) => isPressed(schemeButton
 const pendingScheme = (page: Page) => SCHEMES.filter((s) => schemeButton(page, s).dataset.pending === "yes").join() || null;
 const hintMoves = (page: Page) => all(page.$("stickHints")).filter((n) => n.dataset.corner).map((n) => `${n.dataset.corner}:${n.dataset.move}`).join();
 
-// Push the stick so that joy.js reports (x, yUp): it reads a deflection of
-// maxMoveStick pixels as 100, and that is (w - (w/2 + 10))/2 + 5 for a
-// canvas w wide.
+// Push the stick so that it reports (x, yUp), each out of 100 at its full
+// reach.
 function pushTo(page: Page, s: StickTouch, x: number, yUp: number) {
-  const w = page.canvas.width;
-  const reach = (w - (w / 2 + 10)) / 2 + 5;
-  s.move((x * reach) / 100, (-yUp * reach) / 100);
+  const full = reach(page, s.box);
+  s.move((x * full) / 100, (-yUp * full) / 100);
 }
 
 // Unknown is not broken: the owner read a greyed toggle with no rover as
@@ -2881,8 +2866,8 @@ test("schemes: the stick hints cannot take a touch from joy.js, and nothing abov
   // attribute.
   const page = loadPage();
   const ancestors: Node_[] = [];
-  for (const canvas of [page.canvas, page.pivotCanvas]) {
-    for (let n = canvas.parentNode; n && n.tagName !== "BODY"; n = n.parentNode) if (!ancestors.includes(n)) ancestors.push(n);
+  for (const built of [stickBuilt(page), stickBuilt(page, page.$("pivotStick"))]) {
+    for (let n = built.parentNode; n && n.tagName !== "BODY"; n = n.parentNode) if (!ancestors.includes(n)) ancestors.push(n);
   }
   check(["stick", "pivotStick", "movePad", "pivotPad", "driveTab"].every((id) => ancestors.some((n) => n.id === id)), `ancestors ${ancestors.map((n) => n.id || n.tagName)}`);
   let checked = 0;
@@ -3389,7 +3374,7 @@ test("schemes: telemetry flipping the scheme mid-hold lets go of the pivot stick
   // NORMAL a click on the pivot stick drives nothing.
   {
     const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }), { touch: false });
-    const m = mouseStick(page, page.pivotCanvas);
+    const m = mouseStick(page, page.$("pivotStick"));
     m.down(); m.move(95, 0);
     check(names(ws).join() === "PIVOT_RIGHT_FORWARD", `mouse ${names(ws)}`);
     let mark = count(ws);
@@ -5334,8 +5319,8 @@ test("the view: one pane beside both tabs, its content picked by the target, nev
   check(kids.join() === "heldBy,scan,roverAway,simSlot,readouts,roverLog",
     `the line saying who has control, the scan, the line saying the rover explores, the simulator's slot, the readouts and the log's drawer: ${kids}`);
   check(page.$("motorsFault").parentNode === page.$("scan").parentNode, "the fault in the scan's card");
-  for (const canvas of [page.canvas, page.pivotCanvas]) {
-    for (let n = canvas.parentNode; n; n = n.parentNode) check(n !== view, "not an ancestor of a stick");
+  for (const box of [page.$("stick"), page.$("pivotStick")]) {
+    for (let n: Node_ | null = box; n; n = n.parentNode) check(n !== view, "not an ancestor of a stick");
   }
   // One view of the simulator, in one slot: none of the slots and folds it
   // used to move between.
@@ -6859,7 +6844,7 @@ test("look: a remembered look is on <html> from the start; an unknown one, or st
   check(worn(page) === "blueprint-dark", `wears ${worn(page)}`);
   check(checkedTheme(page) === "blueprint" && pressedFlavour(page) === "Dark", `its tile checked, its flavour pressed: ${checkedTheme(page)}, ${pressedFlavour(page)}`);
   check(page.firstPaintThemeColor === "#0b1a33" && themeColor(page) === "#0b1a33", `the browser's bar in its --case from the first paint: ${page.firstPaintThemeColor}, then ${themeColor(page)}`);
-  check(page.joyParameters.internalFillColor === "#3fc9b8", `the knob in its --live: ${page.joyParameters.internalFillColor}`);
+  check(knobColours(page).internalFillColor === "#3fc9b8", `the knob in its --live: ${knobColours(page).internalFillColor}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 
   const fallbacks: PageOptions[] = [{ stored: { "rover.look": "neon" } }, { stored: { "rover.look": "" } }, { storage: "throws" }, { storage: "null" }];
@@ -7012,7 +6997,7 @@ test("look: Options hangs from the top below the cells, never runs off the scree
 test("look: the stick's knob is painted from the look's tokens", () => {
   const page = loadPage();
   const root = defaultLook().declared;
-  const knob = page.joyParameters;
+  const knob = knobColours(page);
   check(knob.internalFillColor === root.get("--live"), `fill ${knob.internalFillColor}, --live ${root.get("--live")}`);
   check(knob.internalStrokeColor === root.get("--stick-rim"), `rim ${knob.internalStrokeColor}, --stick-rim ${root.get("--stick-rim")}`);
   check(knob.externalStrokeColor === root.get("--stick-ring"), `ring ${knob.externalStrokeColor}, --stick-ring ${root.get("--stick-ring")}`);
@@ -7028,7 +7013,7 @@ test("look: with no look to read, the panel still loads, and Stop still stops", 
   const { page, ws } = connected(telemetry(), { looks: `[data-look="console-dark"] { ${blank} }` }); // exploring
   check(page.errors.length === 0, `errors ${page.errors}`);
   check(page.firstPaintThemeColor === DEFAULT_CASE && themeColor(page) === DEFAULT_CASE, `the browser's bar as index.html gives it: ${page.firstPaintThemeColor}, ${themeColor(page)}`);
-  const knob = page.joyParameters;
+  const knob = knobColours(page);
   check(!("internalFillColor" in knob) && !("internalStrokeColor" in knob) && !("externalStrokeColor" in knob), `joy.js's own colours: ${JSON.stringify(knob)}`);
   page.fire(page.$("stop"), "click");
   check(names(ws).join() === "STOP", `Stop sent ${names(ws)}`);
@@ -7036,7 +7021,7 @@ test("look: with no look to read, the panel still loads, and Stop still stops", 
 
 test("look: a change under a held stick lets go of it: one STOP, nothing until a fresh press, and the knob in the new look", () => {
   const { page, ws } = connected(telemetry({ mode: "MANUAL" }), { looks: TEST_LOOKS });
-  const first = page.canvas;
+  const first = stickBuilt(page);
   const thumb = stickTouch(page, 0);
   thumb.start(); thumb.move(0, -50);
   page.clock.advance(250);
@@ -7045,12 +7030,12 @@ test("look: a change under a held stick lets go of it: one STOP, nothing until a
   pickLook(page, "console-light");
   check(names(ws, mark).join() === "STOP" && ws.sentAt.at(-1) === page.clock.now(), `the change sent ${names(ws, mark)}`);
   check(page.$("stickLabel").textContent === page.evalIn("FamilySelector.PRESS_AGAIN"), `the caption asks for a fresh press: '${page.$("stickLabel").textContent}'`);
-  check(page.canvas !== first && first.parentNode === null && stickCanvases(page).length === 1, "one new canvas in place of the old");
+  check(stickBuilt(page) !== first && first.parentNode === null && sticksBuilt(page.$("stick")).length === 1, "one new stick in place of the old");
   check(first.width === 0 && first.height === 0, `the old canvas emptied: ${first.width} x ${first.height}`);
-  const knob = page.joyParameters;
+  const knob = knobColours(page);
   check(knob.internalFillColor === "#0a6f63" && knob.internalStrokeColor === "#054a42" && knob.externalStrokeColor === "#a3adb8",
     `the knob in console-light: ${JSON.stringify(knob)}`);
-  check(page.joy.GetWidth() === 230, `built at the box's size: ${page.joy.GetWidth()}`);
+  check(reach(page) === 230 / 4, `built at the box's size: ${reach(page) * 4}`);
   // A second change before the fresh press sends nothing, and still asks for one.
   pickLook(page, "blueprint-dark");
   check(count(ws) === mark + 1, `the second change sent ${names(ws, mark + 1)}`);
@@ -7089,7 +7074,7 @@ test("look: a change under both sticks lets go of both with one STOP, and each a
   pickLook(page, "console-light");
   check(names(ws, mark).join() === "STOP", `the change sent ${names(ws, mark)}`);
   check(asks() === "move,pivot", `both ask: ${asks()}`);
-  check(page.pivotJoyParameters.internalFillColor === "#0a6f63" && page.joyParameters.internalFillColor === "#0a6f63", "both knobs in the new look");
+  check(knobColours(page, page.$("pivotStick")).internalFillColor === "#0a6f63" && knobColours(page).internalFillColor === "#0a6f63", "both knobs in the new look");
   move.end(); pivot.end();
 
   // A fresh press of one stick answers its own request; the other still
@@ -7124,13 +7109,13 @@ test("look: a change under both sticks lets go of both with one STOP, and each a
 
 test("look: a change with nothing held sends nothing, and builds the knob in the new look", () => {
   const { page, ws } = connected(telemetry(), { looks: TEST_LOOKS }); // exploring
-  const first = page.canvas;
+  const first = stickBuilt(page);
   const caption = page.$("stickLabel").textContent;
   pickLook(page, "blueprint-dark");
   page.clock.advance(1000);
   check(count(ws) === 0, `sent ${names(ws)}`);
   check(page.$("stickLabel").textContent === caption, `the caption asks for nothing: '${page.$("stickLabel").textContent}', was '${caption}'`);
-  check(page.canvas !== first && page.joyParameters.internalFillColor === "#3fc9b8", `the knob ${page.joyParameters.internalFillColor}`);
+  check(stickBuilt(page) !== first && knobColours(page).internalFillColor === "#3fc9b8", `the knob ${knobColours(page).internalFillColor}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -7138,14 +7123,14 @@ test("look: a change while the Drive tab is hidden builds the stick as it is sho
   // joy.js cannot draw a stick at no size: a hidden one waits.
   const page = loadPage({ frames: true, looks: TEST_LOOKS });
   const ws = connectOpen(page);
-  const first = page.canvas;
+  const first = stickBuilt(page);
   page.fire(page.$("tabProgram"), "click");
   resizeStick(page, 230);
   pickLook(page, "console-light");
-  check(page.canvas === first && page.joyParameters.internalFillColor !== "#0a6f63", "nothing built while hidden");
+  check(stickBuilt(page) === first && knobColours(page).internalFillColor !== "#0a6f63", "nothing built while hidden");
   page.fire(page.$("tabDrive"), "click");
-  check(page.canvas !== first && page.canvas.width === 230, `built as it is shown, at ${page.canvas.width}`);
-  check(page.joyParameters.internalFillColor === "#0a6f63", `in the new look: ${page.joyParameters.internalFillColor}`);
+  check(stickBuilt(page) !== first && reach(page) === 230 / 4, `built as it is shown, for ${reach(page) * 4} px`);
+  check(knobColours(page).internalFillColor === "#0a6f63", `in the new look: ${knobColours(page).internalFillColor}`);
 
   // Built then, not when the box's size settles: a press that lands as the
   // tab shows is not let go of a moment later.
@@ -7158,9 +7143,9 @@ test("look: a change while the Drive tab is hidden builds the stick as it is sho
   check(names(ws).at(-1) === "STOP", `its release stopped: ${names(ws).at(-1)}`);
   const mark = count(ws);
   // Built in it once: a settle at the same size, later, builds nothing.
-  const built = page.canvas;
+  const built = stickBuilt(page);
   resizeStick(page, 230);
-  check(page.canvas === built, "the same size and the same look: no rebuild");
+  check(stickBuilt(page) === built, "the same size and the same look: no rebuild");
   check(count(ws) === mark, `sent ${names(ws, mark)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
