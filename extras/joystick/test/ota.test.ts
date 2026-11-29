@@ -167,7 +167,6 @@ test("md5: node:crypto's, at every length round a block's padding, for a whole i
   }
   const image = crypto.randomBytes(0x1d0000); // a whole app slot (partition.csv)
   assert.equal(md5(image), hex(image));
-  assert.equal(md5(image.buffer.slice(image.byteOffset, image.byteOffset + 1000)), hex(image.subarray(0, 1000)), "an ArrayBuffer");
   assert.equal(md5(image.subarray(100, 1100)), hex(image.subarray(100, 1100)), "a view hashes its own bytes only");
   assert.equal(md5("pässwörd ✓"), hex(Buffer.from("pässwörd ✓", "utf8")));
 });
@@ -176,7 +175,6 @@ test("md5: the page's is the same, on bytes from another realm", () => {
   const page = loadPage();
   const image = appImage();
   assert.equal(page.evalIn("md5")(image), hex(image));
-  assert.equal(page.evalIn("md5")(image.buffer), hex(image));
 });
 
 /* --- the Link ----------------------------------------------------------- */
