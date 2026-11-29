@@ -78,5 +78,12 @@ export function lookBlocks(extra = ""): LookBlock[] {
   });
 }
 
+// The default look, Console Dark: the block that :root takes too.
+export function defaultLook(): LookBlock {
+  const look = lookBlocks().find((block) => block.selector.startsWith(":root"));
+  if (look === undefined) throw new Error("looks.css gives :root no look");
+  return look;
+}
+
 // A look's tokens: what it declares but color-scheme.
 export const tokensOf = (look: LookBlock): string[] => [...look.declared.keys()].filter((name) => name.startsWith("--"));

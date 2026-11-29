@@ -241,8 +241,9 @@
               <div class="firmware" role="group" aria-labelledby="firmwareLabel">
                 <p class="firmwareRunning"><span class="label">Rover runs</span><output id="firmwareBuild">—</output></p>
                 <p class="firmwareRunning" title="The commit this page was built from. Build the panel again after every update of the repository (npm run build in extras/joystick): an older page may not speak the rover's protocol."><span class="label">This panel</span><output id="panelBuild">—</output></p>
-                <!-- Installed as an app (src/pwa.ts), once a newer build has been
-                     served: it runs from the next time the app opens. -->
+                <!-- Served from this computer (src/pwa.ts), once a newer build has
+                     been served: its service worker waits, and the newer build runs
+                     once every window of the panel has closed. -->
                 <p class="panelNewer" id="panelNewer" hidden>A newer build is ready: close every window of this panel, then open it again.</p>
                 <div class="firmwareFile">
                   <button type="button" id="firmwareChoose">Choose file…</button>

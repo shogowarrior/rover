@@ -12,15 +12,18 @@ import { build } from "vite";
 import { afterAll, beforeAll, test } from "vitest";
 import { RoverBlocks } from "../src/blocks.ts";
 import { panelBuild } from "../vite.config.ts";
-import { lookBlocks } from "./css.ts";
+import { defaultLook } from "./css.ts";
 import { PANEL_ROOT } from "./harness.ts";
 
 let out = "";
 let html = "";
+// Every module the build put in the page, by its path.
+let modules: string[] = [];
 
 beforeAll(async () => {
   out = fs.mkdtempSync(path.join(os.tmpdir(), "rover-dist-"));
-  await build({ root: PANEL_ROOT, configFile: path.join(PANEL_ROOT, "vite.config.ts"), logLevel: "warn", build: { outDir: out, emptyOutDir: true } });
+  const recorder = { name: "record-modules", buildEnd(this: { getModuleIds(): IterableIterator<string> }) { modules = [...this.getModuleIds()]; } };
+  await build({ root: PANEL_ROOT, configFile: path.join(PANEL_ROOT, "vite.config.ts"), logLevel: "warn", plugins: [recorder], build: { outDir: out, emptyOutDir: true } });
   html = fs.readFileSync(path.join(out, "index.html"), "utf8");
 });
 afterAll(() => fs.rmSync(out, { recursive: true, force: true }));
@@ -70,6 +73,22 @@ test("the built page says the commit it was built from, for Options to show", ()
   assert.ok(html.includes(panelBuild()), `the build's stamp, ${panelBuild()}`);
 });
 
+// AGENTS.md: every version pinned exactly, in package.json as in the lock,
+// the packages the page ships among them, though one comes in through a
+// plugin (vite-plugin-pwa's registerSW imports workbox-window); and a
+// package a script runs through npx, outside the lock, names its version.
+test("every package the built page holds is pinned exactly in package.json, and so is every one an npm script fetches", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PANEL_ROOT, "package.json"), "utf8")) as { dependencies: Record<string, string>; devDependencies: Record<string, string>; scripts: Record<string, string> };
+  const exact = /^\d+\.\d+\.\d+$/;
+  const shipped = new Set(modules.flatMap((id) => id.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\//)?.[1] ?? []));
+  assert.ok(shipped.has("blockly") && shipped.has("workbox-window"), `the packages in the page as this test knows them: ${[...shipped].join(", ")}`);
+  for (const name of shipped) assert.match(pkg.dependencies[name] ?? "(not a dependency)", exact, name);
+  for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) assert.match(version, exact, name);
+  for (const [script, command] of Object.entries(pkg.scripts)) {
+    for (const [, fetched] of command.matchAll(/\bnpx\b(?:\s+--?[\w-]+)*\s+(\S+)/g)) assert.match(fetched!, /@\d+\.\d+\.\d+$/, `${script}: ${fetched}`);
+  }
+});
+
 /* --- the app to install (vite.config.ts, src/pwa.ts) -------------------- */
 
 interface Manifest {
@@ -86,11 +105,6 @@ const pngSize = (file: string): string => {
   const bytes = fs.readFileSync(file);
   return `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`;
 };
-const consoleDark = () => {
-  const look = lookBlocks().find((l) => l.id === "console-dark");
-  assert.ok(look, "Console Dark, the default look");
-  return look.declared;
-};
 
 test("the built page asks for no manifest or icon itself: a page opened from disk must fetch nothing", () => {
   assert.doesNotMatch(markup(), /<link\b[^>]*\brel="?(manifest|apple-touch-icon|icon)\b/);
@@ -104,7 +118,8 @@ test("the app's manifest opens the panel on its own, and names icons beside it o
   for (const icon of app.icons) {
     const file = path.join(out, icon.src);
     assert.ok(fs.existsSync(file), `${icon.src}, which the manifest names`);
-    assert.equal(pngSize(file), icon.sizes, icon.src);
+    if (icon.type === "image/svg+xml") assert.equal(icon.sizes, "any", icon.src);
+    else assert.equal(pngSize(file), icon.sizes, icon.src);
   }
   const sizes = app.icons.filter((icon) => icon.purpose === undefined).map((icon) => icon.sizes);
   assert.ok(sizes.includes("192x192") && sizes.includes("512x512"), "the two sizes a browser installs from");
@@ -113,8 +128,15 @@ test("the app's manifest opens the panel on its own, and names icons beside it o
   assert.equal(pngSize(path.join(out, "apple-touch-icon-180x180.png")), "180x180");
 });
 
+test("every file of the app's is one something asks for: the manifest, the page's own links, or the browser's favicon", () => {
+  const linked = [...fs.readFileSync(path.join(PANEL_ROOT, "src", "pwa.ts"), "utf8").matchAll(/"([\w-]+\.(?:webmanifest|png))"/g)].map((m) => m[1]!);
+  const asked = new Set([...manifest().icons.map((icon) => icon.src), ...linked, "favicon.ico"]);
+  assert.ok(asked.has("manifest.webmanifest"), "pwa.ts's links as this test reads them");
+  assert.deepEqual(fs.readdirSync(path.join(PANEL_ROOT, "public")).filter((file) => !asked.has(file)), []);
+});
+
 test("the app starts in the default look's colours, and its icon is drawn in them", () => {
-  const look = consoleDark();
+  const look = defaultLook().declared;
   const app = manifest();
   assert.equal(app.background_color, look.get("--case"));
   assert.equal(app.theme_color, look.get("--case"));
@@ -123,13 +145,15 @@ test("the app starts in the default look's colours, and its icon is drawn in the
   assert.deepEqual([...colours].sort(), [look.get("--case"), look.get("--live")].sort());
 });
 
-test("the service worker keeps every file of the build, so the app opens with nothing serving it", () => {
+test("the service worker keeps every file of the build, once each and by its content, so the app opens with nothing serving it and knows a newer build", () => {
   const worker = fs.readFileSync(path.join(out, "sw.js"), "utf8");
   // The precache list, minified or (under the tests' NODE_ENV) not: each
   // file and the hash of its content, by which a newer build is told apart.
   const entries = [...worker.matchAll(/"?url"?\s*:\s*"([^"]+)"\s*,\s*"?revision"?\s*:\s*("[0-9a-f]+"|null)/g)].map((m) => ({ file: m[1]!, revision: m[2]! }));
   const kept = new Set(entries.map((entry) => entry.file));
   assert.deepEqual(entries.filter((entry) => entry.revision === "null").map((entry) => entry.file), [], "kept with no revision, so never updated");
+  const byRevision = Map.groupBy(entries, (entry) => entry.revision);
+  assert.deepEqual([...byRevision.values()].filter((same) => same.length > 1).map((same) => same.map((entry) => entry.file)), [], "the same file kept under two names");
   const files = fs.readdirSync(out, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => path.relative(out, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))

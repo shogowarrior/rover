@@ -85,8 +85,9 @@ default install path, `~/.platformio/penv/bin/pio`.
    Or install it as an app on this computer: `npm run serve` in
    `extras/joystick` serves the build on `http://localhost:8767`; open that
    and install it (in Chrome or Edge, the install button in the address
-   bar; in Safari, File, Add to Dock). The app keeps every file, so it
-   opens and drives with nothing serving it. After an update, build it and
+   bar; in Safari, File, Add to Dock), and open the app once while it is
+   still served. From then on it keeps every file, so it opens and drives
+   with nothing serving it. After an update, build it and
    serve it once more, then open the app: Options, Firmware, says when a
    newer build is ready, which runs once every window of the app has
    closed. Only the computer serving it can install it: a browser installs

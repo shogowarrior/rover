@@ -493,7 +493,7 @@ open the rover's `ws://` link, so only a page served over http from
 `localhost`, `127.0.0.1` or `[::1]` becomes one (`servedHere()` in
 `pwa.ts`): there it registers the service worker (vite-plugin-pwa's
 `generateSW`, through its `registerSW`), then links the manifest and the
-iPhone icon. A page opened from disk links nothing and asks for nothing,
+icon Safari's Add to Dock takes (`apple-touch-icon`). A page opened from disk links nothing and asks for nothing,
 so the manifest is `public/manifest.webmanifest` rather than one the plugin
 writes into every page. The worker keeps every file of the build, each by
 its content's hash (`dontCacheBustURLsMatching` in `vite.config.ts` says
@@ -507,7 +507,11 @@ script in its `<head>` puts the remembered look on before the first paint,
 and another, first in `<body>` because the build puts the stylesheets at the
 end of `<head>`, colours the browser's bar in that look.
 Every version is pinned exactly, in `package.json` and `package-lock.json`,
-as the firmware's are in `platformio.ini`. The panel reads like the
+as the firmware's are in `platformio.ini`: the page's packages too, one
+of which only a plugin imports (workbox-window, for `registerSW`), and the
+one package outside the lock, which `npm run icons` fetches through npx by
+its exact version so that `npm ci` never installs its image library.
+`test/build.test.ts` checks all three. The panel reads like the
 firmware: small classes in `extras/joystick/src/`, each documenting its
 contract in its header, wired by `app.ts`, the composition root, which
 `main.ts` loads and whose header lists them. The modules named below are

@@ -473,8 +473,8 @@ app to install, served from this computer by `npm run serve`
 (`localhost:8767`: features.md, F11, says why), which opens and drives
 offline once installed, and takes MD5 from @noble/hashes; it weighed the
 popovers and graphs against libraries and kept them (features.md says
-why). The third, simple UI improvements, the control stack among them,
-with the stick on nipplejs in joy.js's place.
+why). The third brings simple UI improvements, the control stack among
+them, with the stick on nipplejs in joy.js's place.
 
 ## Current work
 

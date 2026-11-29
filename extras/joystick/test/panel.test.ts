@@ -11,7 +11,7 @@ import path from "node:path";
 import { loadPage, all, flush, connectOpen, pageFrames, found, title, attribute, connected, names, count, stickTouch, press, lift, toSimulator, toRover, answer } from "./fake-dom.ts";
 import type { Page, Node_, Canvas, FakeSocket, FakeEvent, PageOptions, StickTouch, Answer } from "./fake-dom.ts";
 import { vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
-import { stylesheet, cssRules, blockRules, outside, bodyOf, firstBodyOf, listBodyOf, lookBlocks, tokensOf, type CssRule } from "./css.ts";
+import { stylesheet, cssRules, blockRules, outside, bodyOf, firstBodyOf, listBodyOf, defaultLook, tokensOf, type CssRule } from "./css.ts";
 import { PANEL_ROOT, checked } from "./harness.ts";
 import { degrees, fitSteps } from "../src/support.ts";
 import * as protocol from "../src/protocol.ts";
@@ -6523,7 +6523,7 @@ const TEST_LOOKS = `
 [data-look="console-light"] { --case: #f4f6f8; --live: #0a6f63; --faint: #a3adb8; --stick-rim: #054a42; --stick-ring: var(--faint); }
 [data-look="blueprint-dark"] { --case: #0b1a33; --live: #3fc9b8; --faint: #34507c; }`;
 const { LOOKS } = LookPicker;
-const DEFAULT_CASE = lookBlocks()[0].declared.get("--case");
+const DEFAULT_CASE = defaultLook().declared.get("--case");
 const lookRadios = (page: Page) => page.$("lookChoice").querySelectorAll('input[name="look"]');
 const flavourSegments = (page: Page) => page.$("flavourChoice").querySelectorAll("button");
 const checkedTheme = (page: Page) => lookRadios(page).filter((radio) => radio.checked).map((radio) => radio.getAttribute("value")).join();
@@ -7011,7 +7011,7 @@ test("look: Options hangs from the top below the cells, never runs off the scree
 
 test("look: the stick's knob is painted from the look's tokens", () => {
   const page = loadPage();
-  const root = lookBlocks()[0].declared;
+  const root = defaultLook().declared;
   const knob = page.joyParameters;
   check(knob.internalFillColor === root.get("--live"), `fill ${knob.internalFillColor}, --live ${root.get("--live")}`);
   check(knob.internalStrokeColor === root.get("--stick-rim"), `rim ${knob.internalStrokeColor}, --stick-rim ${root.get("--stick-rim")}`);
@@ -7024,7 +7024,7 @@ test("look: the stick's knob is painted from the look's tokens", () => {
 // colour, and the panel stopped loading before Stop was wired. The stick
 // takes joy.js's own colours instead, and the rest of the panel loads.
 test("look: with no look to read, the panel still loads, and Stop still stops", () => {
-  const blank = tokensOf(lookBlocks()[0]).map((name) => `${name}: ;`).join(" ");
+  const blank = tokensOf(defaultLook()).map((name) => `${name}: ;`).join(" ");
   const { page, ws } = connected(telemetry(), { looks: `[data-look="console-dark"] { ${blank} }` }); // exploring
   check(page.errors.length === 0, `errors ${page.errors}`);
   check(page.firstPaintThemeColor === DEFAULT_CASE && themeColor(page) === DEFAULT_CASE, `the browser's bar as index.html gives it: ${page.firstPaintThemeColor}, ${themeColor(page)}`);
