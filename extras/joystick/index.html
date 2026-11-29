@@ -250,7 +250,11 @@
                 <!-- Served from this computer (src/pwa.ts), once a newer build has
                      been served: its service worker waits, and the newer build runs
                      once every window of the panel has closed. -->
-                <p class="panelNewer" id="panelNewer" hidden>A newer build is ready: close every window of this panel, then open it again.</p>
+                <p class="panelNote" id="panelNewer" hidden>A newer build is ready: close every window of this panel, then open it again.</p>
+                <!-- Served to the local network (src/pwa.ts), where a browser has
+                     no service worker and no screen wake lock, over plain http
+                     from a name anything on that network could answer. -->
+                <p class="panelNote" id="panelServed" hidden>Served over your network: it opens only while that computer serves it (npm run serve:lan) and keeps no copy here. It cannot keep the screen awake, and a screen that locks drops the link: lengthen Auto-Lock while the rover explores. Update the rover's firmware from that computer, not here: anything on the network could serve a page in this one's place.</p>
                 <div class="firmwareFile">
                   <button type="button" id="firmwareChoose">Choose file…</button>
                   <span id="firmwareChosen">No file chosen</span>

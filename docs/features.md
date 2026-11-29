@@ -22,7 +22,10 @@ whether a finer sonar sweep would be better, is
 [F10](#f10-a-finer-sweep-when-exploring), done; its panel half, the panel
 in TypeScript on well-kept libraries, an installable PWA, and simple UI
 improvements, is [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements),
-under way.
+done. The owner's question of 2026-11-29, whether the panel works from
+GitHub Pages and installs on an iPad, is
+[F12](#f12-the-panel-on-an-ipad-served-from-the-mac): not from GitHub
+Pages, but from the Mac over WiFi, done.
 [project/handoff.md](project/handoff.md) says where the
 project stands and how a thread starts; this file is the goal's detail.
 
@@ -176,6 +179,14 @@ these are just some of the ideas. you can check for improvements. i have made th
 and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices
 ```
 
+On 2026-11-29 the owner asked where the panel can be served from, then
+chose "Yes, build the iPad route" on the question "Make the panel open on
+the iPad from your Mac over WiFi?":
+
+```text
+You can do it. You have deleted before. I don’t see much difference in artifact. Have you updated it? Also, will it work from github pages? When you said it can be installed as an app on iPad
+```
+
 ## Coverage
 
 | The owner's words | Where |
@@ -252,9 +263,13 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
 | think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
-| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements under way (PR 3), the sticks on nipplejs and what a held stick says done |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements done (PR 3), the sticks on nipplejs and what a held stick says among them |
 | i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
 | and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
+| You can do it. You have deleted before. | Done: the merged branches deleted on GitHub from the owner's Mac, 2026-11-29; the rule is Shipping in [project/instructions.md](project/instructions.md) |
+| I don’t see much difference in artifact. Have you updated it? | Answered: the try-it link was rebuilt from main after PR #18 (version 14); its changes from version 13 were the sticks and small fixes, which look alike at a glance |
+| will it work from github pages? | [F12](#f12-the-panel-on-an-ipad-served-from-the-mac): no; a page served over https may not open the rover's `ws://` link, and the rover refuses a page from anywhere but a file, this computer or the local network |
+| When you said it can be installed as an app on iPad | [F12](#f12-the-panel-on-an-ipad-served-from-the-mac): done, from the Mac over WiFi (`npm run serve:lan`), added to the iPad's Home Screen |
 
 ## Order of work
 
@@ -2688,7 +2703,77 @@ file, this computer or the local network (`protocol::originAllowed()`). So
 the app installs from `localhost`, served by this computer; the file from
 disk stays the way that needs nothing running. A page served over the
 local network (to an iPad, say) is not a secure context, so it cannot
-become the app there either.
+become the app there either: it goes on a Home Screen as one that opens
+only while the computer serves it
+([F12](#f12-the-panel-on-an-ipad-served-from-the-mac)).
+
+## F12. The panel on an iPad, served from the Mac
+
+**Asked.** On 2026-11-29 (verbatim above): "will it work from github pages?
+When you said it can be installed as an app on iPad". Then "Yes, build the
+iPad route", on the question "Make the panel open on the iPad from your Mac
+over WiFi?".
+
+**Before.** The installable app came only from `npm run serve`, which
+served the build to the computer itself (`localhost:8767`), so it installed
+on the Mac and nowhere else; an iPad could open neither the file from disk
+nor the served page. GitHub Pages cannot serve the panel to drive the rover
+either: a page served over https may not open the rover's `ws://` link
+(mixed content), and the rover refuses a browser page from anywhere but a
+file, this computer or the local network (`protocol::originAllowed()`), so
+a `github.io` page is refused even where the browser would let it try.
+
+**Done.**
+
+- `npm run serve:lan` in `extras/joystick` serves the build as `npm run
+  serve` does, on port 8767, to the local network too (`vite preview
+  --host`). Vite refuses a request for a name it does not know (against DNS
+  rebinding) but answers one by IP address or for `localhost`;
+  `vite.config.ts` lets it answer a `.local` name too, the name a Mac has
+  on the network. `test/build.test.ts` starts the preview server with the
+  real config and asks it for `my-mac.local`, an IP address and
+  `localhost` (answered), and for other names (refused).
+- A page served over http from another host the rover lets in
+  (`servedOnNetwork()` in `pwa.ts`: a private IPv4 address, a `.local` name
+  or a name with no dot) links the app's manifest and Home Screen icon at
+  once, and registers no service worker: a page served over the network is
+  no secure context, and a browser gives it none. So Safari's Add to Home
+  Screen takes it as the app (the manifest's name, icon and standalone
+  display), which opens only while the Mac serves it, with no copy kept.
+  Options says so under "This panel", and that it cannot keep the screen
+  awake (the wake lock needs a secure context too), so a screen that locks
+  drops the link: lengthen Auto-Lock while the rover explores. A page from
+  a host the rover refuses, or served over https, links nothing, as before.
+  Every 127 address is this computer's, a secure context, where the page
+  becomes the app that keeps its copy, as at `localhost`.
+- The panel's rule for hosts is a copy of the firmware's, so the two share
+  their cases: `test/vectors/origins.json` holds every origin
+  `test/test_protocol` checks `originAllowed()` against, and
+  `test/pwa.test.ts` checks that the page links the app on exactly the
+  ones over http the rover lets in (with two names of 63 and 64
+  characters, where the firmware stops reading one).
+
+**For the owner, when wanted.** On the Mac: `npm ci && npm run build &&
+npm run serve:lan` in `extras/joystick` (the first time, macOS asks
+whether Node may accept incoming connections: Allow). The Mac's name is in
+System Settings, General, Sharing, under Local hostname (say
+`Operator-MacBook-Air.local`). On the iPad, on the same WiFi: Safari,
+`http://<that name>:8767`, then Share, Add to Home Screen. The icon opens
+the panel as an app, without Safari's bars, while the Mac serves it; with
+the Mac asleep or the server stopped, it says it cannot connect. The
+address the server prints by number works too, but the router may hand
+the Mac another one later, where the name stays.
+
+**Watch for, on the iPad.** The page cannot keep the screen awake, so the
+iPad's Auto-Lock locks it while nobody touches it, which hides the page
+and, on iOS, drops the link. A running program stops then, as on any
+hidden page; a rover exploring on its own goes on exploring, and Stop
+needs the iPad unlocked and the link made again first. Set Auto-Lock
+longer (Settings, Display & Brightness) while the rover explores or a
+program runs. And update the rover's firmware from the Mac's own copy
+(opened from disk or `localhost`), not from the iPad: the page comes over
+plain http from a name anything on the WiFi could answer, so a page of
+someone else's could take the OTA password typed into Options, Firmware.
 
 ## Menu or explicit: every control
 

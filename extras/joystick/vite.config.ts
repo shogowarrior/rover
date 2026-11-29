@@ -79,5 +79,10 @@ export default defineConfig({
   server: { port: 8766, strictPort: true },
   // `npm run serve`, the build as the app installs from: on a port of its
   // own, so that the app's service worker never answers for the dev server.
-  preview: { port: 8767, strictPort: true },
+  // `npm run serve:lan` serves it to the local network too (--host), for a
+  // tablet's Home Screen (src/pwa.ts). Vite answers a request by IP address
+  // or for localhost, and refuses any other name it is asked for, against DNS
+  // rebinding; a Mac's own name on the network ends ".local", as the names
+  // the rover lets a page in from may (protocol::originAllowed()).
+  preview: { port: 8767, strictPort: true, allowedHosts: [".local"] },
 });

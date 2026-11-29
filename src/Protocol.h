@@ -133,6 +133,9 @@ const char* padName(PadState state);
 // determined one: a sandboxed frame's Origin is "null" too, which is why
 // updates over the link need a password (features::LINK_UPDATE_NEEDS_PASSWORD).
 // Clients that are not browsers send no Origin, and are let in.
+// extras/joystick/src/pwa.ts copies the rule for hosts (servedHere() and
+// servedOnNetwork()), linking the app's manifest only on a page served from
+// a host this lets in; test/vectors/origins.json holds the cases both check.
 bool originAllowed(const char* origin);
 
 // The longest client message RemoteControl reads; a longer frame is ignored
