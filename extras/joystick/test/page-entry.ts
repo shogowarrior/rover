@@ -37,3 +37,4 @@ export * from "../src/simview.ts";
 export * from "../src/support.ts";
 export * from "../src/tabs.ts";
 export * from "../src/targetswitch.ts";
+export * from "../src/wakelock.ts";

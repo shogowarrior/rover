@@ -64,6 +64,8 @@
  *                    loaded apart from the rest so driving never waits
  *   pwa.ts           becomeAnApp(): the page as an app to install, where it
  *                    is served from this computer
+ *   wakelock.ts      ScreenAwake: the screen kept awake while the link is
+ *                    made or up, or a program runs
  *   vendor/joy.js    JoyStick: the stick, vendored unmodified
  *   env.d.ts         __PANEL_BUILD__: the commit the build says the page
  *                    was built from (vite.config.ts)
@@ -106,6 +108,7 @@ import { SimView } from "./simview.ts";
 import { byId, fitSteps, reportFault } from "./support.ts";
 import { Tabs } from "./tabs.ts";
 import { TargetSwitch } from "./targetswitch.ts";
+import { ScreenAwake } from "./wakelock.ts";
 
 /* --- the parts ----------------------------------------------------------- */
 
@@ -919,6 +922,16 @@ link.onTelemetry((data) => heldBy.show(data));
 link.onState((state) => heldBy.linkState(state));
 targetSwitch.onChange((kind) => heldBy.target(kind));
 heldBy.target(targetSwitch.kind);
+
+/* --- the screen kept awake ------------------------------------------------ */
+
+// While the rover's link is being made, up or stale, and while a program or
+// a preview runs: a screen that locks hides the page, which stands down
+// what it drives, and on iOS takes the link with it (ScreenAwake). The
+// checks and a firmware update need the link, so its reason covers them.
+const screenAwake = new ScreenAwake({ wakeLock: "wakeLock" in navigator ? navigator.wakeLock : undefined, doc: document });
+link.onState((state) => screenAwake.want("link", state !== "down"));
+runner.onState((state) => screenAwake.want("program", state !== "idle"));
 
 /* --- the rover's log and graphs ------------------------------------------- */
 

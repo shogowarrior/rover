@@ -527,9 +527,9 @@ a vendored third-party joystick (`vendor/joy.js`, typed by `vendor/joy.d.ts`;
 the build exports its one name): leave it unmodified. `test/` runs the
 page's modules, built once a run into one script (`test/global-setup.ts`),
 in Node against `index.html`'s source in a fake DOM, WebSocket and clock
-(`panel.test.ts`, the keyboard in
-`keys.test.ts`, and the rover's settings, checks, aim, log and graphs in
-`rover.test.ts`), and the runner and blocks (`program.test.ts`), the
+(`panel.test.ts`, the keyboard in `keys.test.ts`, the rover's settings,
+checks, aim, log and graphs in `rover.test.ts`, and the screen kept awake
+in `screen.test.ts`), and the runner and blocks (`program.test.ts`), the
 simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
 tokens and contrast (`looks.test.ts`), a firmware update with its MD5
 (`ota.test.ts`) and the app's registration (`pwa.test.ts`) on their own,
@@ -560,6 +560,17 @@ with one exception: leaving the Drive tab lets go of both sticks (one STOP,
 only if one was driving), which hidden could be neither steered nor centred.
 A held rotate button or key carries on, except on the simulator target
 (below).
+
+A screen that locks hides the page, so the page keeps the screen awake
+while the operator may need it (`ScreenAwake`, `wakelock.ts`): a screen
+wake lock while the rover's link is being made, up or stale (which the
+checks and a firmware update need, so that covers them too), and while a
+program or a preview runs, let go of once none of those is so. The browser
+lets go of it as the page hides, so the page asks again as it shows while
+it still wants one. A browser without the API (a page served over the
+network is no secure context) is asked nothing, and a refusal (headless
+Chromium refuses a page opened from disk) is no fault: the screen sleeps
+as it always did. It shows nothing, in the top or anywhere.
 
 Every control but the open tab's own is in two cells at the top, Stop and
 Autonomous among them, on every layout and both tabs, connected or not

@@ -2508,6 +2508,17 @@ reviewed on its own and nothing is lost on the way:
   sent nothing: no link to the rover.", until a press of Connect (Cancel
   too), a link that opens, or a switch of target. Nothing new in the top;
   nothing is sent later.
+- **The screen kept awake.** A phone locks its screen after 30 s untouched
+  and an iPad after 2 minutes, and a locked screen hides the page: that
+  stands down what the panel drives, ends a program and the checks, and on
+  iOS takes the link with it, so Stop is out of reach until the operator
+  unlocks and connects again. The page now holds a screen wake lock
+  (`wakelock.ts`) while the rover's link is being made, up or stale (the
+  checks and a firmware update need it, so that covers them), and while a
+  program or a preview runs, and asks again as the page shows while it
+  still wants one. A browser without the API, or one that refuses it
+  (headless Chromium refuses a page opened from disk), sleeps as it always
+  did, with no fault. It shows nothing.
 
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured
