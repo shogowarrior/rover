@@ -18,6 +18,7 @@
   "dependencies": {
     "@noble/hashes": "2.4.0",
     "blockly": "13.3.0",
+    "nipplejs": "1.0.4",
     "workbox-window": "7.4.1"
   },
   "devDependencies": {
