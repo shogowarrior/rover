@@ -117,8 +117,7 @@ class Explorer {
 
   // Exploring's sweep splits the gap between two neighbouring bearings into
   // at most this many parts, whatever sweepStepDeg asks: a 35-degree gap in
-  // three is 12 degrees apart, finer than the beam tells apart, and every
-  // reading of the finest sweep still fits the log's line. Here, not in
+  // three is 12 degrees apart, finer than the beam tells apart. Here, not in
   // Tuning.h or ExploreParams, because it sizes the scan's arrays below and
   // is no setting: sweepStepDeg is the one to tune.
   static constexpr int MAX_SWEEP_PARTS = 3;
@@ -216,7 +215,7 @@ class Explorer {
   // A sidestep awaiting its check by the next sweep.
   struct SidestepCheck {
     bool pending = false;
-    Bearing from = LEFT;  // the tight flank it stepped away from
+    int from = +1;  // the tight side it stepped away from: +1 left, -1 right
     float fromBefore = 0;
     float otherBefore = 0;
   };
@@ -288,7 +287,7 @@ class Explorer {
   Motion rotateStep(uint32_t now);
   Motion endCruise(uint32_t now);
 
-  // Per-phase steps. Exploring sweeps every point and decides at the end;
+  // Per-phase steps. Exploring sweeps its points (SweepPoints) and decides at the end;
   // manual mode's survey() sweeps only the bearings, and sweeps again.
   Motion stepSweep(uint32_t now, bool exploring);
   Motion stepCruise(uint32_t now);
@@ -331,7 +330,11 @@ class Explorer {
   // (a chair leg) by the corner rather than the wall the flank sees too.
   // Only a fresh corner reading counts (Scan::cornersFresh).
   int cornerPoint(int side) const { return side > 0 ? 0 : lastPoint(); }
+  int cornerSide(int point) const { return point == 0 ? +1 : -1; }
+  int flankPoint(int side) const { return pointOf(side > 0 ? LEFT : RIGHT); }
   bool cornerHeard(int side) const;
+  // Anything heard on that side, at its flank or (fresh) its corner.
+  bool sideHeard(int side) const;
   bool cornerIsPost(int side) const;
   float pointLateralCm(int point) const;
   // The nearest thing beside the rover on that side, sideways: the flank,

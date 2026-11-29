@@ -454,11 +454,12 @@ Explorer::Motion Explorer::startSidestep(uint32_t now, int direction) {
   episode.reverseBudgetMs = 0;
 
   SidestepCheck& check = episode.sidestep;
-  check.from = direction > 0 ? RIGHT : LEFT;
-  log.add(now, EventLog::INFO, "Sidestep away from the %s flank: too close to turn beside",
-          check.from == RIGHT ? "right" : "left");
-  check.fromBefore = lateralCm(check.from);
-  check.otherBefore = lateralCm(check.from == LEFT ? RIGHT : LEFT);
+  check.from = -direction;
+  log.add(now, EventLog::INFO, "Sidestep away from the %s side: too close to turn beside",
+          check.from > 0 ? "left" : "right");
+  // Read as the strafe was chosen: a post by a front corner counts.
+  check.fromBefore = sideLateralCm(check.from);
+  check.otherBefore = sideLateralCm(-check.from);
   check.pending = true;
 
   return motion(direction * strafeSign > 0 ? MOVE_LEFT : MOVE_RIGHT, params.sidestepMs);
@@ -467,12 +468,12 @@ Explorer::Motion Explorer::startSidestep(uint32_t now, int direction) {
 void Explorer::checkSidestepWentAway(uint32_t now) {
   SidestepCheck& check = episode.sidestep;
   check.pending = false;
-  const Bearing other = check.from == LEFT ? RIGHT : LEFT;
+  const int other = -check.from;
   // Only real echoes say anything about where the rover went.
-  if (!isEcho(distanceCm(check.from)) || !isEcho(distanceCm(other))) return;
+  if (!sideHeard(check.from) || !sideHeard(other)) return;
 
-  const float fromChange = lateralCm(check.from) - check.fromBefore;
-  const float otherChange = lateralCm(other) - check.otherBefore;
+  const float fromChange = sideLateralCm(check.from) - check.fromBefore;
+  const float otherChange = sideLateralCm(other) - check.otherBefore;
   // Both flanks moved the wrong way. A rover pinned against the wall moves
   // neither, so being stuck is never mistaken for a mirrored mapping.
   if (fromChange < -1.0f && otherChange > 1.0f) {
@@ -516,7 +517,11 @@ void Explorer::aim(uint32_t now, int angleDeg) {
     scanner.aim(target);
     sonar.servoDeg = target;
   }
-  sonar.readyAt = now + params.servoBaseMs + static_cast<uint32_t>(params.servoMsPerDeg * travel);
+  // Sent on before an earlier aim settled, the servo is somewhere on its
+  // way there: never wait less than that aim asked (survey() moves an
+  // exploring sweep's first aim, which came from anywhere, a point on).
+  const uint32_t readyAt = now + params.servoBaseMs + static_cast<uint32_t>(params.servoMsPerDeg * travel);
+  if (timing::reached(now, sonar.readyAt) || timing::reached(readyAt, sonar.readyAt)) sonar.readyAt = readyAt;
   sonar.lookDeg = angleDeg;
 }
 
@@ -553,7 +558,10 @@ float Explorer::ping(uint32_t now) {
 void Explorer::record(int point, float rawCm) {
   scan.cm[point] = kinematics::normalizeDistance(rawCm);
   scan.measured[point] = true;
-  if (rawCm >= 0.0f) scan.heardEcho = true;
+  // A corner look hears what is beside the rover, the chassis itself
+  // perhaps: it says nothing about the way ahead, so a sweep that hears
+  // nothing else is as silent as one that hears nothing.
+  if (rawCm >= 0.0f && !isCorner(point)) scan.heardEcho = true;
 }
 
 int Explorer::pointAngle(int point) const {
@@ -610,27 +618,19 @@ bool Explorer::bearingAt(int angleDeg, Bearing& bearing) const {
 // name and the points between unnamed: "-" for no echo.
 void Explorer::logSweep(uint32_t now) {
   static const char* const NAMES[BEARING_COUNT] = {"L", "FL", "F", "FR", "R"};
-  // An echo is under DISTANCE_FAR_CM, so three digits: the finest sweep's
-  // line is the words, the names and " 999" for every point.
-  // The default sweep with its corners fits; the finest loses the end of
-  // its line rather than overrun it.
-  static_assert(sizeof("Sweep (cm):") - 1 + sizeof(" L FL F FR R") - 1 + 4 * (MAX_SWEEP_POINTS - 4) < EventLog::TEXT_MAX,
-                "every reading of the default sweep fits one log line");
   char line[EventLog::TEXT_MAX];
-  size_t used = 0;
-  // snprintf returns what it would have written: never step past the end.
-  const auto advance = [&](int n) {
-    if (n > 0) used = used + n < sizeof(line) ? used + n : sizeof(line) - 1;
-  };
-  advance(snprintf(line, sizeof(line), "Sweep (cm):"));
+  size_t used = static_cast<size_t>(snprintf(line, sizeof(line), "Sweep (cm):"));
   for (int point = 0; point <= lastPoint(); point++) {
     if (isCorner(point) && !scan.cornersFresh) continue;  // not looked at this sweep
-    if (onBearing(point)) advance(snprintf(line + used, sizeof(line) - used, " %s", NAMES[(point - corners) / sweepParts]));
-    if (isEcho(scan.cm[point])) {
-      advance(snprintf(line + used, sizeof(line) - used, " %.0f", scan.cm[point]));
-    } else {
-      advance(snprintf(line + used, sizeof(line) - used, " -"));
-    }
+    char word[12];  // " FR 999" at most: an echo is under DISTANCE_FAR_CM
+    int n = 0;
+    if (onBearing(point)) n = snprintf(word, sizeof(word), " %s", NAMES[(point - corners) / sweepParts]);
+    n += isEcho(scan.cm[point]) ? snprintf(word + n, sizeof(word) - n, " %.0f", scan.cm[point])
+                                : snprintf(word + n, sizeof(word) - n, " -");
+    // The default sweep's line is whole; the finest one's is longer than a
+    // log line, and ends at its last whole reading rather than cut one.
+    if (used + n >= sizeof(line)) break;
+    used += static_cast<size_t>(snprintf(line + used, sizeof(line) - used, "%s", word));
   }
   log.add(now, EventLog::INFO, "%s", line);
 }
@@ -654,20 +654,21 @@ bool Explorer::inPath(int angleDeg, float cm, float limitCm) const {
 // rover: those are for veering, sidestepping and room to rotate. Facing
 // elsewhere it reads the points as far round from that heading, so a
 // heading a turn could end on is judged as the cruise after it would be.
+// A corner look counts only where it heard a post (cornerIsPost), never a
+// wall along the side.
 int Explorer::pathBlocker(float limitCm, int headingDeg) const {
   const int reach = angleOf(LEFT);
   int nearest = -1;
   for (int point = 0; point <= lastPoint(); point++) {
     const int offDeg = pointAngle(point) - headingDeg;
-    if (isCorner(point)) {
-      // Beside a front corner, only a post is in the way: a wall the flank
-      // sees as near runs along the rover's side, which driving on clears.
-      // Facing elsewhere, the rover's corner is no longer there.
-      if (headingDeg != 0 || !cornerIsPost(point == 0 ? +1 : -1) ||
-          pointLateralCm(point) > params.halfWidthCm + params.cornerMarginCm) {
-        continue;
-      }
+    if (isCorner(point) && !cornerIsPost(cornerSide(point))) continue;
+    if (isCorner(point) && headingDeg == 0) {
+      // Beside a front corner: driving straight on, the corner passes a
+      // post within cornerMarginCm of the side, with no drift to allow for.
+      if (pointLateralCm(point) > params.halfWidthCm + params.cornerMarginCm) continue;
     } else if (abs(offDeg) >= reach || !inPath(offDeg, scan.cm[point], limitCm)) {
+      // Turned toward its side, a post by a corner is ahead: it closes the
+      // headings it would be in the path of, as any point does.
       continue;
     }
     if (nearest < 0 || scan.cm[point] < scan.cm[nearest]) nearest = point;
@@ -699,22 +700,30 @@ bool Explorer::cornerHeard(int side) const {
   return corners && scan.cornersFresh && isEcho(scan.cm[cornerPoint(side)]);
 }
 
+// Inside the chassis's line nothing runs along the side: whatever the flank
+// hears, the corner drives into it.
 bool Explorer::cornerIsPost(int side) const {
   if (!cornerHeard(side)) return false;
-  const int flank = pointOf(side > 0 ? LEFT : RIGHT);
-  return !isEcho(scan.cm[flank]) || pointLateralCm(flank) > pointLateralCm(cornerPoint(side)) + params.pathMarginCm;
+  const float corner = pointLateralCm(cornerPoint(side));
+  const int flank = flankPoint(side);
+  return corner < params.halfWidthCm || !isEcho(scan.cm[flank]) ||
+         pointLateralCm(flank) > corner + params.pathMarginCm;
 }
 
+bool Explorer::sideHeard(int side) const { return isEcho(scan.cm[flankPoint(side)]) || cornerHeard(side); }
+
 float Explorer::sideLateralCm(int side) const {
-  const float flank = lateralCm(side > 0 ? LEFT : RIGHT);
+  const float flank = pointLateralCm(flankPoint(side));
   return cornerHeard(side) ? fminf(flank, pointLateralCm(cornerPoint(side))) : flank;
 }
 
 // Room to rotate in place: both flanks clear of the corners' swing, or one
-// tight flank a sidestep can clear first. The corner looks do not count: a
-// post one hears lies outside the circle the corners swing through unless
-// it is within a few millimetres of the chassis (a reading under about
-// 8 cm), so the room to turn stays the flanks'.
+// tight side a sidestep can clear first. The corner looks count only through
+// the sidestep, which they can prompt (strafing from a post) or forbid
+// (toward one): a post one hears lies outside the circle the corners swing
+// through unless it reads under about 8 cm (the sensor is at the front
+// edge, 12.75 cm ahead of the centre), so the flanks alone say whether the
+// rover may rotate where it is.
 bool Explorer::roomToRotate() const {
   const bool flanksClear = lateralCm(LEFT) >= params.rotateClearanceCm &&
                            lateralCm(RIGHT) >= params.rotateClearanceCm;

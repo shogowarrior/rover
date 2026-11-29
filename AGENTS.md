@@ -339,7 +339,9 @@ an earlier version did, let -1 through as an obstacle touching the sensor.
 `kinematics::normalizeDistance()` maps negative to `DISTANCE_FAR_CM` (999,
 nothing in range); zero is a real reading. A dead or unplugged sensor also
 reads -1 everywhere, and that normalises to open space -- so a sweep that
-heard no echo at any bearing is never grounds to drive forward: Explorer only
+heard no echo at any bearing (a corner look's echo alone counts as none: it
+hears what is beside the rover, perhaps the rover itself) is never grounds
+to drive forward: Explorer only
 turns in place to look again (backing out of a dead end too narrow to turn
 in, it stands still to look again), and halts with `sensor silent` after
 three such sweeps in a row. A sensor that dies mid-cruise ends the cruise
@@ -365,8 +367,14 @@ nine points, every 17.5 degrees from +70 to -70 degrees from straight ahead
 between them (+-18, +-53) close the wedges the sonar's 15-degree cone left
 unheard between bearings 35 degrees apart, for about 40% more time a sweep:
 each servo step's settle is mostly a fixed 60 ms (`sweepStepDeg` in
-`ExploreParams`, at most three parts a gap). Manual mode's sweep keeps to the
-five bearings. It cruises only when nothing *in the rover's path* is within
+`ExploreParams`, at most three parts a gap). Exploring also looks at +-80
+degrees, one more point past each flank (`cornerDeg`, never past
+`SONAR_AIM_MAX_DEG`), beside the front corners, where a chair leg is out of
+the flank's cone and the corner drives into it: on every sweep but the one
+after a cruise, since driving straight on brings nothing to a front corner
+that the sweep before did not see in the path, and a corner reading counts
+only on the sweep that measured it. Telemetry never reports the corners.
+Manual mode's sweep keeps to the five bearings. It cruises only when nothing *in the rover's path* is within
 `EXPLORE_GO_CM` (40 cm), read at every point but the two flank bearings (as
 is the 8 cm too close to rotate, which backs it off first; each names the
 point it stopped on in the log, since the clients' scan shows only the
@@ -375,16 +383,22 @@ ends a cruise when something in it comes within `EXPLORE_STOP_CM` (25 cm); the
 gap between the two is hysteresis. Testing the path rather than each ray is what
 lets it enter a corridor whose walls are near at the sides but not ahead. The
 flanks (room to rotate, veering, sidestepping) are read at the +-70 bearings,
-which see a wall beside the rover almost square on. It drives at
+which see a wall beside the rover almost square on. A corner look counts only
+where it hears a post: inside the chassis's line, or nearer the side than
+what the flank sees there, so a wall along the side is driven along.
+Facing ahead, a post blocks the path within `cornerMarginCm` (2 cm) of the
+side; it closes the headings on its side a turn could face, as any point
+does; it counts as that side's nearest for veering and sidestepping; and
+room to rotate stays the flanks'. It drives at
 `EXPLORE_SPEED` (64).
 
 | Phase | What happens |
 |-------|--------------|
-| `SWEEP` | Stand still and measure every point, sweeping back and forth, and log them (`Sweep (cm): L 120 95 FL 88 - F 45 ...`: each bearing's reading after its name, the points between unnamed) |
+| `SWEEP` | Stand still and measure every point, sweeping back and forth, and log them (`Sweep (cm): 210 L 120 95 FL 88 - F 45 ... R 30 28`: each bearing's reading after its name, the points between unnamed, and the corner looks outside `L` and `R` on the sweeps that look there) |
 | `CRUISE` | Drive forward on a 400 ms lease that only a clear ping renews, the servo weaving 0, +25, 0, -25 degrees. Ends on an obstacle in the path, a near echo that vanishes (deflected, not gone), a front echo that has not changed by 3 cm either way in 1 s (stuck below the beam: back off, then turn well clear), four looks in a row that hear nothing (a sensor dying mid-cruise), or after 2.5 s |
 | `TURN` | Rotate toward the side whose nearest opening is nearer straight ahead (an opening: a point the rover could cruise toward, the path test turned to face it, so a far reading between two near ones is none where the rover would not fit), or, where both open as near or neither does, the side more open on average (each reading capped at 150 cm), in short steps, measuring after each, and keep that direction until the front is clear twice. Also one step away from what a weave look stopped on, and a small wander after a cruise that ran its 2.5 s; these optional turns are skipped where rotating would swing a corner into a wall |
 | `BACKOFF` | Reverse briefly, and only over ground just driven forward: nothing watches behind. After a stuck cruise, only the driving before it got stuck counts. At a dead end too narrow to rotate in, back out the way it came, a step at a time with a sweep after each, until the flanks have room or that ground runs out, and only then turn: turning there swings the corners into the walls. A way ahead that looks clear again meanwhile does not send it back in, and a sweep that hears nothing only makes it look again |
-| `SIDESTEP` | Strafe away from a flank too close to rotate beside, when the other side has room: instead of a turn, or when the path is clear but one flank is close. At most two in a row. The strafe direction is learned, since the wiring is unverified |
+| `SIDESTEP` | Strafe away from a flank (or a post by a front corner) too close to rotate beside, when the other side has room (a post by its corner counts there too): instead of a turn, or when the path is clear but one flank is close. At most two in a row. The strafe direction is learned, since the wiring is unverified |
 | `HALTED` | Stopped: `boxed in` when more than a full circle of turning, counted since the rover last drove clear, finds no way out (it then resumes only when the way opens by itself); or `sensor silent` after three sweeps in a row hear nothing. Retries every 5 s; `RESUME_AUTONOMOUS` restarts it at once |
 
 The shared thresholds are in `Tuning.h`; the finer ones are `ExploreParams`

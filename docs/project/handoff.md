@@ -490,6 +490,19 @@ opens only while the Mac serves it. GitHub Pages cannot serve the panel:
 an https page may not open the rover's `ws://` link, and the rover refuses
 pages from other origins (features.md, F12).
 
+F13, the same day, is the owner's sonar-only follow-up to F10 (thread
+"Scan the sonar more finely", branch `claude/project-thread-pxxlhx`):
+exploring's sweep also looks at +-80 degrees beside the front corners, on
+every sweep but the one after a cruise. A post there blocks the path when
+it is within 2 cm of the side, and makes that side tight for veering and
+sidestepping; a wall the flank sees as near is driven along. Nothing the
+motors do changed. A room simulator in the project's files
+(`/mnt/project-files/tools/roomsim/`, its README says how) drives the
+firmware's own `Explorer` through five rooms, before and after a change,
+and is the cloud's stand-in for a bench run of autonomy: F10's check with
+it found the legs beside the corners, and F13's numbers come from it
+(features.md, F13). Use it for any change to `Explorer`.
+
 ## Current work
 
 The owner's panel and controls requests of 2026-10-03. [features.md](../features.md)
@@ -528,6 +541,8 @@ when exploring. F11, from the same message, is done: the panel in
 TypeScript on Vite (its first pull request), the app to install and the
 libraries (its second), and UI improvements (its third). F12, from
 2026-11-29, is done: the panel served from the Mac to an iPad over WiFi.
+F13, from the same day, is done: looks beside the front corners when
+exploring.
 
 **One thread at a time,** each on one item or a few related ones: each item
 builds on the one before, and every thread edits this file and features.md.
@@ -604,6 +619,11 @@ once it is pasted there again.
   section 3, step 4 (nine stops a sweep, a bottle at 18 degrees heard
   between `FL` and `F`, a sweep's time). F10's "Ideas, not built" in
   features.md wait for the owner to pick from.
+- F13's check for the owner, which needs the rover: bench-checklist.md,
+  section 3, step 5 (two more stops a sweep, the corner readings far in
+  open space, a bottle by a front corner strafed away from). Above all, a
+  near corner reading with nothing there means the sensor hears the rover
+  itself: set `cornerDeg` to 70 before exploring on the floor.
 - F5's and F7's checks for the owner, which need a real screen:
   features.md, F5 and F7, list them, and what each left as it was
   (Blockly's focus colours, its faint zoom and trash icons; Console Dark

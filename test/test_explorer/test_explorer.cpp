@@ -395,7 +395,10 @@ void test_manual_sweep_keeps_to_the_bearings(void) {
 }
 
 // Taking over an exploring sweep that has only aimed at its first corner,
-// manual mode goes on from the flank bearing beside it, the same way.
+// manual mode goes on from the flank bearing beside it, the same way, and
+// still waits out the first aim's settle: nothing was known of where the
+// servo pointed, so a mid-swing reading would have reported a wrong
+// distanceLeft.
 void test_manual_sweep_skips_the_corner_it_was_aimed_at(void) {
   Harness h;
   advance(h.now, 2000, 5, [&h](uint32_t now) { h.explorer.survey(now, Explorer::SONAR_SWEEP, 0); });
@@ -403,6 +406,12 @@ void test_manual_sweep_skips_the_corner_it_was_aimed_at(void) {
     TEST_ASSERT_NOT_EQUAL(LEFT_CORNER_DEG, angle);
     TEST_ASSERT_NOT_EQUAL(RIGHT_CORNER_DEG, angle);
   }
+  const int expected[5] = {LEFT_DEG, FRONT_LEFT_DEG, FRONT_DEG, FRONT_RIGHT_DEG, RIGHT_DEG};
+  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 5);
+  for (int i = 0; i < 5; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
+  const ExploreParams params;
+  const uint32_t worstSettle = params.servoBaseMs + static_cast<uint32_t>(params.servoMsPerDeg * hardware::SERVO_MAX_DEG);
+  TEST_ASSERT_TRUE(h.scanner.pingTimes[0] >= worstSettle);
 }
 
 // --- the corner looks ---------------------------------------------------------
@@ -469,9 +478,9 @@ void test_corner_looks_stay_in_the_servos_reach_and_can_be_turned_off(void) {
 
 // A chair leg beside a front corner, more than 78 degrees off the sensor, is
 // out of the flank's cone, and driving on put the corner into it. Within
-// cornerMarginCm of the side the corner look now blocks the path. Both
-// flanks too tight to rotate beside and to sidestep from, so the rover
-// turns, and says where it was blocked.
+// cornerMarginCm of the side the corner look now blocks the path. The post
+// makes its side tight and the other flank, 14 cm out, is tight too, so
+// with no room to strafe the rover turns, and says where it was blocked.
 void test_a_post_by_a_front_corner_blocks_the_path(void) {
   for (int side = +1; side >= -1; side -= 2) {
     Harness h;
@@ -518,15 +527,15 @@ void test_a_corner_look_from_before_a_cruise_is_never_read_again(void) {
 }
 
 // What the corner looks see is beside the rover, no opening a turn could
-// face, so it never chooses which way to turn: blocked ahead and the same
-// on both sides but one corner, the rover turns the same way as with that
-// corner on the other side.
-void test_the_corner_looks_never_choose_the_turn(void) {
+// face, so they never weigh in the sides' averages: blocked ahead and the
+// same on both sides but one corner, further out, the rover turns the same
+// way as with that corner on the other side.
+void test_the_corner_looks_never_weigh_in_the_turn(void) {
   MoveCode first[2];
   for (int i = 0; i < 2; i++) {
     Harness h;
     h.scanner.setArc(64, 116, 30.0f);
-    atLateral(h.scanner, i == 0 ? RIGHT_CORNER_DEG : LEFT_CORNER_DEG, 20.0f);
+    h.scanner.range[i == 0 ? RIGHT_CORNER_DEG : LEFT_CORNER_DEG] = 100.0f;  // past every heading's path
     h.run(3000);
     first[i] = h.firstMotion();
   }
@@ -534,18 +543,37 @@ void test_the_corner_looks_never_choose_the_turn(void) {
   TEST_ASSERT_EQUAL_INT(first[0], first[1]);
 }
 
-// ...nor closes a heading a turn could face: facing there, the rover's
-// corner is no longer by the post. Here the right opens nearer (-35) and the
-// left is more open on average; a post by the right corner leaves the
-// opening open, and one by the left corner (no nearer the side than 18 cm)
-// leaves the rover no room to strafe from it.
-void test_a_post_by_a_front_corner_closes_no_heading_a_turn_could_face(void) {
+// But a post by a front corner is ahead of the rover turned toward it, so it
+// closes the headings on its side it would be in the path of. Here the
+// right opens nearer (-53) than the left (+70); a post by the right corner
+// closes the right, so the rover turns left, away from it. One by the left
+// corner, no nearer the side than 18 cm, leaves it no room to strafe first.
+void test_a_post_by_a_front_corner_closes_the_headings_on_its_side(void) {
+  MoveCode first[2];
+  for (int post = 0; post < 2; post++) {
+    Harness h;
+    setPoints(h.scanner, {400, 400, 25, 30, 30, 30, 100, 100, 100});
+    if (post) atLateral(h.scanner, RIGHT_CORNER_DEG, 9.0f);
+    atLateral(h.scanner, LEFT_CORNER_DEG, 18.0f);
+    h.run(3000);
+    first[post] = h.firstMotion();
+  }
+  TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, first[0]);
+  TEST_ASSERT_EQUAL_INT(ROTATE_COUNTERCLOCKWISE, first[1]);
+}
+
+// Inside the chassis's line nothing runs along the side: a leg there is a
+// post whatever the flank hears just beyond it, here the walls of a passage
+// 10.5 cm out each side.
+void test_a_post_inside_the_chassis_line_blocks_beside_a_wall(void) {
   Harness h;
-  setPoints(h.scanner, {400, 400, 25, 30, 30, 30, 100, 100, 100});
-  atLateral(h.scanner, RIGHT_CORNER_DEG, 9.0f);
-  atLateral(h.scanner, LEFT_CORNER_DEG, 18.0f);
+  atLateral(h.scanner, LEFT_DEG, 10.5f);
+  atLateral(h.scanner, RIGHT_DEG, 10.5f);
+  atLateral(h.scanner, RIGHT_CORNER_DEG, 10.5f);
+  atLateral(h.scanner, LEFT_CORNER_DEG, 7.0f);
   h.run(3000);
-  TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, h.firstMotion());
+  TEST_ASSERT_TRUE(isRotation(h.firstMotion()));
+  TEST_ASSERT_TRUE(logged(h.log, "the path is blocked at +80 deg"));
 }
 
 // --- cruising ----------------------------------------------------------------
@@ -1128,6 +1156,30 @@ void test_sidestep_that_went_the_wrong_way_flips_direction(void) {
   assertMovesRunTheirCourse(h);
 }
 
+// ...and so when a post by a front corner chose the strafe, its flank
+// hearing nothing: the post coming nearer is the wrong way too.
+void test_sidestep_from_a_corner_post_that_went_the_wrong_way_flips_direction(void) {
+  Harness h;
+  h.scanner.setArc(60, 120, 30.0f);
+  h.scanner.range[RIGHT_DEG] = -1.0f;
+  atLateral(h.scanner, RIGHT_CORNER_DEG, 13.0f);
+  atLateral(h.scanner, LEFT_DEG, 30.0f);
+  int sidesteps = 0;
+  h.onMotion = [&](const Explorer::Motion& m) {
+    if (m.move != MOVE_LEFT && m.move != MOVE_RIGHT) return;
+    if (++sidesteps == 1) {
+      atLateral(h.scanner, RIGHT_CORNER_DEG, 9.0f);  // the "left" strafe went right
+      atLateral(h.scanner, LEFT_DEG, 35.0f);
+    }
+  };
+  h.run(6000);
+  const std::vector<MoveCode> strafes = h.strafes();
+  TEST_ASSERT_TRUE(strafes.size() >= 2);
+  TEST_ASSERT_EQUAL_INT(MOVE_LEFT, strafes[0]);
+  TEST_ASSERT_EQUAL_INT(MOVE_RIGHT, strafes[1]);
+  TEST_ASSERT_TRUE(logged(h.log, "The sidestep went the wrong way"));
+}
+
 // A pinned rover moves neither flank. That must not look like a mirrored mapping.
 void test_pinned_sidestep_does_not_flip_direction(void) {
   Harness h;
@@ -1507,6 +1559,20 @@ void test_silent_sensor_halts_without_ever_driving_forward(void) {
   TEST_ASSERT_EQUAL_INT(0, h.count(MOVE_LEFT) + h.count(MOVE_RIGHT));
 }
 
+// ...and so does one that hears only the corner looks, as a sensor hearing
+// the rover's own chassis or wheels there would: what is beside the rover
+// says nothing about the way ahead, so it never lets silence there drive.
+void test_a_sensor_that_hears_only_the_corners_halts_as_silent(void) {
+  Harness h;
+  h.scanner.setAll(-1.0f);
+  atLateral(h.scanner, LEFT_CORNER_DEG, 20.0f);
+  atLateral(h.scanner, RIGHT_CORNER_DEG, 20.0f);
+  h.run(40000);
+  TEST_ASSERT_EQUAL_INT(Explorer::HALTED, h.explorer.phase());
+  TEST_ASSERT_EQUAL_STRING("sensor silent", h.explorer.haltReason());
+  TEST_ASSERT_EQUAL_INT(0, h.count(MOVE_FORWARD));
+}
+
 // One silent sweep is not a fault -- a big room can be out of range -- but it
 // is not a reason to drive either. Once an echo comes back, exploring resumes.
 void test_echo_after_silence_resumes_exploring(void) {
@@ -1712,17 +1778,24 @@ void test_each_decision_is_logged_with_what_it_rests_on(void) {
 }
 
 // The finest sweep (a step of 0 asks for it), every reading three digits,
-// with its corner looks is longer than a log line: it is cut at the line's
-// end, never written past it. The default sweep's line is whole (above).
-void test_finest_sweep_logs_every_reading(void) {
+// with its corner looks is longer than a log line: it ends at its last
+// whole reading, never cut inside one, which would log a reading that never
+// happened. The default sweep's line is whole (above).
+void test_finest_sweep_logs_whole_readings_only(void) {
   ExploreParams finest;
   finest.sweepStepDeg = 0;
   Harness h(finest);
   h.scanner.setAll(123.0f);
+  h.scanner.range[LEFT_CORNER_DEG] = 12.0f;  // so that the line's end falls inside a reading
   h.run(2000);
-  const char* const whole = "Sweep (cm): 123 L 123 123 123 FL 123 123 123 F 123 123 123 FR 123 123 123 R 123 123";
-  const std::string cut = std::string(whole).substr(0, EventLog::TEXT_MAX - 1);
-  TEST_ASSERT_TRUE(logged(h.log, cut.c_str()));
+  const std::string whole = "Sweep (cm): 12 L 123 123 123 FL 123 123 123 F 123 123 123 FR 123 123 123 R 123 123";
+  std::string line;
+  for (const std::string& l : lines(h.log)) {
+    if (l.compare(0, 6, "Sweep ") == 0) line = l;
+  }
+  TEST_ASSERT_TRUE(line.size() < EventLog::TEXT_MAX && line.size() + 20 > EventLog::TEXT_MAX);
+  TEST_ASSERT_EQUAL_STRING(whole.substr(0, line.size()).c_str(), line.c_str());
+  TEST_ASSERT_EQUAL_INT(' ', whole[line.size()]);
 }
 
 void test_a_blocked_path_logs_the_turn_and_why(void) {
@@ -1801,8 +1874,9 @@ int main(int, char**) {
   RUN_TEST(test_a_post_further_out_from_the_corner_does_not_block);
   RUN_TEST(test_a_wall_by_a_front_corner_is_driven_along);
   RUN_TEST(test_a_corner_look_from_before_a_cruise_is_never_read_again);
-  RUN_TEST(test_the_corner_looks_never_choose_the_turn);
-  RUN_TEST(test_a_post_by_a_front_corner_closes_no_heading_a_turn_could_face);
+  RUN_TEST(test_the_corner_looks_never_weigh_in_the_turn);
+  RUN_TEST(test_a_post_by_a_front_corner_closes_the_headings_on_its_side);
+  RUN_TEST(test_a_post_inside_the_chassis_line_blocks_beside_a_wall);
   // cruising
   RUN_TEST(test_open_space_cruises_forward_on_a_short_lease);
   RUN_TEST(test_obstacle_appearing_mid_cruise_stops_the_rover);
@@ -1836,6 +1910,7 @@ int main(int, char**) {
   RUN_TEST(test_no_sidestep_toward_a_post_by_a_front_corner);
   RUN_TEST(test_a_post_near_the_side_by_a_front_corner_is_stepped_away_from);
   RUN_TEST(test_sidestep_that_went_the_wrong_way_flips_direction);
+  RUN_TEST(test_sidestep_from_a_corner_post_that_went_the_wrong_way_flips_direction);
   RUN_TEST(test_pinned_sidestep_does_not_flip_direction);
   RUN_TEST(test_one_flank_moving_does_not_flip_direction);
   RUN_TEST(test_second_contradiction_switches_sidestepping_off);
@@ -1854,6 +1929,7 @@ int main(int, char**) {
   RUN_TEST(test_halted_rover_resumes_when_the_way_opens);
   RUN_TEST(test_short_cruises_never_add_up_to_boxed_in);
   RUN_TEST(test_silent_sensor_halts_without_ever_driving_forward);
+  RUN_TEST(test_a_sensor_that_hears_only_the_corners_halts_as_silent);
   RUN_TEST(test_echo_after_silence_resumes_exploring);
   RUN_TEST(test_a_sweep_that_hears_an_echo_resets_the_silent_count);
   // manual mode's sonar
@@ -1867,7 +1943,7 @@ int main(int, char**) {
   RUN_TEST(test_pings_and_silent_pings_are_counted);
   // the log
   RUN_TEST(test_each_decision_is_logged_with_what_it_rests_on);
-  RUN_TEST(test_finest_sweep_logs_every_reading);
+  RUN_TEST(test_finest_sweep_logs_whole_readings_only);
   RUN_TEST(test_a_blocked_path_logs_the_turn_and_why);
   RUN_TEST(test_a_turn_names_the_point_that_blocked_it);
   RUN_TEST(test_a_silent_sensor_halts_with_a_warning);
