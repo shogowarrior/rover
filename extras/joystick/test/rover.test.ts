@@ -818,6 +818,5 @@ test("the drawer: under the scan, in the view, taking its height from the scan's
   check(/color:\s*var\(--dim\);/.test(bodyOf(rules, ".readouts .logToggle")) && /color:\s*var\(--readout\);/.test(bodyOf(rules, '.readouts .logToggle[aria-expanded="true"]')), "quiet shut, in ink open");
   const body = bodyOf(rules, ".roverLog");
   check(/flex:\s*1\.4 1 0;/.test(body) && /min-height:\s*0;/.test(body) && /container:\s*roverlog \/ inline-size;/.test(body), `it shares the view's height, down to nothing: ${body}`);
-  check(!/position:|transform:|contain:\s*(size|layout|paint|strict|content)/.test(body), "nothing that could become a stick's containing block");
   check(!/#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(/.test(stylesheet("rover.css").replace(/\/\*[\s\S]*?\*\//g, "")), "no literal colour");
 });

@@ -42,8 +42,8 @@
  * a new direction goes out at once, a new speed in the same direction at
  * most every STICK_SEND_MS.
  *
- * The sticks are named "move" (the translate stick) and "pivot" where a
- * method reports which it let go of.
+ * The sticks are named "move" (the translate stick) and "pivot" where an
+ * event says which stick it is about (onAsk, onManualInput).
  *
  * Extension points:
  *
@@ -205,7 +205,7 @@ type Nipple = ReturnType<typeof create>;
 // a warning on the console for each; its errors are worth seeing.
 setLogLevel("error");
 
-// The two sticks' names, where a method reports which it let go of.
+// The two sticks' names, where an event says which stick it is about.
 export type StickName = "move" | "pivot";
 
 // Where the Driver's commands go.
@@ -240,6 +240,7 @@ interface StickState {
   built: number;
   pressedOn: string | null;
   armed: boolean;
+  pointer: number | null;
   pressed: number;
   held: StickHeld | null;
   refused: number | null;
@@ -590,6 +591,7 @@ export class Driver {
       built: 0, // the box's size it was built at, px; 0 for none yet
       pressedOn: null, // the box on screen at its last primary press (#boxOf)
       armed: false, // a primary press on it that nothing has cancelled
+      pointer: null, // the pointer of its last press
       pressed: 0, // which press that was, of #presses
       held: null, // {x, yUp, move, strength 0..1} while it is deflected
       refused: null, // the pointer of a primary press the stick took while off
@@ -617,7 +619,16 @@ export class Driver {
     // row above it coming or going drove at full speed the wrong way.
     // A primary press on the pivot stick while it is off drives nothing,
     // but is told (onAsk) until it lifts, so its line can say why.
+    // A second finger on a stick already pressed is no press at all:
+    // taken as one, it measured the held stick afresh where it had moved,
+    // so the first thumb's next report drove the other way where it should
+    // have let go, and it took the stick pressed last from the other one.
     box.addEventListener("pointerdown", (event) => {
+      if ((stick.armed || stick.refused !== null) && event.pointerId !== stick.pointer) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      stick.pointer = event.pointerId;
       const off = stick === this.#pivot && !this.#pivots;
       if (!isPrimaryPress(event) || off) {
         event.stopImmediatePropagation();

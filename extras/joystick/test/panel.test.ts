@@ -428,6 +428,22 @@ test("touchcancel of the stick leaves a held rotate button driving", () => {
   check(!after.includes("STOP") && after.length >= 4 && after.every((n) => n === "ROTATE_COUNTERCLOCKWISE"), `after ${after}`);
 });
 
+// The stick's own cancel listener stops it, whatever nipplejs makes of the
+// cancel: here something between the box and the document keeps the
+// cancel from nipplejs's listener, which is on the document.
+test("pointercancel on the stick stops it even where nipplejs never hears the cancel", () => {
+  const page = loadPage();
+  const ws = connectOpen(page);
+  const s = stickTouch(page, 0);
+  s.start(); s.move(0, -50);
+  page.$("stick").parentNode!.addEventListener("pointercancel", (event: FakeEvent) => event.stopPropagation());
+  const before = count(ws);
+  s.cancel();
+  page.clock.advance(1000);
+  check(names(ws, before).join() === "STOP", `after cancel ${names(ws, before)}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
 test("touchcancel with an empty changedTouches still releases", () => {
   const page = loadPage();
   const ws = connectOpen(page);
@@ -2237,6 +2253,46 @@ test("stick: a move no resize reports lets go of a held stick at its next report
   }
 });
 
+// A second finger on a stick already held is no press. Taken as one, it
+// measured the held stick afresh where it had moved, so the first thumb's
+// next report drove backward where it should have let go, and it took the
+// rover from the stick pressed after it.
+test("stick: a second finger on a held stick is no press: the first thumb still lets go where the stick moved, and keeps no press from the other stick", () => {
+  {
+    const page = loadPage();
+    const ws = connectOpen(page);
+    const thumb = stickTouch(page, 0);
+    thumb.start(); thumb.move(0, -50);
+    check(names(ws).join() === "MOVE_FORWARD", `drove ${names(ws)}`);
+    const mark = count(ws);
+    page.$("stick").offsetTop = -110;
+    const second = stickTouch(page, 1);
+    second.start();
+    check(count(ws) === mark, `the second finger sent ${names(ws, mark)}`);
+    thumb.move(0, -51);
+    check(names(ws, mark).join() === "STOP", `the first thumb's next report sent ${names(ws, mark)}`);
+    page.clock.advance(1000);
+    second.move(0, -50); second.end(); thumb.end();
+    check(names(ws, mark).join() === "STOP", `after the let-go: ${names(ws, mark)}`);
+    check(page.errors.length === 0, `errors ${page.errors}`);
+  }
+  {
+    const { page, ws } = connected(telemetry({ scheme: "ADVANCED" }));
+    const thumb = stickTouch(page, 0);
+    thumb.start(); thumb.move(0, -50);
+    const pivot = stickTouch(page, 2, page.$("pivotStick"));
+    pivot.start(); pivot.move(40, -40);
+    const pivoting = names(ws).at(-1)!;
+    check(pivoting.startsWith("PIVOT"), `the pivot stick, pressed last, drives: ${pivoting}`);
+    const mark = count(ws);
+    stickTouch(page, 3).start();
+    page.clock.advance(600);
+    const after = names(ws, mark);
+    check(after.length >= 2 && after.every((n) => n === pivoting), `it drives on through a second finger on the other stick: ${after}`);
+    check(page.errors.length === 0, `errors ${page.errors}`);
+  }
+});
+
 // A press's own redraw can move the stick: the caption asking for a fresh
 // press goes back to the family's name as the press lands. The box the
 // thumb pressed into is the one after that redraw, so the press drives.
@@ -2457,7 +2513,7 @@ test("sticks: a rebuild of one stick lets go of it alone, and the other drives o
 // Each stick says what it asks for where the thumb is, at once: the
 // readout of the rover's move comes from telemetry, up to half a second
 // later, and with no link a stick drove nothing while its knob moved as
-// if it did (ui-proposals, item 4).
+// if it did (docs/features.md, F11, "Done in PR 3").
 
 const tone = (el: Node_) => el.dataset.tone ?? "none";
 const said = (el: Node_) => `${el.textContent} (${tone(el)})`;
@@ -3468,6 +3524,28 @@ test("schemes: each quadrant of each family sends the move test/vectors/stick_mo
   const s = pivotTouch(page, 0);
   s.start(); pushTo(page, s, 60, 60);
   check(ws.moves()[0].move === 9 && names(ws).join() === "PIVOT_RIGHT_FORWARD", `up-right under Pivot sent ${ws.sent}`);
+});
+
+// nipplejs works a push out through its angle, so a push straight up or
+// down reports an x of about -1e-17 times its distance, not 0, wherever
+// that is not lost to the stick's place on the page: at the page's left
+// edge it is not. The pivot families read the sign alone, so without
+// rounding a push straight up pivoted left, where stick_moves.json says
+// right.
+test("schemes: a pivot stick pushed straight up or down pivots right, wherever it is on the page", () => {
+  const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
+  const box = page.$("pivotStick");
+  const { left, width } = box.getBoundingClientRect();
+  box.offsetLeft -= left + width / 2;
+  check(box.getBoundingClientRect().left + width / 2 === 0, "the stick's centre at the page's left edge");
+  const s = pivotTouch(page, 0);
+  for (const [yUp, move] of [[100, "PIVOT_RIGHT_FORWARD"], [-100, "PIVOT_RIGHT_BACKWARD"]] as const) {
+    const mark = count(ws);
+    s.start(); pushTo(page, s, 0, yUp);
+    check(names(ws, mark).join() === move, `(0, ${yUp}): want ${move}, sent ${names(ws, mark)}`);
+    s.end();
+  }
+  check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
 test("schemes: the operator's family change re-steers a held pivot stick at once", () => {

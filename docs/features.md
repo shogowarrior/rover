@@ -336,9 +336,11 @@ and the target switch (proposed here, as this file's reading of "better
 without dropdown to make it explicit"). The items name the ones they lean
 on.
 
-- No ancestor of a stick canvas may be positioned, transformed, filtered or
-  contained, and nothing above a held stick may change height
-  (`panel.test.ts` reads every stylesheet for the first).
+- Nothing above a held stick may change height. (Until F11's PR 3 no
+  ancestor of a stick's canvas could be positioned, transformed, filtered
+  or contained either, for joy.js; nipplejs needs each stick's box
+  positioned and isolated instead, which `panel.test.ts` reads the
+  stylesheet for.)
 - Stop is one press, always visible, in the same place on both tabs, and
   always sends STOP. Autonomous, Run, Stop program and the target switch stay
   one visible press too.
@@ -2555,11 +2557,12 @@ reviewed on its own and nothing is lost on the way:
   hint it asks for lights, blue and underlined. Before, the caption stayed
   "Translate", and the only move shown was the view's readout, from
   telemetry up to half a second later.
-- **Why a press cannot drive, in the same place.** On the rover target a
-  press with no link says "Not connected", and on a link gone quiet "No
-  data", the link chip's words, amber, in the caption or the pivot
-  stick's line, for as long as it is held; the simulator takes every
-  press. Before, the knob moved as if it drove while nothing went
+- **A warning in the same place.** On the rover target a press with no
+  open link (connecting, lost or never reached, which the chip tells
+  apart) drives nothing and says "Not connected", and on a link gone
+  quiet, which still sends but shows nothing back, "No data", amber, in
+  the caption or the pivot stick's line, for as long as it is held; the
+  simulator takes every press. Before, the knob moved as if it drove while nothing went
   anywhere. A press of the pivot stick under NORMAL, which drives
   nothing, turns its line amber in the same words ("Needs Advanced"),
   where it changed nothing; the off stick now hears the press it refuses

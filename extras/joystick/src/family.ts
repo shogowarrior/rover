@@ -54,11 +54,13 @@
  *                       lights (data-active="yes"). Pressed while the
  *                       pivots are off, the pivot's line turns from "off"
  *                       to "warn", saying the same words, until it lifts.
- *   blocked(why)        why a press cannot drive the target now, in the
- *                       link chip's words ("Not connected", "No data"), or
- *                       null when it can. While a stick is pressed, its
- *                       caption or line says it in "warn" in place of the
- *                       move. A request for a fresh press wins over both.
+ *   blocked(why)        a warning for a held stick, or null for none: why
+ *                       a press cannot drive the target ("Not connected"),
+ *                       or why what it drives cannot be seen ("No data":
+ *                       it still sends, but nothing comes back). While a
+ *                       stick is pressed, its caption or line says it in
+ *                       "warn" in place of the move. A request for a fresh
+ *                       press wins over both.
  *   family              the family chosen, FAMILY_PIVOT (the default) or
  *                       FAMILY_PIVOT_SIDEWAYS.
  *   onChange(fn)        fn(family) when the operator chooses the other.

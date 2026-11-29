@@ -365,10 +365,12 @@ driver.onManualInput((stick) => {
   if (stick !== "move") familySelector.awaitPress(false);
 });
 
-// Each stick says, where the thumb is, what it asks for, or why a press of
-// it cannot drive: on the rover target, a link that is not up, in the link
-// chip's words. The simulator takes every press. Again as the target
-// changes (driveTarget, below).
+// Each stick says, where the thumb is, what it asks for, or a warning in
+// its place on the rover target: "Not connected" while no link is open
+// (connecting, lost or never reached, which the chip tells apart), for a
+// press that drives nothing, and "No data" on a link gone quiet, which
+// still sends but shows nothing back. The simulator takes every press.
+// Again as the target changes (driveTarget, below).
 driver.onAsk((stick, pressed, move) => familySelector.ask(stick, pressed, move));
 function sayBlocked(): void {
   const state = link.state;

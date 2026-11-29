@@ -953,13 +953,14 @@ what it asks for where the thumb is, at once (`Driver.onAsk()` to
 to half a second later: the translate stick's caption gives the move,
 its arrow and short name from `MOTIONS` in `--live` ("↗ Fwd right"), and
 "Translate" again once the stick is centred or let go; the pivot stick
-lights the corner hint it asks for, blue and underlined. A press that
-cannot drive says why in the same place, amber, for as long as it is
-held: on the rover target "Not connected" with no link and "No data" on
-a link gone quiet, in the link chip's words, in the caption or the pivot
-stick's line (the simulator takes every press); and a press of the pivot
-stick while it is off, which drives nothing, turns its line amber in the
-same words. "Press again" wins over both. Every caption fits the
+lights the corner hint it asks for, blue and underlined. On the rover
+target a held stick says a warning in that place instead, amber, for as
+long as it is held, in the caption or the pivot stick's line: "Not
+connected" while no link is open (connecting, lost or never reached, which
+the chip tells apart), where a press drives nothing, and "No data" on a
+link gone quiet, which still sends but shows nothing back (the simulator
+takes every press); and a press of the pivot stick while it is off, which
+drives nothing, turns its line amber in the same words. "Press again" wins over both. Every caption fits the
 narrowest column, 112 px, on one line at 13 px ("Not connected" is 93 px
 in DejaVu Sans). nipplejs takes a stick's size once, as it is built, so when a
 box settles at a new size (a turned phone's, say) the Driver builds that

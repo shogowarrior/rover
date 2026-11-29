@@ -119,7 +119,7 @@ type ListenerOptions = boolean | { capture?: boolean; once?: boolean; passive?: 
 // One node of the page: an element, the document (Document_) or the window.
 // The page's modules see it through the DOM's types, as each expects an
 // element of its kind, and set on it what a browser's element of that kind
-// holds (value, onclick, a canvas's width...), of the type the DOM gives
+// holds (value, onclick, a style's width...), of the type the DOM gives
 // it; at run time a node takes any of them. Its type declares those a test
 // reads or sets, so a property a test misspells fails the type check.
 export class Node_ {
@@ -725,9 +725,10 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     location: new URL(served),
     // A program run's waits are aborted through one (src/program.ts).
     AbortController,
-    // No setInterval: nothing in the panel repeats on one (the Driver sets a
-    // timeout per send), and a script that started to would fail here. The
-    // window has one (above).
+    // No global setInterval: the panel's own code repeats on none (the
+    // Driver sets a timeout per send), and a script that started to would
+    // fail here. nipplejs polls on the window's (above), and clears its
+    // timer with the global clearInterval.
     setTimeout: clock.setTimeout, clearTimeout: clock.clear, clearInterval: clock.clear,
     performance: { now: clock.now },
     // As in a browser: report an error without throwing it. Collected, so a
