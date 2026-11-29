@@ -45,6 +45,7 @@
  *                    program previews on and the Drive tab can drive
  *   simview.ts       SimView: the simulator on screen, and its own controls
  *   md5.ts           md5: the MD5 of bytes or text, as the rover writes one
+ *                    (@noble/hashes')
  *   firmware.ts      FirmwareUpdate: new firmware sent to the rover over the
  *                    link, from the Options popover
  *   checks.ts        Checks: the rover's checks, asked for and held through
@@ -61,6 +62,8 @@
  *                    and the graphs
  *   blockly.ts       loadBlockly(): Blockly and its JavaScript generator,
  *                    loaded apart from the rest so driving never waits
+ *   pwa.ts           becomeAnApp(): the page as an app to install, where it
+ *                    is served from this computer
  *   vendor/joy.js    JoyStick: the stick, vendored unmodified
  *   env.d.ts         __PANEL_BUILD__: the commit the build says the page
  *                    was built from (vite.config.ts)
@@ -91,6 +94,7 @@ import { LookPicker } from "./look.ts";
 import { Popover } from "./popover.ts";
 import { ProgramRunner, RoverTarget, type Target } from "./program.ts";
 import { ProgramTab } from "./programtab.ts";
+import { becomeAnApp } from "./pwa.ts";
 import { MODE_AUTONOMOUS, MOVE_DURATION_MS, SCHEME_ADVANCED, STOP, type Command } from "./protocol.ts";
 import { Readouts } from "./readouts.ts";
 import { RoverLog } from "./roverlog.ts";
@@ -797,6 +801,9 @@ link.onState((state) => firmwareUpdate.linkState(state));
 // Beside it, the commit this page was built from (vite.config.ts): a page
 // built before the last pull is told apart only by this.
 byId("panelBuild").textContent = __PANEL_BUILD__;
+// Served from this computer, the page becomes an app to install (pwa.ts),
+// and says under it when a newer build waits for its windows to close.
+becomeAnApp({ onNewer: () => { byId("panelNewer").hidden = false; }, onFault: reportFault });
 link.onOta((message) => firmwareUpdate.reply(message));
 firmwareUpdate.onStart(() => {
   if (runner.target === targets.rover) runner.abort("the rover's firmware is being updated.");

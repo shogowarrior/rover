@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
 import { PANEL_ROOT } from "./harness.ts";
-import { stylesheet, cssRules, lookBlocks, tokensOf, type LookBlock } from "./css.ts";
+import { stylesheet, cssRules, defaultLook, lookBlocks, tokensOf, type LookBlock } from "./css.ts";
 import { RoverBlocks } from "../src/blocks.ts";
 import { LookPicker } from "../src/look.ts";
 
@@ -252,7 +252,7 @@ test("no stylesheet but looks.css writes a colour of its own", () => {
 // or loses to it, by selector and load order, and the audit below never sees
 // the value painted.
 test("no other stylesheet declares a look's token", () => {
-  const tokens = new Set(tokensOf(lookBlocks()[0]));
+  const tokens = new Set(tokensOf(defaultLook()));
   const again = [];
   for (const file of fs.readdirSync(path.join(PANEL_ROOT, "css")).filter((name) => name.endsWith(".css") && name !== "looks.css")) {
     for (const { selector, body } of cssRules(stylesheet(file))) {
@@ -292,7 +292,7 @@ test("index.html's theme-color is the default look's --case", () => {
   const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const meta = html.match(/<meta name="theme-color" content="([^"]+)">/);
   assert.ok(meta, "index.html has a theme-color");
-  assert.equal(meta[1]!.toLowerCase(), lookBlocks()[0]!.declared.get("--case")!.toLowerCase());
+  assert.equal(meta[1]!.toLowerCase(), defaultLook().declared.get("--case")!.toLowerCase());
 });
 
 // The browser draws its own parts (a select's list, scrollbars, the

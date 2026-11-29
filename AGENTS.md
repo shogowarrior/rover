@@ -43,6 +43,7 @@ npm ci --prefix extras/joystick                        # the panel's packages, o
 npm test --prefix extras/joystick                      # the browser panel against a fake DOM, no rover needed
 npm run typecheck --prefix extras/joystick             # the panel and its tests, strict TypeScript
 npm run build --prefix extras/joystick                 # the panel as one file: extras/joystick/dist/index.html
+npm run serve --prefix extras/joystick                 # the build on http://localhost:8767, to install as an app
 python3 -m unittest discover -s client -p 'test_*.py'  # client/ws.py's recorder, exporter and usage, no rover needed
 ```
 
@@ -110,7 +111,7 @@ that turns that on would start exploring. It also never exits on its own.
 | `client/ws.py` | Listener only: prints what the rover sends, records it in SQLite (`--db`), serves it to Prometheus (`--prometheus`) |
 | `client/recorder.py` | `ws.py`'s SQLite store and Prometheus exporter; standard library only. `client/test_recorder.py` tests it against `test/vectors/`, and `client/test_ws.py` runs `ws.py`'s usage examples that need no rover |
 | `client/rover.ipynb` | Notebook experiments over the same link |
-| `extras/joystick/` | Browser control panel, TypeScript built by Vite into one file, `dist/index.html`, that opens from disk (see below). Two cells at the top hold every control but the open tab's; under them the view (the rover's scan, or a simulator in the rover's place) beside a Drive tab of sticks or a Program tab of block programs. `src/` holds its modules, `src/app.ts` wires them, `test/` runs them under Vitest |
+| `extras/joystick/` | Browser control panel, TypeScript built by Vite into one file, `dist/index.html`, that opens from disk (see below). Two cells at the top hold every control but the open tab's; under them the view (the rover's scan, or a simulator in the rover's place) beside a Drive tab of sticks or a Program tab of block programs. `src/` holds its modules, `src/app.ts` wires them, `test/` runs them under Vitest, `public/` holds the app's manifest and icons |
 | `platformio.ini` | Environments `car_wire`, `car_ota`, `car_wire_gamepad`, `native`; pinned versions |
 | `partition.csv` | Two OTA app slots and no filesystem |
 | `docs/`, `images/` | Wiring, BOM, pinouts, the mecanum table, bench checklist, roadmap; `features.md` (the owner's requested features); `docs/project/`: `handoff.md` (where the work stands, what to work on now) and the Claude Project's goal, instructions and environment script (`setup.md` says where each goes) |
@@ -483,12 +484,35 @@ page, but run only then), so driving never waits for it or depends on it.
 there runs an old copy of the protocol; Options, Firmware, says which commit
 the page was built from ("This panel", `__PANEL_BUILD__`, which
 `vite.config.ts` writes from git). `npm run dev` serves the page on
-`http://localhost:8766` as it is edited. `index.html` is the page; an inline
+`http://localhost:8766` as it is edited. The build is also an app to
+install (F11): `npm run serve` serves `dist/` on `http://localhost:8767`, a
+port apart from the dev server's so that the app's service worker never
+answers for it, and the browser installs it from there. An installed app
+must come from https or this computer, and a page served over https may not
+open the rover's `ws://` link, so only a page served over http from
+`localhost`, `127.0.0.1` or `[::1]` becomes one (`servedHere()` in
+`pwa.ts`): there it registers the service worker (vite-plugin-pwa's
+`generateSW`, through its `registerSW`), then links the manifest and the
+icon Safari's Add to Dock takes (`apple-touch-icon`). A page opened from disk links nothing and asks for nothing,
+so the manifest is `public/manifest.webmanifest` rather than one the plugin
+writes into every page. The worker keeps every file of the build, each by
+its content's hash (`dontCacheBustURLsMatching` in `vite.config.ts` says
+why the plugin's default named none), so the app, once opened while the
+build is served (Safari's Dock apps keep their own data, apart from
+Safari's), opens and drives with nothing serving it. A newer build served to it waits until every window of
+the app has closed, and Options says so under "This panel"; nothing
+reloads the page, which would drop the link and whatever it drives. The
+icons are `public/`'s, made from `public/icon.svg` by `npm run icons`
+(`pwa-assets.config.mjs`). `index.html` is the page; an inline
 script in its `<head>` puts the remembered look on before the first paint,
 and another, first in `<body>` because the build puts the stylesheets at the
 end of `<head>`, colours the browser's bar in that look.
 Every version is pinned exactly, in `package.json` and `package-lock.json`,
-as the firmware's are in `platformio.ini`. The panel reads like the
+as the firmware's are in `platformio.ini`: the page's packages too, one
+of which only a plugin imports (workbox-window, for `registerSW`), and the
+one package outside the lock, which `npm run icons` fetches through npx by
+its exact version so that `npm ci` never installs its image library.
+`test/build.test.ts` checks all three. The panel reads like the
 firmware: small classes in `extras/joystick/src/`, each documenting its
 contract in its header, wired by `app.ts`, the composition root, which
 `main.ts` loads and whose header lists them. The modules named below are
@@ -507,13 +531,18 @@ in Node against `index.html`'s source in a fake DOM, WebSocket and clock
 `keys.test.ts`, and the rover's settings, checks, aim, log and graphs in
 `rover.test.ts`), and the runner and blocks (`program.test.ts`), the
 simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
-tokens and contrast (`looks.test.ts`) and a firmware update with its MD5
-(`ota.test.ts`) on their own, and `build.test.ts` builds the shipped page
+tokens and contrast (`looks.test.ts`), a firmware update with its MD5
+(`ota.test.ts`) and the app's registration (`pwa.test.ts`) on their own,
+and `build.test.ts` builds the shipped page
 with the real `vite.config.ts` and checks what the build does to it (every
 script and style inside, nothing fetched, the order of the scripts the
-first paint needs, Blockly's icons beside it). The test build puts `test/joy-spy.ts` in
-joy.js's place, which records each stick it builds, and `test/blockly-stub.ts`
-in Blockly's, which never loads (or fails to, `loadPage({ blockly: "fails" })`).
+first paint needs, Blockly's icons beside it, the app's manifest, icons and
+worker). The test build puts `test/joy-spy.ts` in
+joy.js's place, which records each stick it builds, `test/blockly-stub.ts`
+in Blockly's, which never loads (or fails to, `loadPage({ blockly: "fails" })`),
+and `test/pwa-register-stub.ts` in the plugin's `registerSW`, which keeps
+what each call asked for (`page.registered`; `loadPage({ served })` sets the
+page's address).
 `test/firmware.ts` reads what they check against in the firmware's `src/` and
 `test/vectors/`, `test/css.ts` reads the stylesheets as they check them, and
 `vitest.config.ts` sets the time limit a test runs under, so one that never
@@ -1195,7 +1224,7 @@ one OTA password `config.h` may set, which the panel's updates need.
   keep out a determined one: a sandboxed frame's Origin is `null`, like a
   file's. That is why updates need the password. Clients that are not
   browsers send no Origin.
-- **The panel** (`firmware.ts`, with `md5.ts`) offers Update only on a
+- **The panel** (`firmware.ts`, with `md5.ts`, @noble/hashes' MD5) offers Update only on a
   live link, with telemetry naming the running firmware, and a file that is
   an ESP32 app image (its first byte 0xE9 and the app description's magic
   at byte 32). It stops a program running on the rover first, gives up on

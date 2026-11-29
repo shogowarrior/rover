@@ -3186,6 +3186,12 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   font-size: var(--t-sm);
 }
 
+#optionsPanel .panelNewer {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--dim);
+}
+
 #optionsPanel .firmwareFile {
   display: flex;
   align-items: center;

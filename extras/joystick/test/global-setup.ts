@@ -1,6 +1,7 @@
 // Builds the panel once for the page tests (fake-dom.ts): page-entry.ts as
-// one classic script, every module's exports in __panel, with joy.js and
-// blockly.ts swapped for the tests' own (joy-spy.ts, blockly-stub.ts). The
+// one classic script, every module's exports in __panel, with joy.js,
+// blockly.ts and the PWA plugin's registerSW swapped for the tests' own
+// (joy-spy.ts, blockly-stub.ts, pwa-register-stub.ts). The
 // path of the result goes to the tests as inject("pageBundle").
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,6 +33,7 @@ export default async function setup(project: TestProject) {
       alias: [
         { find: /^\.\/vendor\/joy\.js$/, replacement: ours("joy-spy.ts") },
         { find: /^\.\/blockly\.ts$/, replacement: ours("blockly-stub.ts") },
+        { find: /^virtual:pwa-register$/, replacement: ours("pwa-register-stub.ts") },
       ],
     },
     build: {

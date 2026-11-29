@@ -80,8 +80,19 @@ default install path, `~/.platformio/penv/bin/pio`.
    both tabs on a simulated rover instead, to try the controls or preview a
    program with no rover connected: then they drive only the simulated
    rover, and Stop stops both. The gear picks the page's look. The page
-   needs no internet: the block editor is built into it. Or, from a
-   terminal:
+   needs no internet: the block editor is built into it.
+
+   Or install it as an app on this computer: `npm run serve` in
+   `extras/joystick` serves the build on `http://localhost:8767`; open that
+   and install it (in Chrome or Edge, the install button in the address
+   bar; in Safari, File, Add to Dock), and open the app once while it is
+   still served. From then on it keeps every file, so it opens and drives
+   with nothing serving it. After an update, build it and
+   serve it once more, then open the app: Options, Firmware, says when a
+   newer build is ready, which runs once every window of the app has
+   closed. Only the computer serving it can install it: a browser installs
+   an app only from https or from itself, and a page served over https may
+   not open the rover's link. Or, from a terminal:
    ```
    pip install websockets
    python3 client/drive.py                   # or --host rover.local

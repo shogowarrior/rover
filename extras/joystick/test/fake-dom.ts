@@ -17,6 +17,7 @@ import { lookBlocks } from "./css.ts";
 import { NAMES, telemetry } from "./firmware.ts";
 import { PANEL_ROOT } from "./harness.ts";
 import type { JoyStickInstance, JoyStickParameters } from "../src/vendor/joy.js";
+import type { RegisterSWOptions } from "vite-plugin-pwa/types";
 
 // The panel, compiled once for every page this process loads.
 let panelScript: vm.Script | null = null;
@@ -133,6 +134,9 @@ export class Node_ {
   declare title?: string;
   declare disabled?: boolean;
   declare checked?: boolean;
+  // A <link>'s relation and address.
+  declare rel?: string;
+  declare href?: string;
   // An <input>'s text, or a <progress>'s value and its max.
   declare value?: string | number;
   declare max?: string | number;
@@ -515,7 +519,8 @@ function makeWebSocketClass(clock: Clock, sockets: FakeSocket[]) {
 // blockly: "loading" (the block editor never comes, as over a slow link),
 // "fails" (it failed to load) or "broken" (it loaded, but nothing the panel
 // calls on it is there), the last two learnt once the page's promises
-// settle: await flush().
+// settle: await flush(). served: the page's address, by default a file on
+// disk, as the operator opens the built page.
 export interface PageOptions {
   touch?: boolean;
   storage?: "ok" | "null" | "throws";
@@ -525,6 +530,7 @@ export interface PageOptions {
   frameMs?: number;
   looks?: string;
   blockly?: "loading" | "fails" | "broken";
+  served?: string;
 }
 
 // A page, and what a test drives it by.
@@ -552,9 +558,13 @@ export interface Page {
   fire(target: Node_, type: string, props?: Record<string, unknown>): FakeEvent;
   errors: unknown[];
   resized(): void;
+  // The options of each registerSW call the page made, and how often the
+  // page called the function it returned (pwa-register-stub.ts).
+  readonly registered: RegisterSWOptions[];
+  readonly updatesForced: number;
 }
 
-export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading" }: PageOptions = {}): Page {
+export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading", served = "file:///home/operator/rover/extras/joystick/dist/index.html" }: PageOptions = {}): Page {
   const clock = makeClock();
   const sockets: FakeSocket[] = [];
 
@@ -579,6 +589,7 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   const lookBlocks = readLooks(looks);
   const ctx: Record<string, unknown> = {
     document: doc, window: win, WebSocket, console, Event,
+    location: new URL(served),
     // A program run's waits are aborted through one (src/program.ts).
     AbortController,
     // No setInterval: nothing in the panel repeats on one (the Driver sets a
@@ -655,6 +666,8 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     },
     errors: doc.__errors,
     resized: () => resizeCallbacks.forEach((fn) => fn([])),
+    get registered() { return (ctx.__registered as RegisterSWOptions[] | undefined) ?? []; },
+    get updatesForced() { return (ctx.__updatesForced as number | undefined) ?? 0; },
   };
   return page;
 }
