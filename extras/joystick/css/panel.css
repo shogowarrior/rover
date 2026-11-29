@@ -505,14 +505,17 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* Screen: Full | Window (fullscreen.ts), its caption and then its control,
-   in a row as the rover's settings are, the segments as wide as their
-   words. Hidden where the browser offers no full screen. */
+   in a row as the rover's settings are, its control in line with theirs
+   (rover.css), the segments as wide as their words. Hidden where the
+   browser offers no full screen. */
 .options .screenSetting {
   display: flex;
   align-items: center;
   gap: var(--s-3);
   margin-top: var(--s-2);
 }
+
+.options .screenSetting > .label { flex: 0 0 4.75rem; }
 
 .options .screenSetting[hidden] { display: none; }
 
