@@ -1,5 +1,5 @@
 {
-  "about": "Origins of a browser page's WebSocket handshake, and whether the rover lets the page in: protocol::originAllowed() in src/Protocol.cpp (test/test_protocol), and the panel's copy of its rule for hosts, servedOnNetwork() in extras/joystick/src/pwa.ts (extras/joystick/test/pwa.test.ts), which links the app's manifest only on a page served over http from a host the rover lets in. A page opened from a file, or served from this computer or the local network, may connect; any other web page may not. The host is read as the firmware reads it, lowercased, without its port, an IPv6 literal only as [::1], and refused at 64 characters or more (the two .local names of 63 and 64).",
+  "about": "Origins of a browser page's WebSocket handshake, and whether the rover lets the page in: protocol::originAllowed() in src/Protocol.cpp (test/test_protocol), and the panel's copy of its rule for hosts in extras/joystick/src/pwa.ts, servedHere() for this computer's (localhost, a 127 address, [::1]) and servedOnNetwork() for the rest (extras/joystick/test/pwa.test.ts), which link the app's manifest only on a page served over http from a host the rover lets in. A page opened from a file, or served from this computer or the local network, may connect; any other web page may not. The host is read as the firmware reads it, lowercased, without its port, an IPv6 literal only as [::1], and refused at 64 characters or more (the two .local names of 63 and 64).",
   "allowed": [
     "null",
     "file://",
@@ -44,6 +44,8 @@
     "http://10.0.0.256",
     "http://169.1.2.3",
     "http://169.253.0.1",
-    "http://169.255.0.1"
+    "http://169.255.0.1",
+    "http://127.0.0.1.example.com",
+    "http://localhost.example.com"
   ]
 }

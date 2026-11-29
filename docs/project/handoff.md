@@ -592,10 +592,11 @@ once it is pasted there again.
   cancel a held thumb, turn the phone under a held stick, and press the
   box's corners; by mouse, drag out of the window, right- and ctrl-click
   the sticks; and pick a look in Options under a held stick (it drives
-  on). On a phone and an iPad, where the page can keep the screen awake
-  (from disk, from `localhost` or the try-it link; served over the
-  network, F12, it cannot): the screen stays awake while connected and
-  sleeps once disconnected, Options, Screen, Full goes full screen and
+  on). On a laptop, from disk or from `localhost`: the screen stays awake
+  while connected and sleeps once disconnected (on a phone or an iPad the
+  page that reaches the rover is served over the network, F12, which
+  cannot keep the screen awake, as Options says there). On a phone and an
+  iPad: Options, Screen, Full goes full screen and
   Escape or the browser's own control comes back (none on iPhone Safari,
   where Screen is hidden), and a slider, Blockly or the fan's aim drag
   still works beside a held stick.

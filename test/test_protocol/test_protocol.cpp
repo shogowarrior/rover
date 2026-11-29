@@ -627,7 +627,8 @@ void test_update_replies_write_nothing_rather_than_too_little(void) {
 // A page opened from a file, or served from this computer or the local
 // network, may connect; any other web page may not. The cases are
 // test/vectors/origins.json's, which the panel's copy of the rule for hosts
-// (servedOnNetwork() in extras/joystick/src/pwa.ts) is checked against too.
+// (servedHere() and servedOnNetwork() in extras/joystick/src/pwa.ts) is
+// checked against too.
 void test_local_origins_are_allowed(void) {
   const JsonDocument vectors = loadVectors("origins.json");
   JsonArrayConst allowed = vectors["allowed"];

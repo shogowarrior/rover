@@ -92,6 +92,9 @@ test("a page served to the local network links the manifest and icon at once, re
     const note = page.$("panelServed");
     assert.equal(note.hidden, false, served);
     assert.match(note.textContent, /opens only while that computer serves it \(npm run serve:lan\)/);
+    // Beside the firmware's password field, which a page served in this
+    // one's place could take.
+    assert.match(note.textContent, /Update the rover's firmware from that computer, not here/);
     assert.equal(page.$("panelNewer").hidden, true, served);
     assert.deepEqual(page.errors, [], served);
   }

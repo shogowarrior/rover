@@ -1414,7 +1414,9 @@ operator passes one to an upload instead.
   checks the copy. The panel simulator's copies in
   `extras/joystick/src/sim.ts` (the wheel table, the sweep timing, the
   command duration cap) are checked by `extras/joystick/test/sim.test.ts`
-  instead.
+  instead, and `pwa.ts`'s copy of `protocol::originAllowed()`'s rule for
+  hosts by the cases in `test/vectors/origins.json`, which
+  `test/test_protocol` reads too.
 - Optional features are switches in `Features.h`, not commented-out code, and
   every setting keeps compiling (CI builds `car_wire_gamepad` for the gamepad
   path).
