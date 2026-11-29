@@ -52,7 +52,7 @@
          every layout and both tabs. One row where the top is 900 px wide,
          and a cell a row elsewhere. Every popover hangs below the cells,
          never over them: the link's from the top itself, the gear's from
-         the gear in the second cell. Never an ancestor of a stick. -->
+         the gear in the second cell. -->
     <header class="bar">
       <div class="cells">
         <!-- What the controls drive, and its state: the target first, as
@@ -154,8 +154,8 @@
           <!-- tabs.ts keeps aria-selected, tabindex and the panels' hidden
                in step. Words, drawn as tabs rather than a switch, so that
                moving between them never looks like a setting. The Drive tab
-               is the one shown until the scripts run: joy.js sizes the
-               stick from its container as it is built, and needs it laid
+               is the one shown until the scripts run: the Driver sizes
+               each stick from its box as it is built, and needs it laid
                out. -->
           <div class="tabs" role="tablist" aria-label="Controls">
             <button role="tab" id="tabDrive" aria-controls="driveTab" aria-selected="true"
@@ -234,6 +234,12 @@
               <h2 class="menuLabel" id="lookLabel">Theme</h2>
               <div class="segmented flavours" id="flavourChoice" role="group" aria-label="Dark or light"></div>
               <div class="looks" id="lookChoice" role="radiogroup" aria-labelledby="lookLabel"></div>
+              <!-- Full screen (fullscreen.ts): shown only where the browser
+                   offers it. -->
+              <div class="screenSetting" id="screenRow" hidden>
+                <span class="label" id="screenLabel">Screen</span>
+                <div class="segmented" id="screenChoice" role="group" aria-labelledby="screenLabel"></div>
+              </div>
               <h2 class="menuLabel" id="keysLabel">Keys</h2>
               <dl class="keys" id="keyList" aria-labelledby="keysLabel"></dl>
               <p class="keysNote">Stop and Autonomous work on both tabs; the rest on the Drive tab.</p>
@@ -272,9 +278,8 @@
          over the faint scan to connect. On the simulator target the
          simulated room (simview.ts fills #simSlot). Its size is the shell's
          grid's, never its content's: the fault, the card and the line only
-         trade height inside it. A sibling of the tabs, never an ancestor of
-         a stick, so it may be positioned: on a phone on its side it lies over
-         the middle of the Drive tab, between the sticks. -->
+         trade height inside it. A sibling of the tabs: on a phone on its
+         side it lies over the middle of the Drive tab, between the sticks. -->
     <section class="view" id="view" aria-label="What the controls drive">
       <!-- While the pad or the USB console has control, ranked above WiFi
            in the rover's priority, and this panel presses a drive control,
@@ -327,6 +332,9 @@
              in the address (app.ts). -->
         <div class="connectCard" role="group" aria-labelledby="connectTitle" data-fit="full">
           <p class="connectTitle" id="connectTitle">Not connected</p>
+          <!-- After a Stop with no link on the rover target, that it sent
+               nothing, in amber (app.ts). -->
+          <p class="stopUnsent" id="connectStop" role="status" hidden></p>
           <p class="connectHost" id="connectHost"></p>
           <!-- A scheme pressed meanwhile, in words (scheme.ts): sent once
                the rover connects. -->
@@ -390,14 +398,12 @@
          fixed height (panel.css), so nothing it says moves a stick.
          .controls is the grid they sit on, its own box so that on a wide
          screen it can take its content's height and sit centred in the
-         dock. Each stick and what lies over it share one grid cell rather
-         than being positioned: joy.js places a touch by its canvas's
-         offsetParent, which a positioned ancestor would change. -->
+         dock. Each stick and the hints over it share one grid cell. -->
     <section class="dock" id="driveTab" role="tabpanel" aria-labelledby="tabDrive">
       <div class="controls">
         <!-- Each stick's caption row, one line: the translate stick's name,
-             or a request for a fresh press of it (family.ts); over the
-             pivot stick its family. Above the sticks, where the thumb on
+             or while it is held the move it asks for or why it cannot
+             drive (family.ts); over the pivot stick its family. Above the sticks, where the thumb on
              one does not hide it. -->
         <span class="label" id="stickLabel">Translate</span>
 
@@ -407,9 +413,9 @@
         </div>
 
         <!-- The pivot stick's line, under its family: the caveat, what the
-             stick waits for (the pad's title says where to choose it), or
-             a request for a fresh press, in the same words on every
-             layout. -->
+             stick waits for (the pad's title says where to choose it), a
+             request for a fresh press, or why a press of it cannot drive,
+             in the same words on every layout. -->
         <div class="noteLine">
           <p class="caveat" id="pivotNote"></p>
         </div>

@@ -812,8 +812,11 @@ test("the drawer: under the scan, in the view, taking its height from the scan's
   check(page.$("logToggle").parentNode === page.$("move").parentNode!.parentNode, "Log in the readouts' line");
   check(page.$("logToggle").getAttribute("aria-controls") === "roverLog", "it controls the drawer");
   const rules = cssRules(outside(stylesheet("rover.css"), "@container"));
+  // Its own display, on every layout: program.css's display: none for the
+  // console's phone-only Log hid it above phone sizes from F9 on.
+  check(/display:\s*inline-flex;/.test(bodyOf(rules, ".readouts .logToggle")), `Log shown on every layout: ${bodyOf(rules, ".readouts .logToggle")}`);
+  check(/color:\s*var\(--dim\);/.test(bodyOf(rules, ".readouts .logToggle")) && /color:\s*var\(--readout\);/.test(bodyOf(rules, '.readouts .logToggle[aria-expanded="true"]')), "quiet shut, in ink open");
   const body = bodyOf(rules, ".roverLog");
   check(/flex:\s*1\.4 1 0;/.test(body) && /min-height:\s*0;/.test(body) && /container:\s*roverlog \/ inline-size;/.test(body), `it shares the view's height, down to nothing: ${body}`);
-  check(!/position:|transform:|contain:\s*(size|layout|paint|strict|content)/.test(body), "nothing that could become a stick's containing block");
   check(!/#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(/.test(stylesheet("rover.css").replace(/\/\*[\s\S]*?\*\//g, "")), "no literal colour");
 });

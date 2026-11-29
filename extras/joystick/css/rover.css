@@ -3,7 +3,7 @@
    fan (scan.ts), the line saying who has control (heldby.ts), and the
    drawer of its log and graphs under the scan (roverlog.ts, graphs.ts).
    Every colour a token of css/looks.css, as in panel.css; the layout
-   tokens are panel.css's. Nothing here is an ancestor of a stick. */
+   tokens are panel.css's. */
 
 /* --- the rover's settings, first in Options ----------------------------------- */
 
@@ -244,10 +244,13 @@ body:not([data-link="up"]) :is(.aimRay, .aimHit) { stroke: var(--dim); }
 
 /* --- the log and the graphs ----------------------------------------------------- */
 
-/* Log, at the readouts' far end: quiet, on the line's own ground, its
-   count of new warnings amber on the amber tint. */
+/* Log, at the readouts' far end on every layout: quiet, on the line's own
+   ground, its count of new warnings amber on the amber tint. Its own
+   display, since the Program console's Log shares the class and is a
+   phone's alone (program.css). */
 .readouts .logToggle {
   position: relative;
+  display: inline-flex;
   flex: none;
   gap: var(--s-1);
   min-height: 0;
@@ -255,11 +258,19 @@ body:not([data-link="up"]) :is(.aimRay, .aimHit) { stroke: var(--dim); }
   margin-left: auto;
   padding: 0 var(--s-3);
   font-size: var(--t-sm);
+  color: var(--dim);
   background: none;
   border-radius: var(--r-full);
 }
 
-.readouts .logToggle[aria-expanded="true"] { border-color: var(--readout); }
+/* A target taller than the pill, for a thumb, as the console's Log has. */
+.readouts .logToggle::before {
+  content: "";
+  position: absolute;
+  inset: calc((var(--readouts-h) - var(--tap)) / 2) 0;
+}
+
+.readouts .logToggle[aria-expanded="true"] { color: var(--readout); border-color: var(--readout); }
 
 .logBadge {
   min-width: 1.5em;

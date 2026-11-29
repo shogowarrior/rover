@@ -252,7 +252,7 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
 | think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
-| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements next |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements under way (PR 3), the sticks on nipplejs and what a held stick says done |
 | i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
 | and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
 
@@ -336,9 +336,11 @@ and the target switch (proposed here, as this file's reading of "better
 without dropdown to make it explicit"). The items name the ones they lean
 on.
 
-- No ancestor of a stick canvas may be positioned, transformed, filtered or
-  contained, and nothing above a held stick may change height
-  (`panel.test.ts` reads every stylesheet for the first).
+- Nothing above a held stick may change height. (Until F11's PR 3 no
+  ancestor of a stick's canvas could be positioned, transformed, filtered
+  or contained either, for joy.js; nipplejs needs each stick's box
+  positioned and isolated instead, which `panel.test.ts` reads the
+  stylesheet for.)
 - Stop is one press, always visible, in the same place on both tabs, and
   always sends STOP. Autonomous, Run, Stop program and the target switch stay
   one visible press too.
@@ -621,10 +623,11 @@ stuff all over the place."
 **Binding rules.** AGENTS.md describes the current wide layout (two column
 widths, Stop under the controls) and must be rewritten with it. `--stick`
 budgets the Drive column, and the Driver (`drive.ts`) builds the stick
-again whenever `--stick` changes (joy.js sizes it only once), so it must
-stay a function of the viewport only. The stick-ancestor,
-landscape-fault, landscape-caveat and token checks in `panel.test.ts` all
-bind. Layout has no Node test: measure it in a browser.
+again whenever `--stick` changes (joy.js sized it only once, and so does
+nipplejs since F11's PR 3), so it must stay a function of the viewport
+only. The stick-ancestor (since F11's PR 3, the check that each stick's
+box is positioned and isolated), landscape-fault, landscape-caveat and
+token checks in `panel.test.ts` all bind. Layout has no Node test: measure it in a browser.
 
 **Proposal.** One `--rail` width for both tabs, used by every part of the
 right column (address, note, fault, scan, readouts, Autonomous), the foot
@@ -1157,7 +1160,8 @@ scheme. The pad's right stick is never read (`src/Gamepad.cpp` copies only
 right-stick fields), so neither controller has a second working stick today.
 
 **Binding rules.** joy.js is vendored and stays unmodified; two canvases work
-only if neither has a positioned or contained ancestor. The box-move and
+only if neither has a positioned or contained ancestor (since F11's PR 3 the
+sticks are nipplejs's, each in a positioned, isolated box). The box-move and
 resize rules, and "nothing above the stick changes height while held", apply
 to both sticks. A mapping shared with the pad lives in `Kinematics`,
 `mecanum.ts` and `test/vectors/stick_moves.json`, and a pad change runs
@@ -1205,8 +1209,9 @@ reaches the same pivots with L1 or R1 held).
 
 **Tests.** The stick, touch and rotate arbitration tests, `setFamily`
 re-steering, the resize/refit/box-move tests, the stick-ancestor check (both
-canvases), the quadrant and scheme-flip tests, `fake-dom.js` (a second canvas
-and joy.js capture); `mecanum.test.ts` and the vectors if the mapping is new;
+canvases; since F11's PR 3, both boxes positioned and isolated), the quadrant
+and scheme-flip tests, `fake-dom.js` (a second canvas and joy.js capture;
+since F11's PR 3, the sticks as nipplejs writes them); `mecanum.test.ts` and the vectors if the mapping is new;
 `test_kinematics` and `test_gamepad` if the pad changes.
 
 **Done when** every layout shows both sticks and the same controls under both
@@ -1572,28 +1577,32 @@ on each change, and a script holds every look to WCAG AA.
   phone's own font may still cut one (the fault's card under it says it in
   full).
 - What takes a colour as a plain value is given it again on a change:
-  joy.js's stick (built again, letting go of a held stick first as a scheme
-  change does: one STOP only if it was driving, and its caption asks for a
-  fresh press), Blockly's theme and the browser's `theme-color`, which
+  Blockly's theme and the browser's `theme-color`, which
   is painted before the first paint too (since F11 by a script first in
-  `index.html`'s `<body>`, once the stylesheets are in). The stick's knob
+  `index.html`'s `<body>`, once the stylesheets are in). joy.js's stick was
+  too, built again, letting go of a held stick first as a scheme change
+  does (one STOP only if it was driving, and its caption asked for a fresh
+  press); since F11's PR 3 nipplejs draws it, painted by name through
+  `var()`, so a look change repaints it as it stands and lets go of
+  nothing. The stick's knob
   shades toward a rim of its look's own (`--stick-rim`): Console Dark's was
   the one `drive.ts` gave joy.js before (`#1c1e21`), and a light look's its
   dark teal, where the case colour had faded the knob into its well; since
   [F7](#f7-darker-looks-and-a-dark--light-toggle) every look's rim is a dark
   blue (Console Dark's `#1d3f73`). A
-  look picked on the Program tab is drawn on the stick as the Drive tab is
-  shown.
-  Where no look can be read (`css/looks.css` missing), the stick takes
-  joy.js's own colours, and Stop still works.
+  look picked on the Program tab was drawn on joy.js's stick as the Drive
+  tab was shown; by name, it is on the stick at once.
+  Where no look can be read (`css/looks.css` missing), the stick took
+  joy.js's own colours; since F11's PR 3 it is drawn in none, as is
+  everything else painted through `var()`, and it and Stop still work.
 - `test/looks.test.ts` holds every look to the same tokens, fails a colour
   written into any other stylesheet, and holds each pairing of ink and
   surface in its audit (a hand-kept list: a new pairing adds its row) to its
   contrast: text 4.5:1, marks 3:1, quiet marks 1.1:1, and Field's ink 7:1
   and its rules 3:1. It found the scan's red echo wedge under 3:1 on the
   card at 85% opacity, so an echo's wedge is drawn whole now. Its audit
-  takes in the stick's knob as joy.js shades it, at the smallest and the
-  largest stick.
+  takes in the stick's knob as the Driver shades it (joy.js until F11's
+  PR 3), at the smallest and the largest stick.
 
 **Not carried over, and why.**
 - Word Finder's Settings is a modal pane, the page behind it inert. Options
@@ -2486,6 +2495,185 @@ reviewed on its own and nothing is lost on the way:
   (no positioned ancestor, a stick built again to resize or recolour it),
   but it is the control that drives the rover, so it changes with the
   Drive tab's rework and its hand check, not on its own.
+
+**Done in PR 3.**
+
+*The sticks, on nipplejs.*
+
+- **nipplejs 1.0.4** (from npm, typed, kept up) draws and reads both
+  sticks in joy.js's place. joy.js is gone from `src/vendor/`, and with it
+  the workarounds it needed: a fake touchend, the refit hacks, the guard
+  against an older stick, the colours read from the look for its canvas.
+  The Driver (`drive.ts`) builds each stick in its box, centred, its reach
+  half the box, and keeps every rule it had: only a primary press arms a
+  stick, a fresh press after any let-go, the deadzone, the let-go on a box
+  that moves or a window that resizes, a cancelled touch, no context menu.
+- **Painted by name.** The knob and the ring are CSS backgrounds in
+  `--live`, `--stick-rim` and `--stick-ring` through `var()` (`Driver.KNOB`,
+  `Driver.RING`), so a look change repaints them as they stand: it sends
+  nothing, lets go of nothing and rebuilds nothing. A look picked in
+  Options no longer stops a held stick.
+- **The same stick to the hand.** The whole square box takes a press, as
+  joy.js's canvas did, the round well drawn in it; the knob, the ring and
+  the travel keep joy.js's proportions (`css/panel.css` sets them over
+  nipplejs's own, and its half see-through knob); off under NORMAL, the
+  pivot stick's knob is grey. The contrast audit's knob rows are
+  recomputed for the new shading.
+- **A press measures the stick where it is** (`reposition()`): a box that
+  moved with nothing held, the view's row changing height say, drives the
+  right way at the next press, where nipplejs would measure from its old
+  place.
+- **One let-go, one STOP.** A let-go ends nipplejs's stick too, after the
+  Driver has forgotten it, so the end it reports sends nothing more, and
+  before a rebuild destroys it, which nipplejs reports on the console under
+  a press. A rebuild lets go of the rebuilt stick alone: the other drives
+  on.
+- **Each stick's box is positioned and isolated,** where no ancestor of a
+  stick could be positioned before: nipplejs places its knob in the box and
+  lifts it to z-index 999, which, unisolated, would lift it over every menu
+  and card the page layers at z-index 1. None hangs over a stick at any
+  size measured, from 568 x 320 to 1280 x 800. The rule and every comment
+  it justified are gone.
+- **Only the pivot stick asks for a fresh press** ("Press again",
+  `FamilySelector.awaitPress()`): the translate stick asked only after a
+  look change let go of it.
+- **Tests** read each stick from what nipplejs writes into the page (the
+  knob's offset, the ring's size, a new stick on a rebuild, the colours),
+  with nipplejs as shipped and its animation frames on the fake clock; the
+  spy in joy.js's place is gone. New: a press after the stick moved with
+  nothing held drives where it is now; a right-button press moves no knob;
+  Stop under a resting thumb recentres the knob; a rebuild under a held
+  touch says nothing on the console and drives nothing; a rebuild of one
+  stick lets go of it alone; a look change under both sticks held; each
+  box positioned and isolated; and a page that warns or errors on the
+  console fails its test.
+
+*What a held stick says.*
+
+- **The move it asks for, where the thumb is.** While the translate stick
+  drives, its caption says the move, its arrow and short name from
+  `MOTIONS` in the operator's blue ("↗ Fwd right"), and "Translate" again
+  once it is centred or let go; while the pivot stick drives, the corner
+  hint it asks for lights, blue and underlined. Before, the caption stayed
+  "Translate", and the only move shown was the view's readout, from
+  telemetry up to half a second later.
+- **A warning in the same place,** amber, in the caption or the pivot
+  stick's line, for as long as the stick is held. On the rover target a
+  press with no open link (connecting, lost or never reached, which the
+  chip tells apart) drives nothing and says "Not connected"; held on
+  through a Connect, it drives nothing once the link opens either, and
+  only a fresh press drives (it drove at once, before any frame came back:
+  the final review found it). On a link gone quiet, which still sends but
+  shows nothing back, it says "No data". The simulator takes every press.
+  Before, the knob moved as if it drove while nothing went anywhere. A press of the pivot stick under NORMAL, which drives
+  nothing, turns its line amber in the same words ("Needs Advanced"),
+  where it changed nothing; the off stick now hears the press it refuses
+  (no `pointer-events: none` on it). "Press again" wins over both.
+- **Off the Driver, not the stick library:** `Driver.onAsk(fn(stick,
+  pressed, move))`, from every place a stick's press or push changes, to
+  `FamilySelector.ask()`, with `FamilySelector.blocked()` fed the link's
+  state and the target by `app.ts`.
+- **Nothing moves.** Each word fits the narrowest column, 112 px, on one
+  line at 13 px (the widest, "Not connected", is 93 px in DejaVu Sans,
+  measured headless at thirteen sizes, 320 x 568 to 1366 x 600); a tone
+  and a lit corner change colour and underline alone, which a stylesheet
+  test holds. `--live` text on the dock's ground joins the contrast audit.
+- **Tests:** forward-right on the simulator says "↗ Fwd right", lifted
+  "Translate", and Stop under the thumb "Translate"; with no link the
+  caption says "Not connected" and nothing is sent, and the simulator
+  then drives; a link gone quiet says "No data" while the stick drives
+  on; under Advanced the pivot's corner lights, and follows a family
+  change; under Normal a pivot press turns the line amber until it lifts,
+  by touch or by a mouse let go over the page; "Press again" wins.
+
+*Small improvements, from a UI scout's report.*
+
+- **Log on every layout.** The scan's Log, at the readouts' far end, was
+  hidden on every screen wider than a phone's from F9 on: it shares its
+  class with the Program console's Log, which is a phone's alone, and
+  `program.css`'s `display: none` hit both. Those rules are now the
+  console's alone, and `rover.css` gives the scan's Log its own display, so
+  the log, its warnings' count and the graphs open on a laptop or a tablet
+  too. Measured in headless Chromium at 1280 x 800 and 1366 x 1024: Log
+  shows and opens the drawer, the graphs beside the lines, and nothing in
+  the top or the dock moves.
+- **A Stop that reaches nothing says so.** With the rover exploring and its
+  link lost, Stop changed nothing on the page, which read as a Stop that
+  worked. On the rover target with no open link (never connected,
+  connecting, lost or not reachable), Stop and Space stand down as ever,
+  and the link's note and a line of the connect card, in amber, say "Stop
+  sent nothing: no link to the rover.", until a press of Connect (Cancel
+  too), a link that opens, or a switch of target. Nothing new in the top;
+  nothing is sent later.
+- **The screen kept awake.** A phone locks its screen after 30 s untouched
+  and an iPad after 2 minutes, and a locked screen hides the page: that
+  stands down what the panel drives, ends a program and the checks, and on
+  iOS takes the link with it, so Stop is out of reach until the operator
+  unlocks and connects again. The page now holds a screen wake lock
+  (`wakelock.ts`) while the rover's link is being made, up or stale (the
+  checks and a firmware update need it, so that covers them), and while a
+  program or a preview runs, and asks again as the page shows while it
+  still wants one. A browser without the API, or one that refuses it
+  (headless Chromium refuses a page opened from disk), sleeps as it always
+  did, with no fault. It shows nothing.
+- **The Move readout in words.** The scan's Move said the rover's
+  `MOVE_DIAGONAL45` where the simulator's bar says "Diagonal
+  forward-right" for the same move (F3f asks the two to agree). It now
+  says the motion's label from `mecanum.ts`, and "Stopped" for STOP, as the
+  bar does, the rover's name in its title, which its log lines use; a name
+  the panel does not know (firmware newer than the page) shows as it came.
+  The bar's speed stays a share of full speed (25 % beside the slider's
+  64): the blocks take their speed in that unit (0 to 100 %), and the bar
+  is read most while a program previews, so it says the speed as the
+  program asked it.
+- **Full screen in Options.** On a phone on its side and on a tablet the
+  browser's bars take height the sticks and the view could have. Options
+  now has Screen, Full | Window, under the themes, the same segmented
+  control as every other switch, shown only where the browser offers full
+  screen (not iPhone Safari). It follows the browser, Escape included; a
+  request the browser refuses goes back to Window with no fault. Going in
+  or out resizes the window, which lets go of a held stick as any resize
+  does. Nothing new in the top.
+
+*Ideas, not built, for the owner to pick from.* The scout weighed these
+and they were left out of PR 3; say which, if any, to build.
+
+- **A haptic tick under the thumb.** A short buzz as a stick leaves its
+  dead zone and at each change of the move it asks for, three pulses when
+  a stick waits for a fresh press, one on Stop, none for a program's moves.
+  A thumb on glass cannot feel a sector change. Android only: iPads,
+  iPhones and desktops have no Vibration API, so it does nothing on the
+  owner's main devices.
+- **"Reconnect and stop".** After a Stop that sent nothing (above), for
+  10 s the one Connect would say "Reconnect and stop", and that press would
+  send one STOP as the link's first frame once it opens; Autonomous, a
+  drive press, Disconnect or a switch of target in between would drop the
+  "and stop", and an ordinary reconnect would send nothing. PR 3 built the
+  feedback alone: this touches the Link's open path, and is a second way
+  for a press to reach the rover later than it was made.
+
+*Weighed and turned down,* each for its reason:
+
+- **The browser's Gamepad API.** F4 deferred it unless the owner asks. It
+  is a fourth input path and a new way to lose control, needing its own
+  failsafe on `gamepaddisconnected`, and its polling stops while the page
+  is hidden. Not a small change.
+- **Reconnecting by itself, or connecting at load.** F6 says the panel does
+  not reconnect by itself. A retry loop would hit a rover rebooting through
+  an update or a trial boot, and a page the browser restores would join
+  silently.
+- **Escape as a second Stop key.** Escape already closes the popovers, the
+  File menu and the dialog: a press meant to close Options would knock an
+  exploring rover into manual. Space already stops.
+- **A panel-side obstacle brake** (refusing forward moves with the front
+  under 25 cm). It would refuse the operator's command silently, any limit
+  belongs in `Rover::drive()`, the one clamped path, with host tests, and
+  the sonar is not bench-verified. The fan already draws a wedge inside
+  25 cm in red.
+- **Hiding the pivot stick under Normal, or a press on it that switches to
+  Advanced.** F3h keeps both sticks on screen, the pivot stick off under
+  Normal, and a stick press that changes the scheme is an implicit change
+  where the owner asked for a menu or an explicit control.
 
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured

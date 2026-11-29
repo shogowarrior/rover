@@ -46,7 +46,7 @@
  * Each is a reset, so it stops a preview in progress; a tap is not.
  */
 
-import { motionFor } from "./mecanum.ts";
+import { STILL_WORDS, motionFor } from "./mecanum.ts";
 import { Popover } from "./popover.ts";
 import { FAR_CM, GO_CM, MODE_AUTONOMOUS, SPEED_MAX, STOP_CM } from "./protocol.ts";
 import { BEARINGS, ScanView } from "./scan.ts";
@@ -728,7 +728,7 @@ export class SimView {
 
   // What the move reads with none running, and while exploring, which
   // the simulator does not.
-  static STILL = "Stopped";
+  static STILL = STILL_WORDS;
   static EXPLORING = "Exploring";
 
   // The motion in words and numbers, the clock, and the latest thing the

@@ -13,20 +13,24 @@
  *     link      anything with send(obj): a Link, or app.ts's way to the
  *               target the page's switch picks, which on the simulator
  *               sends it there in the Link's place;
- *     stick     the translate stick's container, the left one: it always
+ *     stick     the translate stick's box, the left one: it always
  *               translates, under either scheme;
  *     pivotStick
- *               the pivot stick's container, the right one: its quadrant
- *               picks a pivot in the family setFamily() names. It takes no
- *               press until enablePivots(true).
- *               joy.js sizes a stick's canvas from its container as it is
- *               built, so both must be laid out (not in a hidden tab) when
- *               the Driver is built. Any move of a container on the screen
- *               under its held stick lets go of that stick (one STOP, only if
- *               it was driving): at once for a window resize or a phone
- *               turned, and otherwise (the layout above it changing, the
- *               page scrolling) at joy.js's next report, before it can
- *               drive. A new size also has the sticks built again at it;
+ *               the pivot stick's box, the right one: its quadrant picks a
+ *               pivot in the family setFamily() names. It takes no press
+ *               until enablePivots(true).
+ *               Each box holds a nipplejs stick, built at the box's size:
+ *               a box in a hidden tab has none, and gets its stick from
+ *               shown(). The page positions and isolates each box
+ *               (css/panel.css), since nipplejs places its knob in the box
+ *               and over it, and draws the knob and ring at the size it
+ *               likes. A press anywhere in the box arms the stick. Any move
+ *               of a box on the screen under its held stick lets go of
+ *               that stick (one STOP, only if it was driving): at once for
+ *               a window resize or a phone turned, and otherwise (the
+ *               layout above it changing, the page scrolling) at
+ *               nipplejs's next report, before it can drive. A new size
+ *               has that stick built again at it;
  *     cw, ccw   the rotate buttons;
  *     speed     the speed slider (0..SPEED_MAX), and speedOut its readout.
  *
@@ -38,8 +42,8 @@
  * a new direction goes out at once, a new speed in the same direction at
  * most every STICK_SEND_MS.
  *
- * The sticks are named "move" (the translate stick) and "pivot" where a
- * method reports which it let go of.
+ * The sticks are named "move" (the translate stick) and "pivot" where an
+ * event says which stick it is about (onAsk, onManualInput).
  *
  * Extension points:
  *
@@ -64,32 +68,19 @@
  *       true when that let go of a deflected stick.
  *
  *   releaseSticks()
- *       Let go of both sticks behind the operator's back: each drives again
- *       only from a fresh primary press, however long the thumb stays down.
- *       What a stick was driving stops -- one STOP, and only if a stick was
- *       what this panel was sending. A held rotate button, key or program
- *       carries on, as when the operator lets go of a stick. For the Drive
- *       tab hidden, and for a touch the system takes away (that stick
- *       alone). Returns the names of the sticks that were deflected: a thumb
- *       on one has just lost what it was asking for, though joy.js goes on
- *       drawing the knob under it.
- *
- *   restyle()
- *       The page's look has changed (look.ts). joy.js paints a stick into
- *       its canvas once, in the colours it was built with (the look's
- *       --live, --stick-rim and --stick-ring), so where the new look's
- *       differ the sticks are built again in them, as for a new size: a
- *       stick held now is let go of first -- one STOP, and only if a stick
- *       was what this panel was sending -- and drives again only from a
- *       fresh press. Returns the names of the sticks that were deflected,
- *       as releaseSticks() does. A stick in a hidden tab has no size to be
- *       built at: it is built again by shown().
+ *       Let go of both sticks behind the operator's back, for the Drive
+ *       tab hidden: each drives again only from a fresh primary press,
+ *       however long the thumb stays down, and its knob goes back to the
+ *       centre under the thumb. What a stick was driving stops -- one
+ *       STOP, and only if a stick was what this panel was sending. A held
+ *       rotate button, key or program carries on, as when the operator
+ *       lets go of a stick.
  *
  *   shown()
- *       The Drive tab is shown again. A stick whose look changed, or whose
- *       box was resized, while it was hidden is built again now, before a
- *       press can land on it: built a moment later, it would let go of the
- *       press.
+ *       The Drive tab is shown again. A stick whose box was resized while
+ *       it was hidden, or that has never had a size to be built at, is
+ *       built now, before a press can land on it: built a moment later, it
+ *       would let go of the press.
  *
  *   holdKey(key, move)
  *   releaseKey(key)
@@ -161,6 +152,14 @@
  *       The operator's attention or the link has gone: forget every held
  *       input and stop only what this panel is driving.
  *
+ *   linkOpened()
+ *       A link to the rover has just opened. What was held while none was
+ *       open drove nothing (its stick said so), and must not start driving
+ *       now: every held input is forgotten and drives again only from a
+ *       fresh press, and nothing is sent, a STOP least of all, which would
+ *       take control from a rover exploring on its own. No event is raised:
+ *       with no link, nothing ran that a stand-down would end.
+ *
  *   linkStale()
  *       Telemetry stopped though the socket is open. A held stick, rotate
  *       button or key keeps driving, as it always has: the operator is there and
@@ -169,13 +168,22 @@
  *
  *   onManualInput(fn)
  *       fn(stick) on every operator press of a drive control: a primary
- *       press on a stick that takes one (once armed, before joy.js reports
- *       a deflection), with stick its name; a press of a rotate button or a
+ *       press on a stick that takes one (once armed, before nipplejs
+ *       reports a deflection), with stick its name; a press of a rotate button or a
  *       drive key (after it has taken effect), and the Stop and Autonomous buttons
  *       (after they have acted), with stick undefined. Never on a hover, a
  *       right-, middle- or ctrl-click, a press on a button already held or
  *       on the pivot stick while it is off, nor on a program's own stop or
  *       start exploring.
+ *
+ *   onAsk(fn)
+ *       fn(stick, pressed, move) each time what a stick asks for changes,
+ *       with stick its name: pressed while a primary press holds it, and
+ *       move the move code its push asks for, or null while it is centred
+ *       or takes no press. A primary press on the pivot stick while it is
+ *       off is pressed too, with move null, until that pointer lifts,
+ *       though nothing drives from it. Raised for the words by each stick
+ *       (family.ts), whatever the target makes of the move.
  *
  *   onStandDown(fn)
  *       fn(reason) after the driver stands down or halts, whether or not
@@ -190,17 +198,19 @@
  *       A copy of the {move, speed} this panel is sending, or null.
  */
 
-import { lookToken } from "./look.ts";
+import { create } from "nipplejs";
 import type { Family } from "./mecanum.ts";
 import { FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, FAMILY_TRANSLATE, heldMotion, motionFor, moveForStick } from "./mecanum.ts";
 import type { Command } from "./protocol.ts";
 import { MOVE_DURATION_MS, REPEAT_MS, RESUME_AUTONOMOUS, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE, RUN_CHECKS, STICK_SEND_MS, STOP } from "./protocol.ts";
 import { Listeners, isPrimaryPress } from "./support.ts";
 import type { Timer } from "./support.ts";
-import type { JoyStickInstance, JoyStickParameters, StickStatus } from "./vendor/joy.js";
-import JoyStick from "./vendor/joy.js";
 
-// The two sticks' names, where a method reports which it let go of.
+// A nipplejs stick: the package names its type only as what create() makes.
+type Nipple = ReturnType<typeof create>;
+
+
+// The two sticks' names, where an event says which stick it is about.
 export type StickName = "move" | "pivot";
 
 // Where the Driver's commands go.
@@ -231,12 +241,15 @@ interface StickState {
   name: StickName;
   box: HTMLElement;
   family: Family;
-  joy: JoyStickInstance | null;
-  painted: string;
+  nipple: Nipple | null;
+  built: number;
   pressedOn: string | null;
   armed: boolean;
+  pointer: number | null;
   pressed: number;
   held: StickHeld | null;
+  refused: number | null;
+  told: { pressed: boolean; move: number | null };
 }
 
 interface HeldButton {
@@ -254,14 +267,21 @@ interface DriveState {
 export class Driver {
   // Stick deflection, out of 100, below which the stick counts as centred.
   static DEADZONE = 12;
-  // How long a stick's box keeps one size before the sticks are rebuilt at
+  // How long a stick's box keeps one size before its stick is rebuilt at
   // it: a window being dragged, or a phone turning, has settled by then.
   static REFIT_MS = 200;
+  // The knob, in the page's blue shading toward the look's rim with a rim
+  // of it, and the ring the knob travels in. nipplejs takes each as a CSS
+  // background, which names the look's colours, so a new look repaints
+  // them where they stand, building nothing and letting go of nothing.
+  // css/panel.css sizes them.
+  static KNOB = "radial-gradient(closest-side, transparent calc(100% - 2px), var(--stick-rim) 0), radial-gradient(circle 200px, var(--live) 5px, var(--stick-rim))";
+  static RING = "radial-gradient(closest-side, transparent calc(100% - 2px), var(--stick-ring) 0)";
 
   #link: DriverLink;
   #speed: HTMLInputElement;
-  // Per stick: its box, the JoyStick drawn in it now, the look's colours it
-  // was drawn in, its family, and what it holds. Tracked apart, so that
+  // Per stick: its box, the nipplejs stick in it now and the size it was
+  // built at, its family, and what it holds. Tracked apart, so that
   // lifting one thumb never cancels what the other is still holding.
   #sticks: StickState[] = [];
   #pivot: StickState; // the pivot stick, one of #sticks
@@ -283,6 +303,7 @@ export class Driver {
   #checksTimer: Timer | undefined = undefined; // re-sends RUN_CHECKS while the checks are held
 
   #manualInputListeners = new Listeners<[stick?: StickName]>();
+  #askListeners = new Listeners<[stick: StickName, pressed: boolean, move: number | null]>();
   #standDownListeners = new Listeners<[reason: string]>();
 
   constructor({ link, stick, pivotStick, cw, ccw, speed, speedOut }: DriverOptions) {
@@ -321,6 +342,10 @@ export class Driver {
     return this.#manualInputListeners.add(fn);
   }
 
+  onAsk(fn: (stick: StickName, pressed: boolean, move: number | null) => void): () => void {
+    return this.#askListeners.add(fn);
+  }
+
   onStandDown(fn: (reason: string) => void): () => void {
     return this.#standDownListeners.add(fn);
   }
@@ -330,6 +355,7 @@ export class Driver {
     const stick = this.#pivot;
     stick.family = family;
     if (stick.held) stick.held.move = moveForStick(stick.held.x, stick.held.yUp, family);
+    this.#tell(stick);
     this.#steer();
   }
 
@@ -342,14 +368,9 @@ export class Driver {
   }
 
   // Disarming is what makes the release last (see #wireStick).
-  releaseSticks(): StickName[] {
-    const deflected = this.#sticks.filter((stick) => this.#letGo(stick)).map((stick) => stick.name);
+  releaseSticks(): void {
+    for (const stick of this.#sticks) this.#letGo(stick);
     this.#steer();
-    return deflected;
-  }
-
-  restyle(): StickName[] {
-    return this.#refit();
   }
 
   shown(): void {
@@ -430,6 +451,11 @@ export class Driver {
     this.#releaseInputs();
     if (this.#driving) this.#halt();
     this.#standDownListeners.emit(reason);
+  }
+
+  linkOpened(): void {
+    this.#releaseInputs();
+    this.#stopRepeating();
   }
 
   linkStale(): void {
@@ -518,13 +544,31 @@ export class Driver {
   }
 
   // Forget a stick's press, and what it held: true when it was deflected.
-  // Disarmed, it drives again only from a fresh press (see #wireStick). The
-  // caller steers.
+  // Disarmed, it drives again only from a fresh press (see #wireStick), and
+  // nipplejs ends the press it was following: its knob goes back to the
+  // centre, and nothing more that pointer does reaches it. Forgotten
+  // first, because nipplejs reports that end at once (#onEnd), which must
+  // find nothing left to let go of: otherwise a let-go of both sticks
+  // steered between the two, and sent the other stick's move before the
+  // STOP. The caller steers.
   #letGo(stick: StickState): boolean {
     const deflected = stick.held !== null;
+    const pressed = stick.armed || deflected;
     stick.held = null;
     stick.armed = false;
+    stick.refused = null;
+    if (pressed) stick.nipple?.getJoystickByUid()?.end();
+    this.#tell(stick);
     return deflected;
+  }
+
+  // Tell the onAsk listeners what a stick asks for, if that has changed.
+  #tell(stick: StickState): void {
+    const pressed = stick.armed || stick.refused !== null;
+    const move = stick.held ? stick.held.move : null;
+    if (pressed === stick.told.pressed && move === stick.told.move) return;
+    stick.told = { pressed, move };
+    this.#askListeners.emit(stick.name, pressed, move);
   }
 
   // Forget every held input. The sticks are disarmed too (see #wireStick),
@@ -548,118 +592,130 @@ export class Driver {
     control.addEventListener("contextmenu", (event) => event.preventDefault());
   }
 
-  // Every listener here is on the stick's box, not on joy.js's canvas, so
-  // each goes on working for a canvas built again (#refit).
+  // Every listener here is on the stick's box, not on what nipplejs builds
+  // in it, so each goes on working for a stick built again (#refit).
   #wireStick(name: StickName, box: HTMLElement, family: Family): StickState {
     const stick: StickState = {
       name, box, family,
-      joy: null, // the JoyStick drawn in the box now
-      painted: "", // the look's colours it was last drawn in
+      nipple: null, // the nipplejs stick in the box now
+      built: 0, // the box's size it was built at, px; 0 for none yet
       pressedOn: null, // the box on screen at its last primary press (#boxOf)
       armed: false, // a primary press on it that nothing has cancelled
+      pointer: null, // the pointer of its last press
       pressed: 0, // which press that was, of #presses
       held: null, // {x, yUp, move, strength 0..1} while it is deflected
+      refused: null, // the pointer of a primary press the stick took while off
+      told: { pressed: false, move: null }, // what onAsk last said of it
     };
     this.#sticks.push(stick);
-    this.#buildJoy(stick);
 
     Driver.#suppressMenu(box);
 
-    // joy.js counts any mousedown on its canvas as a press, whatever the
-    // button, and forgets it only on its own mouseup or touchend. So the panel
-    // arms the stick itself, only on a primary press, and #releaseInputs()
-    // disarms it. Without this, joy.js stayed pressed through anything that
-    // let go of the stick behind its back -- Stop, Autonomous, blur or link
-    // loss under a resting thumb or a held mouse button, or a right-click whose
-    // mouseup a context menu took -- and its next move report drove the rover
-    // again, knocking it out of autonomous mode if it was exploring. Capture
-    // phase, so this decides before joy.js sees the press. The pivot stick
-    // takes no press while it is off.
+    // nipplejs starts on a press of any button, and a press on a stick that
+    // is off. So the panel arms the stick itself, only on a primary press
+    // on a stick that takes one, and keeps any other press from nipplejs
+    // altogether, in the capture phase, before nipplejs's own listener on
+    // the box. A right-click whose release a context menu took, or a
+    // ctrl-click, left a stick driving with no button held. Arming is what
+    // a let-go undoes (#letGo): without it, a stick let go of behind the
+    // operator's back -- Stop, Autonomous, blur or link loss under a
+    // resting thumb or a held mouse button -- drove again at its next move,
+    // knocking the rover out of autonomous mode if it was exploring.
     // The box is recorded after the listeners have run: what they redraw
-    // for the press (a caption's request for one going back to its own
-    // words) is part of the layout the thumb pressed into.
-    const arm = () => {
-      if (stick === this.#pivot && !this.#pivots) return;
+    // for the press (the pivot stick's "Press again" going back to its own
+    // words) is part of the layout the thumb pressed into. nipplejs then
+    // measures the stick there too: it would measure the press against
+    // where the stick was when it last looked, and a stick moved since by a
+    // row above it coming or going drove at full speed the wrong way.
+    // A primary press on the pivot stick while it is off drives nothing,
+    // but is told (onAsk) until it lifts, so its line can say why.
+    // A second finger on a stick already pressed is no press at all:
+    // taken as one, it measured the held stick afresh where it had moved,
+    // so the first thumb's next report drove the other way where it should
+    // have let go, and it took the stick pressed last from the other one.
+    box.addEventListener("pointerdown", (event) => {
+      if ((stick.armed || stick.refused !== null) && event.pointerId !== stick.pointer) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      stick.pointer = event.pointerId;
+      const off = stick === this.#pivot && !this.#pivots;
+      if (!isPrimaryPress(event) || off) {
+        event.stopImmediatePropagation();
+        if (off && isPrimaryPress(event)) {
+          stick.refused = event.pointerId;
+          this.#tell(stick);
+        }
+        return;
+      }
       this.#letGoChecks();
       stick.armed = true;
       stick.pressed = ++this.#presses;
       this.#manualInputListeners.emit(name);
       stick.pressedOn = Driver.#boxOf(stick);
-    };
-    box.addEventListener("mousedown", (event) => {
-      if (isPrimaryPress(event)) arm();
-      else stick.armed = false;
+      stick.nipple?.reposition();
+      this.#tell(stick);
     }, true);
-    box.addEventListener("touchstart", arm, true);
+    const lifted = (event: PointerEvent) => {
+      if (stick.refused !== event.pointerId) return;
+      stick.refused = null;
+      this.#tell(stick);
+    };
+    document.addEventListener("pointerup", lifted);
+    document.addEventListener("pointercancel", lifted);
 
-    // joy.js reports a release only on touchend. A touch the system takes away
-    // -- an edge-swipe gesture, a notification shade, an alert -- ends in
-    // touchcancel instead, and without this the last move went on repeating
-    // every 200 ms with no finger on the screen. The event bubbles here from
-    // joy.js's canvas.
-    box.addEventListener("touchcancel", (event) => {
-      // Hand joy.js the ending it listens for, so its knob recentres rather
-      // than staying drawn deflected over a stopped rover (the other stick's
-      // JoyStick ignores a touch that is not its own)...
-      const ended = new Event("touchend");
-      Object.defineProperty(ended, "changedTouches", { value: event.changedTouches });
-      document.dispatchEvent(ended);
-      // ...and release this stick here regardless, so stopping never depends
-      // on joy.js's internals.
+    // A touch the system takes away -- an edge-swipe gesture, a
+    // notification shade, an alert -- ends in a cancel, and without this
+    // the last move went on repeating every 200 ms with no finger on the
+    // screen. nipplejs ends its press on one too, but stopping never
+    // depends on it.
+    const cancel = () => {
       this.#letGo(stick);
       this.#steer();
-    });
+    };
+    box.addEventListener("pointercancel", cancel);
+    box.addEventListener("touchcancel", cancel);
+
+    this.#build(stick);
     return stick;
   }
 
-  // joy.js draws its canvas at the box's size and in the look's colours as
-  // it is built, and never looks again. Only the newest JoyStick in a box
-  // drives: one a refit replaced still listens on the document, and would go
-  // on reporting the thumb or mouse that pressed it.
-  #buildJoy(stick: StickState): void {
-    const colours = Driver.#lookColours();
-    const joy = new JoyStick(stick.box.id, {
-      ...colours,
-      internalLineWidth: 2,
-      externalLineWidth: 2,
-      autoReturnToCenter: true,
-    }, (status: StickStatus) => {
-      if (joy === stick.joy) this.#onStick(stick, status);
+  // A stick in its box, at the box's size, and none in a box with no size
+  // (a hidden tab's). Its travel is half the size nipplejs is given, so a
+  // full push is a quarter of the box from the centre, as it always was.
+  #build(stick: StickState): void {
+    const size = Math.min(stick.box.clientWidth, stick.box.clientHeight);
+    if (size === 0) return;
+    const nipple = create({
+      zone: stick.box,
+      mode: "static",
+      position: { left: "50%", top: "50%" },
+      size: Math.round(size / 2),
+      color: { front: Driver.KNOB, back: Driver.RING },
+      restOpacity: 1,
     });
-    stick.joy = joy;
-    stick.painted = JSON.stringify(colours);
-  }
-
-  // The knob in the page's blue, shading toward the look's rim, inside the
-  // look's ring (--stick-rim and --stick-ring in css/looks.css), as joy.js
-  // names them. A colour the page cannot read (css/looks.css missing, or
-  // styles turned off) is left to joy.js's own: handed an empty one, its
-  // canvas throws, and app.ts stops before Stop is wired.
-  static #lookColours(): JoyStickParameters {
-    const colours: JoyStickParameters = {};
-    for (const [parameter, name] of [["internalFillColor", "--live"], ["internalStrokeColor", "--stick-rim"], ["externalStrokeColor", "--stick-ring"]] as const) {
-      const colour = lookToken(name);
-      if (colour) colours[parameter] = colour;
-    }
-    return colours;
+    nipple.on("move", (event) => this.#onStick(stick, event.data.vector));
+    nipple.on("end", () => this.#onEnd(stick));
+    stick.nipple = nipple;
+    stick.built = size;
   }
 
   // A window resized or a phone turned can move a stick's box, resize it
   // (--stick), or both.
   //
   // Moved or resized under a held stick, the thumb or mouse resting where it
-  // was on the screen rests elsewhere on the stick, and joy.js's next report
-  // turns one motion into another: a 375 x 812 phone turned on its side moves
-  // the box and keeps its size (54vw upright is 54vmin on its side), and a
-  // thumb that held it forward drove the rover backward, with no STOP
-  // between. So the stick is let go at once, as the pivots turned off let go
-  // of the pivot stick. A resize that leaves the box where it was lets go of
-  // nothing. A move that no resize reports is caught at the stick's next
-  // report (#onStick).
+  // was on the screen rests elsewhere on the stick, and nipplejs's next
+  // report would turn one motion into another: a 375 x 812 phone turned on
+  // its side moves the box and keeps its size (54vw upright is 54vmin on
+  // its side), and a thumb that held it forward drove the rover backward,
+  // with no STOP between. So the stick is let go at once, as the pivots
+  // turned off let go of the pivot stick. A resize that leaves the box
+  // where it was lets go of nothing. A move that no resize reports is
+  // caught at the stick's next report (#onStick).
   //
-  // Resized, a box also needs a new canvas: one left at the old size spread
-  // over the rotate buttons and the speed slider. Once the sizes have held
-  // for REFIT_MS, the sticks are built again.
+  // Resized, a box also needs a stick of its new size: one left at the old
+  // size reached past the box, or short of its edge. Once the size has held
+  // for REFIT_MS, the stick is built again.
   #followLayout(): void {
     window.addEventListener("resize", () => {
       const moved = this.#sticks.filter((stick) => (stick.held || stick.armed) && Driver.#boxOf(stick) !== stick.pressedOn);
@@ -683,71 +739,69 @@ export class Driver {
     return `${left},${top},${width},${height}`;
   }
 
-  // New canvases, for a new size or a new look. A hidden tab's box has no
-  // size, and joy.js cannot draw at none; shown again (shown()), a stick
-  // needs a new canvas only if its size or the look changed meanwhile.
-  // Returns the names of the sticks that were deflected when it let go.
+  // A new stick in each box whose size has changed since its stick was
+  // built. A hidden tab's box has no size, and nipplejs cannot build at
+  // none; shown again (shown()), a stick needs building only if its size
+  // changed meanwhile, or it has never had one.
   //
-  // Rebuilding either lets go of both, as the pivots turned off let go of
-  // the pivot stick: one STOP if a stick was driving, and nothing more until
-  // a fresh press. A new JoyStick starts unpressed, and the mouseup handed
-  // to the old one (below) reaches every JoyStick on the page, so a press
-  // held on the other stick would be dropped by joy.js behind the panel's
-  // back.
-  #refit(): StickName[] {
-    const stale = this.#sticks.filter((stick) => {
-      const { clientWidth: width, clientHeight: height } = stick.box;
-      if (width === 0 || height === 0) return false;
-      const sameLook = JSON.stringify(Driver.#lookColours()) === stick.painted;
-      return !(sameLook && width === stick.joy!.GetWidth() && height === stick.joy!.GetHeight());
-    });
-    if (stale.length === 0) return [];
-    const deflected = this.#sticks.filter((stick) => this.#letGo(stick)).map((stick) => stick.name);
-    this.#steer();
-    // A mouse still pressing an old JoyStick would have it measure its
-    // removed canvas, and throw, on every move: hand it the ending it
-    // listens for, as touchcancel does. (A touch on a removed canvas reaches
-    // the document no more.)
-    document.dispatchEvent(new Event("mouseup"));
-    for (const stick of stale) {
-      // The old JoyStick still listens on the document, which keeps its
-      // canvas alive: emptied, it holds no pixels.
-      for (const old of [...stick.box.children]) {
-        if (old.tagName !== "CANVAS") continue;
-        const canvas = old as HTMLCanvasElement;
-        canvas.width = canvas.height = 0;
-        canvas.remove();
-      }
-      this.#buildJoy(stick);
+  // A stick built again under a press is let go of first, as the pivots
+  // turned off let go of the pivot stick: one STOP if it was driving, and
+  // nothing more until a fresh press. The other stick is left as it is.
+  // Ended before it goes: nipplejs forgets a press only as it ends, and a
+  // stick destroyed under one kept it, and reported every later move of
+  // that pointer as an error.
+  #refit(): void {
+    let letGo = false;
+    for (const stick of this.#sticks) {
+      const size = Math.min(stick.box.clientWidth, stick.box.clientHeight);
+      if (size === 0 || size === stick.built) continue;
+      letGo = this.#letGo(stick) || letGo;
+      stick.nipple?.destroy();
+      stick.nipple = null;
+      this.#build(stick);
     }
-    return deflected;
+    if (letGo) this.#steer();
   }
 
-  // joy.js reports x and y as strings in -100..100, with y already inverted so
-  // that pushing up is positive. No sign correction needed here. Its status
-  // object is shared by every JoyStick on the page, so it is read at once.
+  // nipplejs reports a push as a vector out of 1 for each axis, up
+  // positive, and the knob clamped to its travel: rounded here to whole
+  // hundredths, since an axis push comes back off the axis by a hair
+  // (nipplejs works through an angle), and moveForStick() reads the signs:
+  // a pivot stick pushed straight up turned into the quadrant beside.
   //
-  // joy.js measures the thumb against where the canvas is now. A box that
-  // has moved on the screen since the press, by anything a window resize
-  // does not report (a row above it coming or going, the page scrolling),
-  // turns the resting thumb's next report into another motion: so that
-  // report lets go of the stick instead (one STOP, only if it was driving).
-  #onStick(stick: StickState, status: StickStatus): void {
+  // nipplejs measures the thumb against where the stick was when the press
+  // began. A box that has moved on the screen since, by anything a window
+  // resize does not report (a row above it coming or going, the page
+  // scrolling), turns the resting thumb's next report into another
+  // motion: so that report lets go of the stick instead (one STOP, only if
+  // it was driving).
+  #onStick(stick: StickState, vector: { x: number; y: number }): void {
     if (stick.armed && Driver.#boxOf(stick) !== stick.pressedOn) {
       this.#letGo(stick);
       this.#steer();
       return;
     }
-    const x = Number(status.x);
-    const yUp = Number(status.y);
+    const x = Math.round(vector.x * 100);
+    const yUp = Math.round(vector.y * 100);
     const magnitude = Math.min(100, Math.hypot(x, yUp));
 
-    // An unarmed stick counts as centred, whatever joy.js reports.
+    // An unarmed stick counts as centred, whatever nipplejs reports.
     if (!stick.armed || magnitude < Driver.DEADZONE) {
       stick.held = null;
     } else {
       stick.held = { x, yUp, move: moveForStick(x, yUp, stick.family), strength: magnitude / 100 };
     }
+    this.#tell(stick);
+    this.#steer();
+  }
+
+  // nipplejs ended a press itself: the pointer lifted, or was cancelled. A
+  // stick the panel had let go of already has nothing to forget (#letGo).
+  #onEnd(stick: StickState): void {
+    if (!stick.armed && stick.held === null) return;
+    stick.held = null;
+    stick.armed = false;
+    this.#tell(stick);
     this.#steer();
   }
 

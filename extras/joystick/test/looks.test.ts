@@ -52,11 +52,12 @@ const AUDIT: [string, string[], number, string][] = [
     "captions, the note, a scheme wish's note (in the link's popover and on the connect card), the keys' note, the firmware's status line, unchosen segments, the tabs not open, the link chip with no link, its caret and its address (on its amber tint too, lost, stale or saying the rover's alert), the Autonomous switch's knob while off, the log, the scan's ticks, its rings' legend and the readouts with no live link, the room's walls, labels and metre, the simulator's settings and its bar's how fast, a menu item's key"],
   ["--on-chosen", ["--chosen"], TEXT, "the chosen segment's word: the target, the scheme, the stick's family, Dark | Light; a chosen scheme also asked for, its dashed frame"],
   ["--live", ["--case", "--raised"], TEXT, "a pending segment, the log's say"],
+  ["--live", ["--panel", "--glow over --panel"], TEXT, "the move a held stick asks for, in its caption on the dock and in the pivot stick's lit corner"],
   ["--on-live", ["--live"], TEXT, "Connect, in the popover, on the view's connect card and in the Program console's line, Run, Yes, Update, a held rotate button"],
   ["--ok", ["--case", "--panel", "--ok-soft over --panel", "--ok-soft over --case"], TEXT,
     "the log's done, a firmware update's, the Autonomous switch's knob on its tinted track while on"],
   ["--warn", ["--case", "--panel", "--glow over --panel", "--warn-soft over --case", "--warn-soft over --panel"], TEXT,
-    "the note gone bad, the phase, the stick's caption, the link chip lost or stale or saying the rover's alert, on its tint in a cell, the fault's headline in the scan's card, the log"],
+    "the note gone bad, the phase, the stick's caption and the pivot stick's line saying why a press cannot drive, the link chip lost or stale or saying the rover's alert, on its tint in a cell, the fault's headline in the scan's card, the log, a Stop that sent nothing on the connect card (on the scan's glow in its compact row)"],
   ["--stop-ink", ["--panel", "--glow over --panel", "--stop-soft over --case"], TEXT,
     "a stall or a bump in the simulator, the scan legend's stop dashes"],
   ["--on-stop", ["--stop", "--stop-hi"], TEXT, "Stop"],
@@ -77,14 +78,15 @@ const AUDIT: [string, string[], number, string][] = [
   ["--stop", ["--glow over --panel", "--panel"], MARK, "the scan's wedge inside STOP, and the simulator key's ray"],
   ["--readout", ["--glow over --panel"], MARK, "the scan's rover"],
   ["--case", ["--ok", "--sim-back"], MARK, "the arrow on a turning wheel"],
-  // joy.js shades the stick's knob from --live at the canvas's centre
-  // toward --stick-rim 200 px out (src/drive.ts), and the well under it
-  // shades from --raised toward --case (css/panel.css) out to the box's
-  // corner. Either side of the knob's 2 px edge at rest, on the smallest
-  // stick (112 px) the knob is about 0.09 along and the well 0.30, and on
-  // the largest (400 px) the knob 0.46 and the well 0.34.
-  ["--live toward --stick-rim by 0.09", ["--raised toward --case by 0.30"], MARK, "the smallest stick's knob, at its edge"],
-  ["--live toward --stick-rim by 0.46", ["--raised toward --case by 0.34"], MARK, "the largest stick's knob, at its edge"],
+  // The knob shades from --live 5 px from its centre toward --stick-rim
+  // 200 px out (Driver.KNOB, src/drive.ts), inside a 2 px rim, its radius a
+  // quarter of the stick less 5 px (css/panel.css); the well under it shades
+  // from --raised toward --case out to the box's corner. Either side of the
+  // knob's rim at rest, on the smallest stick (112 px) the knob is about
+  // 0.08 along and the well 0.29, and on the largest (280 px) the knob 0.30
+  // and the well 0.33.
+  ["--live toward --stick-rim by 0.08", ["--raised toward --case by 0.29"], MARK, "the smallest stick's knob, at its edge"],
+  ["--live toward --stick-rim by 0.30", ["--raised toward --case by 0.33"], MARK, "the largest stick's knob, at its edge"],
   ["--readout", ["--sim-plate"], MARK, "the simulated rover's outline and nose"],
   ["--sim-back", ["--raised", "--panel", "--sim-plate"], MARK, "a backward wheel, in the room, its inset and its key"],
 
@@ -191,8 +193,8 @@ test("every look declares exactly the default look's tokens", () => {
 });
 
 // A token read but declared nowhere reads as nothing: a var() drops its
-// whole declaration, and lookToken() hands Blockly or joy.js an empty
-// colour.
+// whole declaration, and lookToken() hands Blockly or the browser's bar an
+// empty colour.
 // The look's tokens and panel.css's :root are everywhere; a stylesheet's own
 // (sim.css's .sim aliases, program.css's --dot) only in that stylesheet; a
 // script sets some on the element it styles (simview.ts's --room-aspect);

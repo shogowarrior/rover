@@ -1,14 +1,14 @@
 // Builds the panel once for the page tests (fake-dom.ts): page-entry.ts as
-// one classic script, every module's exports in __panel, with joy.js,
-// blockly.ts and the PWA plugin's registerSW swapped for the tests' own
-// (joy-spy.ts, blockly-stub.ts, pwa-register-stub.ts). The
-// path of the result goes to the tests as inject("pageBundle").
+// one classic script, every module's exports in __panel, with blockly.ts
+// and the PWA plugin's registerSW swapped for the tests' own
+// (blockly-stub.ts, pwa-register-stub.ts), and nipplejs's one frame asked
+// for by another name (nippleFrames()). The path of the result goes to the
+// tests as inject("pageBundle").
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { build, type Rolldown } from "vite";
+import { build, type Plugin, type Rolldown } from "vite";
 import type { TestProject } from "vitest/node";
-import { vendoredJoy } from "../vite.config.ts";
 import { PANEL_BUILD_FOR_TESTS, PANEL_ROOT } from "./harness.ts";
 
 declare module "vitest" {
@@ -20,18 +20,34 @@ declare module "vitest" {
 // A file of the tests' own, beside this one.
 const ours = (file: string) => path.join(PANEL_ROOT, "test", file);
 
+// nipplejs fades its knob in on a requestAnimationFrame at every press. The
+// fake page has one only with frames, since a page that has one runs the
+// simulator's view in every test; so in nipplejs alone it asks for
+// __nippleFrame, which every fake page has. Nothing else of nipplejs
+// changes.
+function nippleFrames(): Plugin {
+  return {
+    name: "rover-test-nipple-frames",
+    transform(code, id) {
+      if (!id.split("?")[0]!.includes("/node_modules/nipplejs/")) return undefined;
+      const renamed = code.replace(/\brequestAnimationFrame\b/g, "__nippleFrame");
+      if (renamed === code) throw new Error(`nipplejs no longer asks for a frame where the tests expect it: ${id}`);
+      return { code: renamed, map: null };
+    },
+  };
+}
+
 export default async function setup(project: TestProject) {
   const output = await build({
     root: PANEL_ROOT,
     configFile: false,
     logLevel: "warn",
-    plugins: [vendoredJoy()],
+    plugins: [nippleFrames()],
     // What the real build writes from git (panelBuild()), fixed here so a
     // test can look for it.
     define: { __PANEL_BUILD__: JSON.stringify(PANEL_BUILD_FOR_TESTS) },
     resolve: {
       alias: [
-        { find: /^\.\/vendor\/joy\.js$/, replacement: ours("joy-spy.ts") },
         { find: /^\.\/blockly\.ts$/, replacement: ours("blockly-stub.ts") },
         { find: /^virtual:pwa-register$/, replacement: ours("pwa-register-stub.ts") },
       ],

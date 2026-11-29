@@ -16,15 +16,19 @@
  *     group    the selector's container;
  *     pad      the pivot stick's area, which gets data-off="yes" and a
  *              title while the pivots are off, for the page's CSS;
- *     label    the translate stick's caption;
+ *     label    the translate stick's caption: its name, the move it asks
+ *              for while it drives, in the operator's blue
+ *              (data-tone="live"), or why a press of it cannot drive
+ *              (data-tone="warn");
  *     hints    the empty element over the pivot stick that the corner
  *              labels are built in. The page's CSS lets every touch through
  *              it to the stick;
  *     note     the line under the selector: that the pivots are not
  *              bench-verified, that they need ADVANCED while they are off
- *              (the pad's title says where to choose it), or a request
- *              for a fresh press. Its data-tone says which: "caveat",
- *              "off" or "warn".
+ *              (the pad's title says where to choose it), a request for a
+ *              fresh press, or why a press of the stick cannot drive. Its
+ *              data-tone says which: "caveat", "off" or "warn" (the last
+ *              two).
  *
  *   offer(available)    turn the pivots on (ADVANCED) or off. The family
  *                       chosen is kept either way.
@@ -34,13 +38,29 @@
  *                       for none. "Needs Advanced" under a dashed Advanced
  *                       said the opposite of the wish (the reviewers' round
  *                       2).
- *   awaitPress(stick, on)
- *                       while on, that stick's caption ("move", the left
- *                       stick's label) or line ("pivot", the note) asks for
- *                       a fresh press of it, with data-tone="warn": the stick
- *                       has been let go of under the operator's thumb
- *                       (app.ts), and joy.js's knob, still following the
- *                       thumb, does not show it.
+ *   awaitPress(on)      while on, and the pivots are on, the pivot stick's
+ *                       line asks for a fresh press of it, with
+ *                       data-tone="warn": the stick was let go of under the
+ *                       operator's thumb as the pivots went off (app.ts),
+ *                       and a thumb still resting there once they are back
+ *                       drives nothing.
+ *   ask(stick, pressed, move)
+ *                       what a stick asks for (Driver.onAsk). While the
+ *                       translate stick is pressed, its caption says the
+ *                       move it asks for, the glyph and short name from
+ *                       MOTIONS ("↗ Fwd right"), and its name again while
+ *                       it is centred or let go. While the pivot stick
+ *                       asks for a move, the corner hint that names it
+ *                       lights (data-active="yes"). Pressed while the
+ *                       pivots are off, the pivot's line turns from "off"
+ *                       to "warn", saying the same words, until it lifts.
+ *   blocked(why)        a warning for a held stick, or null for none: why
+ *                       a press cannot drive the target ("Not connected"),
+ *                       or why what it drives cannot be seen ("No data":
+ *                       it still sends, but nothing comes back). While a
+ *                       stick is pressed, its caption or line says it in
+ *                       "warn" in place of the move. A request for a fresh
+ *                       press wins over both.
  *   family              the family chosen, FAMILY_PIVOT (the default) or
  *                       FAMILY_PIVOT_SIDEWAYS.
  *   onChange(fn)        fn(family) when the operator chooses the other.
@@ -50,14 +70,12 @@
  * stick and otherwise does nothing.
  */
 
+import type { StickName } from "./drive.ts";
 import { FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, motionFor, moveForStick } from "./mecanum.ts";
 import { Listeners, dom, pressSegment, segment } from "./support.ts";
 
 // The families the pivot stick drives in.
 export type PivotFamily = typeof FAMILY_PIVOT | typeof FAMILY_PIVOT_SIDEWAYS;
-
-// The sticks a fresh press can be asked of.
-export type AwaitedStick = "move" | "pivot";
 
 // The page's elements the selector keeps.
 export interface FamilySelectorElements {
@@ -93,10 +111,10 @@ export class FamilySelector {
 
   static TRANSLATE = "Translate";
 
-  // A caption's request, while a press is awaited. Short enough to keep to
-  // one line wherever a caption's own words do: a longer request wrapped on
-  // a narrow phone, and the stick below it moved under the thumb as it came
-  // and went (drive.ts).
+  // The pivot stick's line's request, while a press is awaited. Short
+  // enough to keep to one line wherever the line's own words do: a longer
+  // request wrapped on a narrow phone, and the stick below it moved under
+  // the thumb as it came and went (drive.ts).
   static PRESS_AGAIN = "Press again";
 
   // The pivot stick's line: the caveat while it is on, and what it waits
@@ -143,8 +161,14 @@ export class FamilySelector {
   #corners: Array<{ x: number; yUp: number; hint: HTMLSpanElement; path: SVGPathElement; text: HTMLSpanElement }> = []; // per corner
   #family: PivotFamily = FAMILY_PIVOT;
   #offered = false;
-  #awaiting = new Set<AwaitedStick>(); // the sticks a fresh press is asked of
+  #awaiting = false; // a fresh press of the pivot stick is asked for
   #wish: string | null = null; // what the line says while ADVANCED is wished (WISHED), or null
+  // What each stick asks for (ask()), and why a press cannot drive (blocked()).
+  #asks: Record<StickName, { pressed: boolean; move: number | null }> = {
+    move: { pressed: false, move: null },
+    pivot: { pressed: false, move: null },
+  };
+  #blocked: string | null = null;
   #listeners = new Listeners<[PivotFamily]>();
 
   constructor({ choice, group, pad, label, hints, note }: FamilySelectorElements) {
@@ -187,9 +211,18 @@ export class FamilySelector {
     this.#render();
   }
 
-  awaitPress(stick: AwaitedStick, on: boolean): void {
-    if (on) this.#awaiting.add(stick);
-    else this.#awaiting.delete(stick);
+  awaitPress(on: boolean): void {
+    this.#awaiting = on;
+    this.#render();
+  }
+
+  ask(stick: StickName, pressed: boolean, move: number | null): void {
+    this.#asks[stick] = { pressed, move };
+    this.#render();
+  }
+
+  blocked(why: string | null): void {
+    this.#blocked = why || null;
     this.#render();
   }
 
@@ -217,12 +250,24 @@ export class FamilySelector {
     pad.dataset.off = offered ? "no" : "yes";
     pad.title = offered ? "" : FamilySelector.OFF_TITLE;
 
-    FamilySelector.#say(label, this.#awaiting.has("move") ? FamilySelector.PRESS_AGAIN : FamilySelector.TRANSLATE, this.#awaiting.has("move") ? "warn" : null);
-    // A request for a press is for a stick that can take one.
-    const pressPivot = offered && this.#awaiting.has("pivot");
+    // Said where the thumb is, at once: the move a stick asks for, or why
+    // it cannot drive. The readout of what the rover does comes from
+    // telemetry, up to half a second later, and with no link a stick
+    // drove nothing while its knob moved as if it did.
+    const blocked = this.#blocked;
+    const move = this.#asks.move;
+    const asked = move.move === null ? undefined : motionFor(move.move);
+    if (move.pressed && blocked) FamilySelector.#say(label, blocked, "warn");
+    else if (move.pressed && asked) FamilySelector.#say(label, `${asked.glyph} ${asked.short}`, "live");
+    else FamilySelector.#say(label, FamilySelector.TRANSLATE, null);
+
+    // A request for a press is for a stick that can take one, and wins.
+    const pivot = this.#asks.pivot;
+    const pressPivot = offered && this.#awaiting;
     const wish = !offered && this.#wish;
-    const tone = pressPivot ? "warn" : offered ? "caveat" : "off";
-    const words = pressPivot ? FamilySelector.PRESS_AGAIN : offered ? FamilySelector.CAVEAT : wish || FamilySelector.OFF;
+    const why = offered && pivot.pressed && blocked;
+    const tone = pressPivot || why || (!offered && pivot.pressed) ? "warn" : offered ? "caveat" : "off";
+    const words = pressPivot ? FamilySelector.PRESS_AGAIN : why || (offered ? FamilySelector.CAVEAT : wish || FamilySelector.OFF);
     FamilySelector.#say(note, words, tone);
 
     // The corner labels come from moveForStick() itself, so they cannot
@@ -234,6 +279,8 @@ export class FamilySelector {
       path.setAttribute("d", FamilySelector.ICONS[this.#family]);
       text.textContent = motion.short;
       hint.dataset.move = motion.name;
+      if (offered && pivot.pressed && pivot.move === motion.move) hint.dataset.active = "yes";
+      else delete hint.dataset.active;
     }
   }
 

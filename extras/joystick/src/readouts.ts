@@ -2,8 +2,9 @@
  * What telemetry says about the rover beyond its scan: the mode, and the
  * exploration phase while it explores, or the check under way while the
  * rover runs its checks ("Check: wheel FL", in the phase's place); the
- * move; the chip temperature; and the motor-shield warning, as the fault
- * line over the scan. The mode's
+ * move, in the words the simulator's bar and the blocks use, the rover's
+ * name for it in its title (moveWords); the chip temperature; and the
+ * motor-shield warning, as the fault line over the scan. The mode's
  * output, hidden, carries it as data-mode too. (The Autonomous toggle keeps
  * its own state: autotoggle.ts; app.ts has the link chip say "No motors"
  * where the view does not show the rover's own fault line, and "Rover
@@ -23,6 +24,7 @@
  *                or null for nothing said over this link.
  */
 
+import { moveWords } from "./mecanum.ts";
 import type { Telemetry } from "./protocol.ts";
 import { MODE_AUTONOMOUS } from "./protocol.ts";
 
@@ -84,7 +86,13 @@ export class Readouts {
       ui.phaseCell.dataset.halted = halted ? "yes" : "no";
       ui.phaseCell.title = checking ? "The check under way" : halted ? "Exploration halted, and why" : "Exploration phase";
     }
-    if (typeof data.move === "string") ui.move.textContent = data.move;
+    // In words: MOVE_DIAGONAL45 read as code beside the simulator's
+    // "Diagonal forward-right" for the same move (the UI scout, PR 3). The
+    // title keeps the rover's own name, which its log lines use.
+    if (typeof data.move === "string") {
+      ui.move.textContent = moveWords(data.move);
+      ui.move.setAttribute("title", `Move: ${data.move}`);
+    }
     if (typeof data.temperature === "number") {
       ui.temp.textContent = `${data.temperature.toFixed(1)}°C`;
     }
@@ -100,6 +108,7 @@ export class Readouts {
   clear(): void {
     const ui = this.#ui;
     for (const output of [ui.mode, ui.move, ui.phase, ui.temp]) output.textContent = "—";
+    ui.move.removeAttribute("title");
     delete ui.mode.dataset.mode;
     this.#mode = null;
     ui.phaseCell.hidden = true;
@@ -112,7 +121,7 @@ export class Readouts {
 
   // "motorsReady": false means the motor shield did not answer when the rover
   // booted. Every command is then accepted and reported -- the Move readout
-  // says MOVE_FORWARD -- while the wheels never turn, which looks like a
+  // says Forward -- while the wheels never turn, which looks like a
   // software fault. Only an explicit false raises the warning: firmware from
   // before the key existed sends none, and that says nothing about the motors.
   // data-ready keeps the three cases apart, for the page's CSS.

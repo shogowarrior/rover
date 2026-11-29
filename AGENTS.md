@@ -522,14 +522,14 @@ Every constant mirrored from the firmware is in `protocol.ts`, except the scan's
 bearings and telemetry keys (`BEARINGS` in `scan.ts`), the stick mapping,
 its family names and the move names telemetry reports (`mecanum.ts`), and
 the simulator's own copies (`sim.ts`). `protocol.ts` also holds the shapes
-of what goes over the link (`Telemetry` and the other frames). `joy.js` is
-a vendored third-party joystick (`vendor/joy.js`, typed by `vendor/joy.d.ts`;
-the build exports its one name): leave it unmodified. `test/` runs the
+of what goes over the link (`Telemetry` and the other frames). The sticks
+are nipplejs's (1.0.4, from npm), which the Driver (`drive.ts`) builds,
+sizes and paints. `test/` runs the
 page's modules, built once a run into one script (`test/global-setup.ts`),
 in Node against `index.html`'s source in a fake DOM, WebSocket and clock
-(`panel.test.ts`, the keyboard in
-`keys.test.ts`, and the rover's settings, checks, aim, log and graphs in
-`rover.test.ts`), and the runner and blocks (`program.test.ts`), the
+(`panel.test.ts`, the keyboard in `keys.test.ts`, the rover's settings,
+checks, aim, log and graphs in `rover.test.ts`, and the screen kept awake
+and full screen in `screen.test.ts`), and the runner and blocks (`program.test.ts`), the
 simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
 tokens and contrast (`looks.test.ts`), a firmware update with its MD5
 (`ota.test.ts`) and the app's registration (`pwa.test.ts`) on their own,
@@ -537,12 +537,14 @@ and `build.test.ts` builds the shipped page
 with the real `vite.config.ts` and checks what the build does to it (every
 script and style inside, nothing fetched, the order of the scripts the
 first paint needs, Blockly's icons beside it, the app's manifest, icons and
-worker). The test build puts `test/joy-spy.ts` in
-joy.js's place, which records each stick it builds, `test/blockly-stub.ts`
-in Blockly's, which never loads (or fails to, `loadPage({ blockly: "fails" })`),
-and `test/pwa-register-stub.ts` in the plugin's `registerSW`, which keeps
+worker). The test build puts `test/blockly-stub.ts` in Blockly's place,
+which never loads (or fails to, `loadPage({ blockly: "fails" })`), and
+`test/pwa-register-stub.ts` in the plugin's `registerSW`, which keeps
 what each call asked for (`page.registered`; `loadPage({ served })` sets the
-page's address).
+page's address). nipplejs runs as shipped, its animation frames on the
+fake clock (`__nippleFrame`, the one rename the test build makes in it),
+and the tests read each stick from what nipplejs writes into the page
+(`fake-dom.ts`: `knob()`, `reach()`, `stickBuilt()`, `stickPaint()`).
 `test/firmware.ts` reads what they check against in the firmware's `src/` and
 `test/vectors/`, `test/css.ts` reads the stylesheets as they check them, and
 `vitest.config.ts` sets the time limit a test runs under, so one that never
@@ -560,6 +562,17 @@ with one exception: leaving the Drive tab lets go of both sticks (one STOP,
 only if one was driving), which hidden could be neither steered nor centred.
 A held rotate button or key carries on, except on the simulator target
 (below).
+
+A screen that locks hides the page, so the page keeps the screen awake
+while the operator may need it (`ScreenAwake`, `wakelock.ts`): a screen
+wake lock while the rover's link is being made, up or stale (which the
+checks and a firmware update need, so that covers them too), and while a
+program or a preview runs, let go of once none of those is so. The browser
+lets go of it as the page hides, so the page asks again as it shows while
+it still wants one. A browser without the API (a page served over the
+network is no secure context) is asked nothing, and a refusal (headless
+Chromium refuses a page opened from disk) is no fault: the screen sleeps
+as it always did. It shows nothing, in the top or anywhere.
 
 Every control but the open tab's own is in two cells at the top, Stop and
 Autonomous among them, on every layout and both tabs, connected or not
@@ -695,7 +708,15 @@ card is tighter, and drops Change address where the view is under 230 px
 wide too; under 170 px tall (a phone's band over the Program tab's editor)
 it is one compact row under the fan, its title left to the chip, so it
 covers nothing, and where that view is under 330 px wide the row is
-Connect alone. `Link.onSay()` tells its listeners each time the chip is
+Connect alone. A Stop (or Space) on the rover target with no open link
+(never connected, connecting, lost or not reachable) stands down as ever
+and reaches nothing, and says so: the link's note, and a line of the card
+under its title in amber, "Stop sent nothing: no link to the rover." (a
+line under the compact row's buttons, gone with a scheme wish's under
+120 px tall), until a press of Connect (Cancel too), a link that opens, or
+a switch of target, which puts the note back. A press that changed nothing
+read as one that worked. Nothing is sent later: a link that opens carries
+no STOP. `Link.onSay()` tells its listeners each time the chip is
 said again, its word or its address, so the alerts, the chip's word and
 the card's fit follow an address typed with no link at once. The card, and
 the Connect beside the Program tab's console line, give way while the
@@ -735,11 +756,15 @@ while the rover reports one, in that row in the legend's place, so that
 closed it never shrinks the fan, on one line at most 520 px wide with its
 caret beside its words (what to do behind that disclosure); the fan
 (`ScanView`), in whichever of its two shapes, wide or tall, draws it the
-larger; and the readouts on one line at its foot: the move, the chip's
-temperature, and the phase while the rover explores, or "Halted: boxed
-in" (or "sensor silent") in amber, its caption hidden, or while the rover
-runs its checks the one under way, captioned Check ("Check wheel FL": one
-wheel turning alone reads as a STOP); and Log, at the line's far end. The fan's bearing
+larger; and the readouts on one line at its foot: the move, in the words
+the simulator's bar and the blocks use ("Diagonal forward-right",
+"Stopped": `moveWords()` in `mecanum.ts`), the rover's name for it
+(`MOVE_DIAGONAL45`, as its log says it) in its title, and a name the panel
+does not know as it came; the chip's temperature; and the phase while the
+rover explores, or "Halted: boxed in" (or "sensor silent") in amber, its
+caption hidden, or while the rover runs its checks the one under way,
+captioned Check ("Check wheel FL": one wheel turning alone reads as
+Stopped); and Log, at the line's far end. The fan's bearing
 names and readings are never drawn under 12 px: where the fan is too small
 for its names they go, and the left and right readings move under the
 fan's ends; where it is smaller still those two go, and then the rest
@@ -891,14 +916,19 @@ No layout squeezes a pane between two others. Each stick is as large as
 what is above and under it, and the width around it, leave; `css/panel.css`
 sums each layout's budget, from the viewport alone (`--stick`), over dock
 rows of fixed height. The editor refits as its box changes size, which
-Blockly does only for a window's resize. No ancestor of either stick may
-be positioned, transformed, filtered or contained: joy.js places a touch by
-its canvas's offsetParent, and `panel.test.ts` reads every stylesheet for
+Blockly does only for a window's resize. Each stick's box is positioned
+and isolated: nipplejs places its knob inside the box, and lifts it to
+z-index 999, which, unisolated, would lift it over every menu and card
+the page layers at z-index 1 wherever one came over a stick;
+`panel.test.ts` reads the stylesheet for both. The
+whole square box takes a press, corners and all, the round well drawn in
 it. Any move of a stick's box on the screen while it is held lets go of
 that stick: a thumb resting where it was would otherwise steer the moved
 stick another way. A window resize or a turned phone lets go at once; a
 move nothing reports, a row above the sticks coming or going or the page
-scrolling, lets go at joy.js's next report, before it can drive. So
+scrolling, lets go at nipplejs's next report, before it can drive. A press
+measures the stick where it is then (`reposition()`), so a box that moved
+with nothing held drives the right way at the next press. So
 nothing above or beside a held stick changes size or place on a scheme
 change, a link lost or stale, a fault, the chip's alert or a switch of
 target: the cells are one height whatever they say, the view absorbs its
@@ -912,18 +942,35 @@ narrowest: 13 px words, the family's 12 px only in a column under 152 px,
 never 11), which keeps a family chosen under a held pivot stick a
 re-steer. The pivot stick's corner hints say their pivots in 12 px words
 on one line, or not at all where the column is under 190 px. Under NORMAL
-the pivot stick is drawn grey, by a filter on its own canvas (never on an
-ancestor), its hints dimmed, and its line says "Needs Advanced", the pad's
-title saying where to choose it; under ADVANCED the line says "Untried: go
-slow", because no pivot row is bench-verified; and while Advanced is
-wished for the rover (the scheme toggle, below), "Advanced on link" with
-no link yet, or "Advanced waits" while a linked rover has yet to report
-its scheme. joy.js sizes its canvas once, as it is built, so when the
-boxes settle at a new size (a turned phone's, say) the Driver builds the
-sticks again; it paints them once too, so it builds them again when the
-look changes, in the new look's `--live`, `--stick-rim` and `--stick-ring`
-(`drive.ts`), letting go of a held stick first. A look picked while the
-Drive tab is hidden is drawn as the tab is shown, before a press can land.
+the pivot stick is drawn grey, by a filter on its knob, its hints dimmed,
+and its line says "Needs Advanced", the pad's title saying where to choose
+it; under ADVANCED the line says "Untried: go slow", because no pivot row
+is bench-verified; and while Advanced is wished for the rover (the scheme
+toggle, below), "Advanced on link" with no link yet, or "Advanced waits"
+while a linked rover has yet to report its scheme. A held stick says
+what it asks for where the thumb is, at once (`Driver.onAsk()` to
+`FamilySelector.ask()`), where the move readout comes from telemetry up
+to half a second later: the translate stick's caption gives the move,
+its arrow and short name from `MOTIONS` in `--live` ("↗ Fwd right"), and
+"Translate" again once the stick is centred or let go; the pivot stick
+lights the corner hint it asks for, blue and underlined. On the rover
+target a held stick says a warning in that place instead, amber, for as
+long as it is held, in the caption or the pivot stick's line: "Not
+connected" while no link is open (connecting, lost or never reached, which
+the chip tells apart), where a press drives nothing, nor once a link
+opens: a link that opens lets go of whatever was held, sending nothing
+(`Driver.linkOpened()`), so only a fresh press drives; and "No data" on a
+link gone quiet, which still sends but shows nothing back (the simulator
+takes every press); and a press of the pivot stick while it is off, which
+drives nothing, turns its line amber in the same words. "Press again" wins over both. Every caption fits the
+narrowest column, 112 px, on one line at 13 px ("Not connected" is 93 px
+in DejaVu Sans). nipplejs takes a stick's size once, as it is built, so when a
+box settles at a new size (a turned phone's, say) the Driver builds that
+stick again, letting go of it first, and of it alone: the other stick
+drives on. The knob and the ring are painted by name, in the look's
+`--live`, `--stick-rim` and `--stick-ring` through `var()` (`Driver.KNOB`,
+`Driver.RING`), so a look change repaints them as they stand: it sends
+nothing, lets go of nothing and rebuilds nothing.
 
 **The look.** The page's colours are `css/looks.css`'s (and the rover's
 parts', `css/rover.css`, on the same tokens): six looks, three
@@ -931,9 +978,16 @@ themes (Console, the default, Field and Blueprint) in Dark and Light, worn
 as `<html data-look>`. The gear, at the end of the top's second cell,
 opens Options (the rover's settings first, below), where `look.ts` offers a Dark | Light toggle that keeps
 the theme and a tile per theme that keeps the flavour, and remembers the
-look. `index.html`'s inline scripts put the remembered look on and paint
-the browser's bar (`theme-color`) before the first paint, and `look.ts`
-checks that look as the module starts. Every
+look. Under the tiles, where the browser offers full screen
+(`document.fullscreenEnabled`; iPhone Safari does not), Screen, Full |
+Window (`FullScreen`, `fullscreen.ts`), the same segmented control as every
+other switch, never in the top: it follows the browser (`fullscreenchange`,
+its Escape included), a press shows at once, and a request the browser
+refuses goes back to what is so, with no fault. Going in or out resizes the
+window, which lets go of a held stick as any resize does. `index.html`'s
+inline scripts put the remembered look on and paint the browser's bar
+(`theme-color`) before the first paint, and `look.ts` checks that look as
+the module starts. Every
 look keeps four
 signal hues, each with one job: blue (`--live`) for the operator's own
 controls (the knob, the slider, focus, Connect, Run, and Autonomous's
@@ -949,8 +1003,8 @@ and a green lamp), and its alert is a word on an amber tint, so a fault
 stands out; a clear way on the scan is drawn open, a sonar ray closing in
 is heavy in the simulator, and Autonomous on moves its switch's knob as
 well as lighting it. The popover is not modal: Stop stays one press while
-it is open. What takes a colour as a plain value (joy.js's canvas,
-Blockly's theme, the browser's bar) is given it again on a change, through
+it is open. What takes a colour as a plain value (Blockly's theme, the
+browser's bar) is given it again on a change, through
 `lookToken()`; everything else follows through `var()`. A new colour is a
 token in every look, never a literal: `test/looks.test.ts` fails a
 stylesheet that writes one, a token missing from a look, a pairing in its

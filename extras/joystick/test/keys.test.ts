@@ -552,15 +552,51 @@ test("keys: on the simulator target they drive the simulator, and Space stops th
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("keys: a drive key is a press, and answers a stick's request for one", () => {
-  const { page } = connected();
+// Space is Stop, so with no link on the rover target it says what Stop
+// says there: that it sent nothing (panel.test.ts has the rest).
+test("keys: Space with no link says, as Stop does, that it sent nothing", () => {
+  const page = loadPage();
+  const said = () => !page.$("connectStop").hidden && page.$("note").textContent === "Stop sent nothing: no link to the rover.";
+  check(!said(), "unsaid at first");
+  check(down(page, " ").defaultPrevented, "Space is the panel's");
+  up(page, " ");
+  check(said(), `Space with no link: ${page.$("note").textContent}`);
+  const ws = connectOpen(page);
+  check(!said(), "a link clears it");
+  ws.serverMsg(telemetry({ mode: "MANUAL" }));
+  tap(page, " ");
+  check(names(ws).join() === "STOP" && !said(), `with a link, a STOP and nothing new: ${names(ws)}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+// As a stick held through a Connect (panel.test.ts): the key's own repeats
+// are no press, so it drives again only from a fresh keydown.
+test("keys: a drive key held while no link was open drives nothing once one opens", () => {
+  const { page, ws } = connected(telemetry({ mode: "AUTONOMOUS" }));
+  ws.serverDrop();
+  down(page, "w", { code: "KeyW" });
+  page.evalIn("link.connect()");
+  const ws2 = page.sockets[1];
+  ws2.serverOpen();
+  down(page, "w", { code: "KeyW", repeat: true });
+  page.clock.advance(1000);
+  check(names(ws2).length === 0, `the link that opened carried ${names(ws2)}`);
+  up(page, "w", { code: "KeyW" });
+  down(page, "w", { code: "KeyW" });
+  check(names(ws2).join() === "MOVE_FORWARD", `a fresh keydown drives: ${names(ws2)}`);
+  up(page, "w", { code: "KeyW" });
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+test("keys: a drive key is a press, and answers the pivot stick's request for one", () => {
+  const { page } = connected(telemetry({ scheme: "ADVANCED" }));
   page.evalIn("globalThis.__presses = []; driver.onManualInput((stick) => __presses.push(String(stick)))");
-  page.evalIn("familySelector.awaitPress('move', true)");
-  check(page.$("stickLabel").textContent === page.evalIn("FamilySelector.PRESS_AGAIN"), "the caption asks for a press");
+  page.evalIn("familySelector.awaitPress(true)");
+  check(page.$("pivotNote").textContent === page.evalIn("FamilySelector.PRESS_AGAIN"), "the line asks for a press");
   down(page, "w");
   down(page, "w", { repeat: true });
   check(page.evalIn("__presses").join() === "undefined", `one press, the repeat none: ${page.evalIn("__presses")}`);
-  check(page.$("stickLabel").textContent === page.evalIn("FamilySelector.TRANSLATE"), "a key press answers it, as any drive press does");
+  check(page.$("pivotNote").textContent === page.evalIn("FamilySelector.CAVEAT"), "a key press answers it, as any drive press does");
   up(page, "w");
   check(page.evalIn("__presses").length === 1, "a release is not a press");
   check(page.errors.length === 0, `errors ${page.errors}`);

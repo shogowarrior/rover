@@ -474,7 +474,15 @@ app to install, served from this computer by `npm run serve`
 offline once installed, and takes MD5 from @noble/hashes; it weighed the
 popovers and graphs against libraries and kept them (features.md says
 why). The third brings simple UI improvements, the control stack among
-them, with the stick on nipplejs in joy.js's place.
+them: its sticks are on nipplejs now, in joy.js's place, painted by name
+so that a look change lets go of nothing, and a held stick says the move
+it asks for, or a warning ("Not connected", "No data"); what was held
+while no link was open drives nothing once one opens. It also shows the
+scan's Log on every layout (hidden above phone sizes since F9), says when
+a Stop with no link reached nothing, keeps the screen awake while the
+rover may need the operator, says the Move readout in words, and offers
+full screen in Options (features.md, F11, "Done in PR 3", with the ideas
+it weighed and did not build, for the owner to pick from).
 
 ## Current work
 
@@ -510,9 +518,9 @@ them, the view beside both tabs and the open tab. F9, from 2026-11-16, is
 done: manual at every boot, the sonar's modes, the log and metrics, the
 checks, the pad's spare buttons, the serial console, the priority, and the
 settings kept on the rover. F10, from 2026-11-28, is done: a finer sweep
-when exploring. F11, from the same message, is under way: the panel in
-TypeScript on Vite (its first pull request), then the app to install and
-the libraries (its second), then UI improvements.
+when exploring. F11, from the same message, is done: the panel in
+TypeScript on Vite (its first pull request), the app to install and the
+libraries (its second), and UI improvements (its third).
 
 **One thread at a time,** each on one item or a few related ones: each item
 builds on the one before, and every thread edits this file and features.md.
@@ -555,14 +563,24 @@ once it is pasted there again.
   USB, then bench-checklist.md, sections 6 (the pad's new buttons, pad
   control off) and 11 (the serial console, the priority, settings lasting
   through a reset, the checks, recording with `client/ws.py`).
-- F11's third pull request, from the same thread: the UI improvements,
-  the control stack among them (features.md, F11, "Plan").
+- F11's "Ideas, not built" in features.md (haptics, Reconnect and stop,
+  the browser Gamepad API among them), for the owner to pick from.
 - F11's checks for the owner, which need a real browser: build the panel
   (`npm ci && npm run build` in `extras/joystick`), open `dist/index.html`
   from disk in Chrome, Safari and Firefox, and check that the Program tab's
   block editor loads with no internet, its icons drawn; then `npm run
   serve`, install the app from `http://localhost:8767` in Chrome, stop the
   server, and check that the app opens and connects to the rover.
+- F11's stick check for the owner, which needs real fingers: on iOS
+  Safari and Android Chrome, drive with two thumbs, let a system gesture
+  cancel a held thumb, turn the phone under a held stick, and press the
+  box's corners; by mouse, drag out of the window, right- and ctrl-click
+  the sticks; and pick a look in Options under a held stick (it drives
+  on). On a phone and an iPad: the screen stays awake while connected and
+  sleeps once disconnected, Options, Screen, Full goes full screen and
+  Escape or the browser's own control comes back (none on iPhone Safari,
+  where Screen is hidden), and a slider, Blockly or the fan's aim drag
+  still works beside a held stick.
 - F10's check for the owner, which needs the rover: bench-checklist.md,
   section 3, step 4 (nine stops a sweep, a bottle at 18 degrees heard
   between `FL` and `F`, a sweep's time). F10's "Ideas, not built" in

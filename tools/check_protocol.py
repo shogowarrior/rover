@@ -73,7 +73,7 @@ DRIVE_PY = "client/drive.py"
 RECORDER_PY = "client/recorder.py"
 WS_PY = "client/ws.py"
 PANEL_PROTOCOL_TS = "extras/joystick/src/protocol.ts"
-PANEL_SCRIPTS = "extras/joystick/src/*.ts"  # a glob: every panel module (joy.js is in src/vendor/)
+PANEL_SCRIPTS = "extras/joystick/src/*.ts"  # a glob: every panel module
 
 NUMBER = r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
 

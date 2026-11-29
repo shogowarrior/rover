@@ -30,7 +30,8 @@
  *   autotoggle.ts    AutoToggle: the Autonomous toggle, on while the target
  *                    explores
  *   family.ts        FamilySelector: the pivot stick's family, and both
- *                    sticks' labels
+ *                    sticks' labels: what a held stick asks for, or why it
+ *                    cannot drive
  *   tabs.ts          Tabs: the Drive and Program tabs
  *   ask.ts           AskDialog: the page's one way to ask the operator something
  *   popover.ts       Popover: a button and the menu or panel it opens
@@ -64,7 +65,10 @@
  *                    loaded apart from the rest so driving never waits
  *   pwa.ts           becomeAnApp(): the page as an app to install, where it
  *                    is served from this computer
- *   vendor/joy.js    JoyStick: the stick, vendored unmodified
+ *   wakelock.ts      ScreenAwake: the screen kept awake while the link is
+ *                    made or up, or a program runs
+ *   fullscreen.ts    FullScreen: Screen, Full | Window, in the Options
+ *                    popover, where the browser offers it
  *   env.d.ts         __PANEL_BUILD__: the commit the build says the page
  *                    was built from (vite.config.ts)
  *
@@ -85,11 +89,12 @@ import { Checks } from "./checks.ts";
 import { Driver } from "./drive.ts";
 import { FamilySelector } from "./family.ts";
 import { FirmwareUpdate } from "./firmware.ts";
+import { FullScreen } from "./fullscreen.ts";
 import { RoverGraphs } from "./graphs.ts";
 import { HeldBy } from "./heldby.ts";
 import { RoverHistory } from "./history.ts";
 import { Keyboard } from "./keys.ts";
-import { Link } from "./link.ts";
+import { Link, type LinkState } from "./link.ts";
 import { LookPicker } from "./look.ts";
 import { Popover } from "./popover.ts";
 import { ProgramRunner, RoverTarget, type Target } from "./program.ts";
@@ -106,6 +111,7 @@ import { SimView } from "./simview.ts";
 import { byId, fitSteps, reportFault } from "./support.ts";
 import { Tabs } from "./tabs.ts";
 import { TargetSwitch } from "./targetswitch.ts";
+import { ScreenAwake } from "./wakelock.ts";
 
 /* --- the parts ----------------------------------------------------------- */
 
@@ -182,8 +188,8 @@ const driven: { simulator: SimTarget | null; send(frame: Command): void } = {
 };
 
 // Built while the Drive tab is still showing, before the tabs restore the one
-// last chosen: joy.js sizes the stick from its container as it is built, and a
-// hidden container has no size.
+// last chosen: the Driver builds each stick at its box's size, and a box in a
+// hidden tab has none.
 export const driver = new Driver({
   link: driven,
   stick: byId("stick"),
@@ -224,6 +230,13 @@ link.onState((state) => {
 // the simulator the link is not its concern: a rover rebooting must not let
 // go of what drives the simulated one, and the scheme there is the
 // simulator's own (the target's block, below).
+//
+// A link that opens (from connecting: a quiet link coming back is "up" from
+// "stale", and a stick held through that drives on) lets go of whatever was
+// held while no link was open, and sends nothing: a press with no link
+// drives nothing, and held on through a Connect it drove the moment the
+// socket opened, before a frame had shown the operator anything.
+let linkWas: LinkState | null = null;
 link.onState((state, cause) => {
   if (state === "down") {
     // A link that goes down once it is built always says why (Link).
@@ -231,7 +244,10 @@ link.onState((state, cause) => {
     readouts.linkDown();
   } else if (state === "stale") {
     driver.linkStale();
+  } else if (state === "up" && linkWas === "connecting" && !driven.simulator) {
+    driver.linkOpened();
   }
+  linkWas = state;
 });
 
 // Anything that takes the operator's eyes or hands off the page must not
@@ -342,27 +358,36 @@ familySelector.onChange((family) => driver.setFamily(family));
 // redirects a held stick. Away from ADVANCED a held pivot stick lets go
 // (Driver.enablePivots: one STOP, only if it was driving), and it drives
 // again only from a fresh press once ADVANCED is back, which its line asks
-// for then (FamilySelector.awaitPress); a link that goes takes the requests
+// for then (FamilySelector.awaitPress); a link that goes takes the request
 // with it. The translate stick sends the same moves under either scheme, so
 // it drives on.
-const answerPresses = () => {
-  familySelector.awaitPress("move", false);
-  familySelector.awaitPress("pivot", false);
-};
 schemeToggle.onChange((scheme) => {
   const advanced = scheme === SCHEME_ADVANCED;
   const letGo = driver.enablePivots(advanced);
   familySelector.offer(advanced);
-  if (scheme === null) answerPresses();
-  else if (letGo) familySelector.awaitPress("pivot", true);
+  if (scheme === null) familySelector.awaitPress(false);
+  else if (letGo) familySelector.awaitPress(true);
 });
-// A press answers a request: a stick's press its own, since a thumb still
-// resting on the other stick drives nothing; a press of anything else both,
-// since the operator has taken the rover in hand again.
+// A press answers the request: a press of the pivot stick, or of anything
+// but the translate stick, since the operator has taken the rover in hand
+// again; a thumb resting on the pivot stick drives nothing meanwhile.
 driver.onManualInput((stick) => {
-  if (stick !== "pivot") familySelector.awaitPress("move", false);
-  if (stick !== "move") familySelector.awaitPress("pivot", false);
+  if (stick !== "move") familySelector.awaitPress(false);
 });
+
+// Each stick says, where the thumb is, what it asks for, or a warning in
+// its place on the rover target: "Not connected" while no link is open
+// (connecting, lost or never reached, which the chip tells apart), for a
+// press that drives nothing, and "No data" on a link gone quiet, which
+// still sends but shows nothing back. The simulator takes every press.
+// Again as the target changes (driveTarget, below).
+driver.onAsk((stick, pressed, move) => familySelector.ask(stick, pressed, move));
+function sayBlocked(): void {
+  const state = link.state;
+  familySelector.blocked(driven.simulator || state === "up" ? null : Link.LABEL[state === "stale" ? "stale" : "down"]);
+}
+link.onState(sayBlocked);
+sayBlocked();
 
 /* --- tabs ---------------------------------------------------------------- */
 
@@ -542,6 +567,7 @@ function driveTarget(kind: string): void {
   byId("simSlot").hidden = !driven.simulator;
   markAlert();
   titleAuto();
+  sayBlocked();
 }
 // Autonomous says what it does on the target, and on the rover target
 // with no link that it needs one: a press then only opens the link's
@@ -583,6 +609,45 @@ function holdSimPlayback(): void {
     ? "Held at 1× on the Drive tab: driven from there, the simulator runs in real time, and 2× and 4× are for previews on the Program tab."
     : null);
 }
+
+/* --- a Stop that reaches nothing ------------------------------------------ */
+
+// Stop (or Space) on the rover target with no open link stands down as
+// ever, but nothing reaches the rover, and a press that changed nothing on
+// screen read as one that worked (the UI scout, PR 3: the rover exploring,
+// its link lost, Stop, and the page looked the same). So the link's note
+// says it sent nothing, and the connect card too, in amber, until a press
+// of Connect (Cancel too), a link that opens, or a switch of target, which
+// puts back the note it replaced. Never with an open link, stale or not:
+// the STOP went out on it. Stop is not changed: it sends nothing more, now
+// or once a link opens.
+const STOP_UNSENT = "Stop sent nothing: no link to the rover.";
+const stopUnsent = byId("connectStop");
+const linkNote = byId("note");
+let noteBeforeStop: { text: string; tone: string } | null = null;
+// The note kept is the one this Stop replaces: the Link may have written
+// another since the last Stop (a socket that never opened), and a switch
+// put back the older one over it.
+function sayStopUnsent(): void {
+  if (linkNote.textContent !== STOP_UNSENT) noteBeforeStop = { text: linkNote.textContent ?? "", tone: linkNote.dataset.tone ?? "" };
+  stopUnsent.textContent = STOP_UNSENT;
+  stopUnsent.hidden = false;
+  link.note(STOP_UNSENT, "bad");
+}
+function forgetStopUnsent(): void {
+  if (stopUnsent.hidden) return;
+  stopUnsent.hidden = true;
+  if (noteBeforeStop && linkNote.textContent === STOP_UNSENT) link.note(noteBeforeStop.text, noteBeforeStop.tone);
+  noteBeforeStop = null;
+}
+byId("stop").addEventListener("click", () => {
+  if (!driven.simulator && (link.state === "down" || link.state === "connecting")) sayStopUnsent();
+});
+byId("connect").addEventListener("click", forgetStopUnsent);
+link.onState((state) => {
+  if (state === "connecting" || state === "up") forgetStopUnsent();
+});
+targetSwitch.onChange(forgetStopUnsent);
 
 /* --- the Program tab ----------------------------------------------------- */
 
@@ -675,17 +740,16 @@ runner.onState((state, { kind }) => {
 });
 
 // Leaving the Drive tab lets go of the held sticks (one STOP, only if one
-// was driving): hidden, a stick can no longer be steered or centred, since
-// joy.js throws on every move of a canvas with no layout, and the last move
-// went on repeating until the thumb lifted. On the rover a held rotate
-// button carries on, as it has nothing to steer and its release still
-// arrives; a program or an exploring rover is left alone. On the simulator
+// was driving): hidden, a stick can no longer be steered or centred, and
+// the last move went on repeating until the thumb lifted. On the rover a
+// held rotate button carries on, as it has nothing to steer and its release
+// still arrives; a program or an exploring rover is left alone. On the simulator
 // it goes too: off the Drive tab the view plays at the operator's speed,
 // and at 4x each re-sent move ran out before the next (holdSimPlayback).
 //
 // Blockly sizes its workspace from its container, and a hidden tab has no
 // size: fit it again whenever the tab is shown. So with the sticks, whose
-// look or size may have changed while they were hidden (Driver.shown). The
+// size may have changed while they were hidden (Driver.shown). The
 // simulator's playback is held at 1x on the Drive tab alone.
 tabs.onChange((tab) => {
   if (tab.id === "tabDrive") driver.shown();
@@ -764,17 +828,16 @@ startBlockEditor().catch(reportFault);
 export const lookPicker = new LookPicker({ flavours: byId("flavourChoice"), themes: byId("lookChoice") });
 new Popover(byId("options"), byId("optionsPanel"));
 
+/* --- full screen ----------------------------------------------------------- */
+
+// Under the themes in Options, never in the top.
+new FullScreen({ row: byId("screenRow"), choice: byId("screenChoice"), doc: document });
+
 // Whatever took the look's colours as plain values when it was built takes
-// the new look's: the stick's knob, which joy.js paints into its canvas,
-// and the block editor's Blockly theme (look.ts paints the browser's own
-// bar). Anything styled with var() follows by itself. Rebuilt, the sticks
-// let go of what they hold (one STOP, only if a stick was driving), and the
-// caption of each that was deflected asks for a fresh press; nothing else is
-// sent.
-lookPicker.onChange(() => {
-  for (const stick of driver.restyle()) familySelector.awaitPress(stick, true);
-  programTab.restyle();
-});
+// the new look's: the block editor's Blockly theme (look.ts paints the
+// browser's own bar). Anything styled with var() follows by itself, the
+// sticks among them, so a new look lets go of nothing and sends nothing.
+lookPicker.onChange(() => programTab.restyle());
 
 /* --- firmware updates ---------------------------------------------------- */
 
@@ -883,6 +946,16 @@ link.onTelemetry((data) => heldBy.show(data));
 link.onState((state) => heldBy.linkState(state));
 targetSwitch.onChange((kind) => heldBy.target(kind));
 heldBy.target(targetSwitch.kind);
+
+/* --- the screen kept awake ------------------------------------------------ */
+
+// While the rover's link is being made, up or stale, and while a program or
+// a preview runs: a screen that locks hides the page, which stands down
+// what it drives, and on iOS takes the link with it (ScreenAwake). The
+// checks and a firmware update need the link, so its reason covers them.
+const screenAwake = new ScreenAwake({ wakeLock: "wakeLock" in navigator ? navigator.wakeLock : undefined, doc: document });
+link.onState((state) => screenAwake.want("link", state !== "down"));
+runner.onState((state) => screenAwake.want("program", state !== "idle"));
 
 /* --- the rover's log and graphs ------------------------------------------- */
 

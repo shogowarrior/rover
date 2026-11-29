@@ -38,7 +38,7 @@
  *   lookToken(name)
  *     A token of the look in force, or "" when the page cannot read it
  *     (css/looks.css missing). For whatever takes a colour as a plain value
- *     -- joy.js's canvas, Blockly's theme, the browser's theme-color -- and
+ *     -- Blockly's theme, the browser's theme-color -- and
  *     so must be given it again when the look changes; anything styled with
  *     var() follows by itself.
  */
