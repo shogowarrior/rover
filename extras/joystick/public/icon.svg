@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The panel's app icon: the link chip's rover glyph (index.html), in
+       Console Dark's live blue on its black case, full bleed so that
+       a launcher's mask (a circle, a squircle) never cuts the rover: it
+       keeps inside the middle 60%. -->
+  <rect width="512" height="512" fill="#000000"/>
+  <g transform="translate(256 256) scale(17) translate(-8 -8.25)" fill="none" stroke="#4d9dff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="1.75" y="7" width="12.5" height="4" rx="1.25"/>
+    <circle cx="4.75" cy="12.25" r="1.5"/>
+    <circle cx="11.25" cy="12.25" r="1.5"/>
+    <path d="M11 7V3.75M8.75 2.75a3.25 3.25 0 0 1 4.5 0"/>
+  </g>
+</svg>

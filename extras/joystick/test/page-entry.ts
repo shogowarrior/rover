@@ -2,8 +2,9 @@
 // in one namespace, __panel, which page.evalIn() runs a test's code inside
 // (with (__panel)), so that the code names any export bare, as the module
 // that exports it does.
-// global-setup.ts builds it, with joy-spy.ts in joy.js's place and
-// blockly-stub.ts in blockly.ts's. app.ts, the composition root, builds the
+// global-setup.ts builds it, with joy-spy.ts in joy.js's place,
+// blockly-stub.ts in blockly.ts's and pwa-register-stub.ts in the PWA
+// plugin's registerSW's. app.ts, the composition root, builds the
 // page as it is imported, as main.ts has it do in the browser.
 export * from "../src/app.ts";
 export * from "../src/ask.ts";
@@ -25,6 +26,7 @@ export * from "../src/popover.ts";
 export * from "../src/program.ts";
 export * from "../src/programtab.ts";
 export * from "../src/protocol.ts";
+export * from "../src/pwa.ts";
 export * from "../src/readouts.ts";
 export * from "../src/roverlog.ts";
 export * from "../src/roversettings.ts";
