@@ -96,8 +96,6 @@ void Explorer::survey(uint32_t now, SonarMode mode, int aimDeg) {
     lookAt(now, mode == SONAR_FRONT ? 0 : aimDeg);
     return;
   }
-  // From a held look too, whose ping was not at the sweep's next bearing,
-  // and from a sweep exploring left between two bearings.
   // An exploring sweep still at its first corner goes on from the flank
   // bearing beside it.
   if (currentPhase == SWEEP && isCorner(scan.point)) {
@@ -107,6 +105,8 @@ void Explorer::survey(uint32_t now, SonarMode mode, int aimDeg) {
       aim(now, pointAngle(next));
     }
   }
+  // From a held look too, whose ping was not at the sweep's next bearing,
+  // and from a sweep exploring left between two bearings.
   if (currentPhase != SWEEP || !onBearing(scan.point)) startSweep(now, BEARINGS);
   scan.points = BEARINGS;  // an exploring sweep on a bearing goes on over the bearings
   stepSweep(now, false);
@@ -457,9 +457,11 @@ Explorer::Motion Explorer::startSidestep(uint32_t now, int direction) {
   check.from = -direction;
   log.add(now, EventLog::INFO, "Sidestep away from the %s side: too close to turn beside",
           check.from > 0 ? "left" : "right");
-  // Read as the strafe was chosen: a post by a front corner counts.
-  check.fromBefore = sideLateralCm(check.from);
-  check.otherBefore = sideLateralCm(-check.from);
+  // Read as the strafe was chosen: a post by a front corner counts, if this
+  // sweep looked there, and the check after reads the same points.
+  check.withCorners = scan.cornersFresh;
+  check.fromBefore = sideLateralCm(check.from, check.withCorners);
+  check.otherBefore = sideLateralCm(-check.from, check.withCorners);
   check.pending = true;
 
   return motion(direction * strafeSign > 0 ? MOVE_LEFT : MOVE_RIGHT, params.sidestepMs);
@@ -470,10 +472,10 @@ void Explorer::checkSidestepWentAway(uint32_t now) {
   check.pending = false;
   const int other = -check.from;
   // Only real echoes say anything about where the rover went.
-  if (!sideHeard(check.from) || !sideHeard(other)) return;
+  if (!sideHeard(check.from, check.withCorners) || !sideHeard(other, check.withCorners)) return;
 
-  const float fromChange = sideLateralCm(check.from) - check.fromBefore;
-  const float otherChange = sideLateralCm(other) - check.otherBefore;
+  const float fromChange = sideLateralCm(check.from, check.withCorners) - check.fromBefore;
+  const float otherChange = sideLateralCm(other, check.withCorners) - check.otherBefore;
   // Both flanks moved the wrong way. A rover pinned against the wall moves
   // neither, so being stuck is never mistaken for a mirrored mapping.
   if (fromChange < -1.0f && otherChange > 1.0f) {
@@ -544,8 +546,7 @@ void Explorer::lookAt(uint32_t now, int angleDeg) {
 // read as the future and kept the sonar deaf as long again.
 uint32_t Explorer::settleLeft(uint32_t now) const {
   const uint32_t worst = params.servoBaseMs + static_cast<uint32_t>(params.servoMsPerDeg * hardware::SERVO_MAX_DEG);
-  const uint32_t left = sonar.readyAt - now;
-  return left <= worst ? left : 0;
+  return timing::leftOf(now, sonar.readyAt, worst);
 }
 
 bool Explorer::readyToPing(uint32_t now) const {
@@ -720,11 +721,13 @@ bool Explorer::cornerIsPost(int side) const {
          pointLateralCm(flank) > corner + params.pathMarginCm;
 }
 
-bool Explorer::sideHeard(int side) const { return isEcho(scan.cm[flankPoint(side)]) || cornerHeard(side); }
+bool Explorer::sideHeard(int side, bool withCorner) const {
+  return isEcho(scan.cm[flankPoint(side)]) || (withCorner && cornerHeard(side));
+}
 
-float Explorer::sideLateralCm(int side) const {
+float Explorer::sideLateralCm(int side, bool withCorner) const {
   const float flank = pointLateralCm(flankPoint(side));
-  return cornerHeard(side) ? fminf(flank, pointLateralCm(cornerPoint(side))) : flank;
+  return withCorner && cornerHeard(side) ? fminf(flank, pointLateralCm(cornerPoint(side))) : flank;
 }
 
 // Room to rotate in place: both flanks clear of the corners' swing, or one

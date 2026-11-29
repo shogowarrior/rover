@@ -544,10 +544,11 @@ void test_the_corner_looks_never_weigh_in_the_turn(void) {
 }
 
 // But a post by a front corner is ahead of the rover turned toward it, so it
-// closes the headings on its side it would be in the path of. Here the
-// right opens nearer (-53) than the left (+70); a post by the right corner
-// closes the right, so the rover turns left, away from it. One by the left
-// corner, no nearer the side than 18 cm, leaves it no room to strafe first.
+// closes the headings on its side it would be in the path of. Here a post
+// by the left corner, 18 cm out (no room to strafe toward it), closes the
+// left, and the right opens at -53, so the rover turns right. A post by the
+// right corner closes the right too; with no opening either side the more
+// open side on average wins, and the rover turns left, away from it.
 void test_a_post_by_a_front_corner_closes_the_headings_on_its_side(void) {
   MoveCode first[2];
   for (int post = 0; post < 2; post++) {
@@ -1180,6 +1181,53 @@ void test_sidestep_from_a_corner_post_that_went_the_wrong_way_flips_direction(vo
   TEST_ASSERT_TRUE(logged(h.log, "The sidestep went the wrong way"));
 }
 
+// A strafe that went the right way from a corner post is no contradiction:
+// the post moving away counts, as it was read when the strafe was chosen.
+void test_sidestep_from_a_corner_post_that_went_the_right_way_keeps_direction(void) {
+  Harness h;
+  h.scanner.setArc(60, 120, 30.0f);
+  atLateral(h.scanner, RIGHT_DEG, 30.0f);
+  atLateral(h.scanner, RIGHT_CORNER_DEG, 13.0f);
+  atLateral(h.scanner, LEFT_DEG, 30.0f);
+  int sidesteps = 0;
+  h.onMotion = [&](const Explorer::Motion& m) {
+    if (m.move != MOVE_LEFT && m.move != MOVE_RIGHT) return;
+    if (++sidesteps == 1) {
+      atLateral(h.scanner, RIGHT_CORNER_DEG, 18.0f);  // away from the post
+      atLateral(h.scanner, RIGHT_DEG, 35.0f);
+      atLateral(h.scanner, LEFT_DEG, 32.0f);  // the far flank reads a little wider
+    }
+  };
+  h.run(6000);
+  TEST_ASSERT_EQUAL_INT(MOVE_LEFT, h.strafes().front());
+  TEST_ASSERT_FALSE(logged(h.log, "The sidestep went the wrong way"));
+}
+
+// A sidestep chosen on the sweep after a cruise, which has no corner looks,
+// is checked without them too: a post the next sweep hears for the first
+// time is no sign the strafe went the wrong way.
+void test_sidestep_after_a_cruise_is_checked_without_the_corners(void) {
+  Harness h;
+  h.closing(10.0f);
+  atLateral(h.scanner, RIGHT_DEG, 50.0f);
+  bool cruised = false;
+  h.onMotion = [&](const Explorer::Motion& m) {
+    if (m.move == MOVE_FORWARD && !cruised) {
+      cruised = true;
+      atLateral(h.scanner, LEFT_DEG, 11.0f);  // a wall comes up beside the rover
+    }
+    if (m.move == MOVE_RIGHT || m.move == MOVE_LEFT) {
+      atLateral(h.scanner, LEFT_DEG, 16.0f);         // the strafe went right, away from it
+      atLateral(h.scanner, LEFT_CORNER_DEG, 9.0f);   // where a leg is heard for the first time
+      atLateral(h.scanner, RIGHT_DEG, 52.0f);        // and the far flank reads a little wider
+    }
+  };
+  h.run(8000);
+  TEST_ASSERT_TRUE(h.strafes().size() >= 1);
+  TEST_ASSERT_EQUAL_INT(MOVE_RIGHT, h.strafes().front());
+  TEST_ASSERT_FALSE(logged(h.log, "The sidestep went the wrong way"));
+}
+
 // A pinned rover moves neither flank. That must not look like a mirrored mapping.
 void test_pinned_sidestep_does_not_flip_direction(void) {
   Harness h;
@@ -1680,8 +1728,6 @@ void test_aim_points_the_sonar_where_asked(void) {
   TEST_ASSERT_EQUAL_FLOAT(42.0f, look.cm);
 }
 
-// A new aim turns the servo at once and waits for it to settle: no ping at
-// the old angle after the change, and none before the servo could get there.
 // A look held for weeks leaves its settle's stamp far behind: past 24.8
 // days a signed comparison read it as the future, and a new aim then left
 // the sonar deaf for as long again.
@@ -1695,6 +1741,8 @@ void test_a_look_held_for_weeks_still_pings_after_a_new_aim(void) {
   TEST_ASSERT_EQUAL_INT(servoFor(30), h.scanner.pingAngles.back());
 }
 
+// A new aim turns the servo at once and waits for it to settle: no ping at
+// the old angle after the change, and none before the servo could get there.
 void test_a_new_aim_moves_the_sonar_before_its_next_ping(void) {
   Harness h;
   sweptOnce(h);
@@ -1924,6 +1972,8 @@ int main(int, char**) {
   RUN_TEST(test_a_post_near_the_side_by_a_front_corner_is_stepped_away_from);
   RUN_TEST(test_sidestep_that_went_the_wrong_way_flips_direction);
   RUN_TEST(test_sidestep_from_a_corner_post_that_went_the_wrong_way_flips_direction);
+  RUN_TEST(test_sidestep_from_a_corner_post_that_went_the_right_way_keeps_direction);
+  RUN_TEST(test_sidestep_after_a_cruise_is_checked_without_the_corners);
   RUN_TEST(test_pinned_sidestep_does_not_flip_direction);
   RUN_TEST(test_one_flank_moving_does_not_flip_direction);
   RUN_TEST(test_second_contradiction_switches_sidestepping_off);

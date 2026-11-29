@@ -220,6 +220,7 @@ class Explorer {
     int from = +1;  // the tight side it stepped away from: +1 left, -1 right
     float fromBefore = 0;
     float otherBefore = 0;
+    bool withCorners = false;  // the sweep that chose it looked at the corners
   };
 
   // What one stretch of exploring has learned. reset() replaces it whole.
@@ -337,12 +338,12 @@ class Explorer {
   int flankPoint(int side) const { return pointOf(side > 0 ? LEFT : RIGHT); }
   bool cornerHeard(int side) const;
   // Anything heard on that side, at its flank or (fresh) its corner.
-  bool sideHeard(int side) const;
+  bool sideHeard(int side, bool withCorner = true) const;
   bool cornerIsPost(int side) const;
   float pointLateralCm(int point) const;
   // The nearest thing beside the rover on that side, sideways: the flank,
   // or a fresh corner look nearer than it.
-  float sideLateralCm(int side) const;
+  float sideLateralCm(int side, bool withCorner = true) const;
   bool roomToRotate() const;
   int commitTurnDirection();
   int chooseTurnDirection();

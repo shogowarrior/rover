@@ -46,6 +46,15 @@ inline uint32_t ageOf(uint32_t now, uint32_t then) {
   return age > UINT32_MAX - STAMP_AHEAD_MAX_MS ? 0 : age;
 }
 
+// Milliseconds until `deadline`, set at most `bound` ahead when it was set;
+// 0 once it has passed. Unsigned, so a deadline left behind for any time up
+// to ~49.7 days reads as passed, where reached() would read one over ~24.8
+// days old as the future (the sonar's settle, held for weeks at one aim).
+inline uint32_t leftOf(uint32_t now, uint32_t deadline, uint32_t bound) {
+  const uint32_t left = deadline - now;
+  return left <= bound ? left : 0;
+}
+
 }  // namespace timing
 
 #endif
