@@ -468,10 +468,13 @@ shipped build itself (`test/build.test.ts`), and are type-checked too. CI
 has a panel job, the protocol check reads the
 TypeScript, the build hook runs the panel's tests with Vitest, and the
 desktop pane's preview runs `npm run dev`. A thread working on the panel
-runs `npm ci` in `extras/joystick` first. The second brings an installable
-PWA (served from `localhost`: features.md, F11, says why) and libraries in
-place of the panel's own code where one does the job better; the third,
-simple UI improvements, the control stack among them.
+runs `npm ci` in `extras/joystick` first. The second makes the build an
+app to install, served from this computer by `npm run serve`
+(`localhost:8767`: features.md, F11, says why), which opens and drives
+offline once installed, and takes MD5 from @noble/hashes; it weighed the
+popovers and graphs against libraries and kept them (features.md says
+why). The third, simple UI improvements, the control stack among them,
+with the stick on nipplejs in joy.js's place.
 
 ## Current work
 
@@ -508,8 +511,8 @@ done: manual at every boot, the sonar's modes, the log and metrics, the
 checks, the pad's spare buttons, the serial console, the priority, and the
 settings kept on the rover. F10, from 2026-11-28, is done: a finer sweep
 when exploring. F11, from the same message, is under way: the panel in
-TypeScript on Vite (its first pull request), then an installable PWA and
-libraries, then UI improvements.
+TypeScript on Vite (its first pull request), then the app to install and
+the libraries (its second), then UI improvements.
 
 **One thread at a time,** each on one item or a few related ones: each item
 builds on the one before, and every thread edits this file and features.md.
@@ -548,12 +551,14 @@ and the next thread's task names that branch.
   USB, then bench-checklist.md, sections 6 (the pad's new buttons, pad
   control off) and 11 (the serial console, the priority, settings lasting
   through a reset, the checks, recording with `client/ws.py`).
-- F11's next two pull requests, from the same thread: the PWA and the
-  library swaps, then the UI improvements (features.md, F11, "Plan").
-- F11's check for the owner, which needs a real browser: build the panel
+- F11's third pull request, from the same thread: the UI improvements,
+  the control stack among them (features.md, F11, "Plan").
+- F11's checks for the owner, which need a real browser: build the panel
   (`npm ci && npm run build` in `extras/joystick`), open `dist/index.html`
   from disk in Chrome, Safari and Firefox, and check that the Program tab's
-  block editor loads with no internet, its icons drawn.
+  block editor loads with no internet, its icons drawn; then `npm run
+  serve`, install the app from `http://localhost:8767` in Chrome, stop the
+  server, and check that the app opens and connects to the rover.
 - F10's check for the owner, which needs the rover: bench-checklist.md,
   section 3, step 4 (nine stops a sweep, a bottle at 18 degrees heard
   between `FL` and `F`, a sweep's time). F10's "Ideas, not built" in

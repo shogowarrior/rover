@@ -252,7 +252,7 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
 | think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
-| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the PWA and libraries, then the UI improvements, next |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements next |
 | i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
 | and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
 
@@ -2402,7 +2402,7 @@ the internet. Its 367 tests ran under `node --test`.
 **Plan.** Three pull requests, each merged before the next, so that each is
 reviewed on its own and nothing is lost on the way:
 
-1. **TypeScript, Vite and Vitest (PR 1, this one).** The same panel, every
+1. **TypeScript, Vite and Vitest (PR 1).** The same panel, every
    feature and test kept, as strict TypeScript modules built by Vite, the
    owner's printer dashboard's toolchain (Vite 8, Vitest 5, TypeScript 5.9,
    pinned exactly).
@@ -2441,6 +2441,50 @@ reviewed on its own and nothing is lost on the way:
 - What a classic page needed and a module does not is gone: app.ts's checks
   for a simulator script left out of the page.
 
+**Done in PR 2.**
+
+- **An app to install.** `npm run serve` serves the build on
+  `http://localhost:8767`, and Chrome, Edge or Safari installs it from
+  there (vite-plugin-pwa 2.0.0, its `generateSW`). The service worker keeps
+  every file of the build, so the installed app opens and drives with
+  nothing serving it. A newer build, served once, waits until every window
+  of the app has closed, and Options says so under "This panel": nothing
+  reloads a page that may be driving. Only a page served over http from
+  this computer registers the worker and links the manifest (`pwa.ts`); a
+  page opened from disk asks for nothing, as before. The manifest and the
+  icons are in `public/`, the icons drawn from the link chip's rover glyph
+  in Console Dark's colours (`npm run icons`, @vite-pwa/assets-generator
+  through npx, remakes them from `public/icon.svg`).
+- **MD5 from @noble/hashes** (2.4.0, audited, no dependencies) in place of
+  the panel's own 100 lines: `md5.ts` is now the four that hand the rover
+  its hex digits.
+- Checked in headless Chromium beyond the tests: served, the worker
+  registers and the manifest is linked; with the server stopped, the app
+  opens from the worker with its sticks and Blockly's icons; a newer build
+  served waits, is said, and runs once the window is closed and opened
+  again. That check found the plugin keeping every file with no revision
+  (it reads this build's empty assets folder as hashed names), so no newer
+  build was ever seen: `build.test.ts` now fails a file kept without one.
+
+**Weighed in PR 2, and kept.**
+
+- **The popovers** (`popover.ts`) stay. The browser's Popover API draws a
+  popover in the top layer, over the top's cells, unless CSS anchor
+  positioning or a positioning library places it, and where each hangs is
+  the layout's measured rule (from the chip's left edge; from the second
+  cell's foot on a phone on its side). What `popover.ts` holds beyond
+  open and close (a menu's arrow keys, the faded ends of one that scrolls)
+  the API does not give.
+- **The graphs** (`graphs.ts`) stay inline SVG. A charting library such as
+  uPlot draws on a canvas, which cannot follow the looks' `var()` tokens,
+  so every look change would redraw every chart, and it would add about
+  50 KB for five small charts.
+- **The stick** (joy.js, vendored) goes to PR 3 with the control stack.
+  nipplejs 1.0, kept up and typed, would drop the workarounds joy.js needs
+  (no positioned ancestor, a stick built again to resize or recolour it),
+  but it is the control that drives the rover, so it changes with the
+  Drive tab's rework and its hand check, not on its own.
+
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured
 steps and its hundreds of tested behaviours, for the same page. Typed
@@ -2451,8 +2495,10 @@ part.
 https or localhost. A page served over https may not open the rover's
 `ws://` link (mixed content), and the rover takes browser pages only from a
 file, this computer or the local network (`protocol::originAllowed()`). So
-PR 2's PWA installs from `localhost`, served by this computer; the file
-from disk stays the way that needs nothing running.
+the app installs from `localhost`, served by this computer; the file from
+disk stays the way that needs nothing running. A page served over the
+local network (to an iPad, say) is not a secure context, so it cannot
+become the app there either.
 
 ## Menu or explicit: every control
 
