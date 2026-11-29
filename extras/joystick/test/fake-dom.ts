@@ -558,8 +558,10 @@ export interface Page {
   fire(target: Node_, type: string, props?: Record<string, unknown>): FakeEvent;
   errors: unknown[];
   resized(): void;
-  // The options of each registerSW call the page made (pwa-register-stub.ts).
+  // The options of each registerSW call the page made, and how often the
+  // page called the function it returned (pwa-register-stub.ts).
   readonly registered: RegisterSWOptions[];
+  readonly updatesForced: number;
 }
 
 export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading", served = "file:///home/operator/rover/extras/joystick/dist/index.html" }: PageOptions = {}): Page {
@@ -665,6 +667,7 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     errors: doc.__errors,
     resized: () => resizeCallbacks.forEach((fn) => fn([])),
     get registered() { return (ctx.__registered as RegisterSWOptions[] | undefined) ?? []; },
+    get updatesForced() { return (ctx.__updatesForced as number | undefined) ?? 0; },
   };
   return page;
 }

@@ -43,6 +43,16 @@ test("a page served from this computer registers the service worker at once, and
   assert.deepEqual(links(page), ["manifest manifest.webmanifest", "apple-touch-icon apple-touch-icon-180x180.png"]);
 });
 
+// The plugin says a first install is ready to work offline: no newer build
+// waits then, so Options says nothing.
+test("a worker registered, or installed for the first time, says nothing of a newer build", () => {
+  const page = loadPage({ served: SERVED });
+  const options = registration(page);
+  options.onRegisteredSW?.("sw.js", undefined);
+  options.onOfflineReady?.();
+  assert.equal(page.$("panelNewer").hidden, true);
+});
+
 test("a newer build served to the app is said under This panel, and never reloads the page", () => {
   for (const event of ["onNeedRefresh", "onNeedReload"] as const) {
     const page = loadPage({ served: SERVED });
@@ -51,6 +61,8 @@ test("a newer build served to the app is said under This panel, and never reload
     registration(page)[event]?.();
     assert.equal(newer.hidden, false, event);
     assert.match(newer.textContent, /close every window of this panel, then open it again/);
+    // registerSW's updater would end the newer worker's wait, and reload.
+    assert.equal(page.updatesForced, 0, `${event}: the newer worker told to take over`);
     assert.deepEqual(page.errors, []);
   }
 });
