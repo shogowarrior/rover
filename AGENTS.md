@@ -527,9 +527,9 @@ are nipplejs's (1.0.4, from npm), which the Driver (`drive.ts`) builds,
 sizes and paints. `test/` runs the
 page's modules, built once a run into one script (`test/global-setup.ts`),
 in Node against `index.html`'s source in a fake DOM, WebSocket and clock
-(`panel.test.ts`, the keyboard in
-`keys.test.ts`, and the rover's settings, checks, aim, log and graphs in
-`rover.test.ts`), and the runner and blocks (`program.test.ts`), the
+(`panel.test.ts`, the keyboard in `keys.test.ts`, the rover's settings,
+checks, aim, log and graphs in `rover.test.ts`, and the screen kept awake
+and full screen in `screen.test.ts`), and the runner and blocks (`program.test.ts`), the
 simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
 tokens and contrast (`looks.test.ts`), a firmware update with its MD5
 (`ota.test.ts`) and the app's registration (`pwa.test.ts`) on their own,
@@ -562,6 +562,17 @@ with one exception: leaving the Drive tab lets go of both sticks (one STOP,
 only if one was driving), which hidden could be neither steered nor centred.
 A held rotate button or key carries on, except on the simulator target
 (below).
+
+A screen that locks hides the page, so the page keeps the screen awake
+while the operator may need it (`ScreenAwake`, `wakelock.ts`): a screen
+wake lock while the rover's link is being made, up or stale (which the
+checks and a firmware update need, so that covers them too), and while a
+program or a preview runs, let go of once none of those is so. The browser
+lets go of it as the page hides, so the page asks again as it shows while
+it still wants one. A browser without the API (a page served over the
+network is no secure context) is asked nothing, and a refusal (headless
+Chromium refuses a page opened from disk) is no fault: the screen sleeps
+as it always did. It shows nothing, in the top or anywhere.
 
 Every control but the open tab's own is in two cells at the top, Stop and
 Autonomous among them, on every layout and both tabs, connected or not
@@ -697,7 +708,15 @@ card is tighter, and drops Change address where the view is under 230 px
 wide too; under 170 px tall (a phone's band over the Program tab's editor)
 it is one compact row under the fan, its title left to the chip, so it
 covers nothing, and where that view is under 330 px wide the row is
-Connect alone. `Link.onSay()` tells its listeners each time the chip is
+Connect alone. A Stop (or Space) on the rover target with no open link
+(never connected, connecting, lost or not reachable) stands down as ever
+and reaches nothing, and says so: the link's note, and a line of the card
+under its title in amber, "Stop sent nothing: no link to the rover." (a
+line under the compact row's buttons, gone with a scheme wish's under
+120 px tall), until a press of Connect (Cancel too), a link that opens, or
+a switch of target, which puts the note back. A press that changed nothing
+read as one that worked. Nothing is sent later: a link that opens carries
+no STOP. `Link.onSay()` tells its listeners each time the chip is
 said again, its word or its address, so the alerts, the chip's word and
 the card's fit follow an address typed with no link at once. The card, and
 the Connect beside the Program tab's console line, give way while the
@@ -737,11 +756,15 @@ while the rover reports one, in that row in the legend's place, so that
 closed it never shrinks the fan, on one line at most 520 px wide with its
 caret beside its words (what to do behind that disclosure); the fan
 (`ScanView`), in whichever of its two shapes, wide or tall, draws it the
-larger; and the readouts on one line at its foot: the move, the chip's
-temperature, and the phase while the rover explores, or "Halted: boxed
-in" (or "sensor silent") in amber, its caption hidden, or while the rover
-runs its checks the one under way, captioned Check ("Check wheel FL": one
-wheel turning alone reads as a STOP); and Log, at the line's far end. The fan's bearing
+larger; and the readouts on one line at its foot: the move, in the words
+the simulator's bar and the blocks use ("Diagonal forward-right",
+"Stopped": `moveWords()` in `mecanum.ts`), the rover's name for it
+(`MOVE_DIAGONAL45`, as its log says it) in its title, and a name the panel
+does not know as it came; the chip's temperature; and the phase while the
+rover explores, or "Halted: boxed in" (or "sensor silent") in amber, its
+caption hidden, or while the rover runs its checks the one under way,
+captioned Check ("Check wheel FL": one wheel turning alone reads as
+Stopped); and Log, at the line's far end. The fan's bearing
 names and readings are never drawn under 12 px: where the fan is too small
 for its names they go, and the left and right readings move under the
 fan's ends; where it is smaller still those two go, and then the rest
@@ -952,9 +975,16 @@ themes (Console, the default, Field and Blueprint) in Dark and Light, worn
 as `<html data-look>`. The gear, at the end of the top's second cell,
 opens Options (the rover's settings first, below), where `look.ts` offers a Dark | Light toggle that keeps
 the theme and a tile per theme that keeps the flavour, and remembers the
-look. `index.html`'s inline scripts put the remembered look on and paint
-the browser's bar (`theme-color`) before the first paint, and `look.ts`
-checks that look as the module starts. Every
+look. Under the tiles, where the browser offers full screen
+(`document.fullscreenEnabled`; iPhone Safari does not), Screen, Full |
+Window (`FullScreen`, `fullscreen.ts`), the same segmented control as every
+other switch, never in the top: it follows the browser (`fullscreenchange`,
+its Escape included), a press shows at once, and a request the browser
+refuses goes back to what is so, with no fault. Going in or out resizes the
+window, which lets go of a held stick as any resize does. `index.html`'s
+inline scripts put the remembered look on and paint the browser's bar
+(`theme-color`) before the first paint, and `look.ts` checks that look as
+the module starts. Every
 look keeps four
 signal hues, each with one job: blue (`--live`) for the operator's own
 controls (the knob, the slider, focus, Connect, Run, and Autonomous's

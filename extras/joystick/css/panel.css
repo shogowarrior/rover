@@ -502,6 +502,23 @@ input[type="range"]::-moz-range-thumb {
   margin-top: var(--s-1);
 }
 
+/* Screen: Full | Window (fullscreen.ts), its caption and then its control,
+   in a row as the rover's settings are, its control in line with theirs
+   (rover.css), the segments as wide as their words. Hidden where the
+   browser offers no full screen. */
+.options .screenSetting {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+}
+
+.options .screenSetting > .label { flex: 0 0 4.75rem; }
+
+.options .screenSetting[hidden] { display: none; }
+
+.options .screenSetting .segmented { flex-direction: row; }
+
 /* A tile: its radio, out of sight but in the focus order (the arrow keys
    move between the themes), the preview, and the name. The checked tile and
    the focused one show through the radio's own state, never :has(), which
@@ -1788,6 +1805,18 @@ body[data-link="connecting"] .connectGo {
   line-clamp: 2;
 }
 
+/* A Stop pressed with no link sent nothing (app.ts), said under the title
+   in amber, as the note gone bad is: a press that changed nothing on
+   screen read as one that worked. It wraps, as the title does. */
+.stopUnsent {
+  max-width: 100%;
+  margin: 0;
+  font-size: var(--t-sm);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  color: var(--warn);
+}
+
 /* A view under 260 px tall: the card tighter, so that its title, the
    address where it has a line, a wish's note and both buttons fit over
    the fan's row. Where it is narrow too (the middle of a phone on its
@@ -1815,7 +1844,9 @@ body[data-link="connecting"] .connectGo {
    before it, across the card; its title is the link chip's word, in the
    top. A scheme wish's note, while there is one, is a line over the
    buttons, and the address one under it where the button says its verb
-   alone, each across the card: a phone shows no title. */
+   alone, each across the card: a phone shows no title. A Stop that sent
+   nothing is a line under the buttons, so that it never takes the wish's
+   row. */
 @container scan (max-height: 169.98px) {
   .scan > .connectCard {
     grid-row: 9;
@@ -1841,6 +1872,8 @@ body[data-link="connecting"] .connectGo {
   .connectGo { grid-area: 3 / 2; }
 
   .connectAddress { grid-area: 3 / 3; }
+
+  .connectCard .stopUnsent { grid-area: 4 / 1 / auto / -1; }
 }
 
 /* Narrow too: Connect alone, centred, as in the card above. */
@@ -1850,9 +1883,12 @@ body[data-link="connecting"] .connectGo {
   .connectGo { grid-column: 2 / 4; }
 }
 
-/* No room for a line over the buttons: the wish is the link popover's. */
+/* No room for a line over the buttons: the wish is the link popover's,
+   and so is a Stop that sent nothing. */
 @container scan (max-height: 119.98px) {
   .connectCard .schemeWish { display: none; }
+
+  .connectCard .stopUnsent { display: none; }
 }
 
 @container scan (max-height: 99.98px) {

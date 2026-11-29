@@ -70,8 +70,8 @@ export function moveForStick(x: number, yUp: number, family: Family): number {
 //   short     the fewest words that tell it apart from the other motions of
 //             its family, for a tight space such as a corner of the stick.
 //             They follow the move code's own word order, so they read as
-//             the Move readout does: Right fwd is PIVOT_RIGHT_FORWARD, Fwd
-//             right is PIVOT_SIDEWAYS_FORWARD_RIGHT;
+//             the label does: Right fwd is PIVOT_RIGHT_FORWARD, Fwd right
+//             is PIVOT_SIDEWAYS_FORWARD_RIGHT;
 //   glyph     an arrow that suggests it;
 //   family    the stick family that reaches it, or null for the rotations,
 //             which have their own buttons;
@@ -121,6 +121,19 @@ export function motionFor(move: number): Readonly<Motion> | undefined {
 // a block program spell it, or undefined for anything that is not a motion.
 export function motionNamed(name: string): Readonly<Motion> | undefined {
   return MOTIONS.find((motion) => motion.name === name);
+}
+
+// A rover at rest, in words: the simulator's bar for its own rover, and the
+// Move readout for telemetry's STOP.
+export const STILL_WORDS = "Stopped";
+
+// Telemetry's move (MOVE_FORWARD, STOP) in the words the simulator's bar
+// and the blocks use: its motion's label, or STILL_WORDS. A name this panel
+// does not know (firmware newer than the page) is shown as it came.
+export function moveWords(name: string): string {
+  if (name === "STOP") return STILL_WORDS;
+  const motion = motionNamed(name);
+  return motion ? motion.label : name;
 }
 
 // The {move, speed} a program holds: a motion code, and a finite speed rounded

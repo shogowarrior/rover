@@ -768,10 +768,36 @@ test("phase readout: autonomous only, halt reason shown", () => {
   ws.serverMsg(telemetry({ mode: "MANUAL", move: "MOVE_FORWARD" }));
   check(page.$("phaseCell").hidden === true, "hidden in manual");
   check(page.$("auto").getAttribute("aria-pressed") === "false", "auto not pressed");
-  check(page.$("move").textContent === "MOVE_FORWARD", "move shown");
+  check(page.$("move").textContent === "Forward" && page.$("move").getAttribute("title") === "Move: MOVE_FORWARD", `move shown in words, the rover's name for it in its title: ${page.$("move").textContent}, ${page.$("move").getAttribute("title")}`);
   check(page.$("temp").textContent === "41.5°C", page.$("temp").textContent);
   ws.serverMsg(telemetry({ phase: "SWEEP" }));
   check(!page.$("phaseCell").hidden && page.$("phase").textContent === "SWEEP" && page.$("phase").dataset.tone === "", "back");
+});
+
+// The move in the words the simulator's bar and the blocks use: the rover's
+// MOVE_DIAGONAL45 read as code beside the simulator's "Diagonal
+// forward-right" for the same move (the UI scout, PR 3). Its title keeps
+// the rover's name, which its log lines use, and a name this panel does not
+// know (firmware newer than the page) shows as it came.
+test("telemetry: the Move readout says each move in words, the rover's name in its title", () => {
+  const { page, ws } = connected(telemetry({ move: "STOP" }));
+  const move = page.$("move");
+  const said = () => `${move.textContent} | ${move.getAttribute("title")}`;
+  check(said() === "Stopped | Move: STOP", `stopped, as the simulator says it: ${said()}`);
+  for (const motion of MOTIONS) {
+    ws.serverMsg(telemetry({ move: motion.name }));
+    check(said() === `${motion.label} | Move: ${motion.name}`, `${motion.name}: ${said()}`);
+  }
+  for (const name of ["UNKNOWN", "MOVE_SOMERSAULT"]) {
+    ws.serverMsg(telemetry({ move: name }));
+    check(said() === `${name} | Move: ${name}`, `a name the panel does not know, as it came: ${said()}`);
+  }
+  // A new link starts from nothing, with no title of its own: the cell's
+  // caption is the value's title again.
+  page.fire(page.$("connect"), "click");
+  connectOpen(page);
+  check(said() === "— | null", `a new link: ${said()}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
 // The frames test/test_protocol checks writeTelemetry() against, each read as
@@ -802,7 +828,8 @@ test("telemetry: the page shows every frame in test/vectors/telemetry.json", () 
       check(phase.textContent === (frame.halt ? `Halted: ${frame.halt}` : frame.phase), `${name}: phase '${phase.textContent}'`);
       check(phase.dataset.tone === (frame.halt ? "warn" : ""), `${name}: phase tone '${phase.dataset.tone}'`);
     }
-    check(page.$("move").textContent === frame.move, `${name}: move ${page.$("move").textContent}`);
+    const words = found(({ STOP: "Stopped", MOVE_FORWARD: "Forward" } as Record<string, string>)[found(frame.move, "move")], `${name}: words for ${frame.move}`);
+    check(page.$("move").textContent === words && page.$("move").getAttribute("title") === `Move: ${frame.move}`, `${name}: move ${page.$("move").textContent}, ${page.$("move").getAttribute("title")}`);
     check(page.$("temp").textContent === `${found(frame.temperature, "temperature").toFixed(1)}°C`, `${name}: temperature ${page.$("temp").textContent}`);
     const fault = page.$("motorsFault");
     check(shield(fault) === (frame.motorsReady ? "hidden/yes" : "shown/no"), `${name}: shield warning ${shield(fault)}`);
@@ -1117,7 +1144,7 @@ test("a new link starts the scan and readouts from nothing; a link that went kee
   const all150 = Object.fromEntries(B.map((b) => [b.key, 150]));
   let ws = connectOpen(page);
   ws.serverMsg(telemetry({ ...all150, phase: "CRUISE", move: "MOVE_FORWARD", temperature: 41.5 }));
-  const live = "5 wedges | 150cm 150cm 150cm 150cm 150cm | AUTONOMOUS | MOVE_FORWARD | 41.5°C | CRUISE | auto true";
+  const live = "5 wedges | 150cm 150cm 150cm 150cm 150cm | AUTONOMOUS | Forward | 41.5°C | CRUISE | auto true";
   check(shown() === live, `live: ${shown()}`);
 
   // The link goes: what it last reported stays, for panel.css to dim.
@@ -1129,7 +1156,7 @@ test("a new link starts the scan and readouts from nothing; a link that went kee
   ws = connectOpen(page);
   check(page.doc.body.dataset.link === "up" && shown() === clear, `a new link, no frame yet: ${shown()}`);
   ws.serverMsg(telemetry({ mode: "MANUAL", distanceFront: 30 }));
-  check(/^5 wedges \| .* 30cm .* \| MANUAL \| STOP \|/.test(shown()), `its first frame: ${shown()}`);
+  check(/^5 wedges \| .* 30cm .* \| MANUAL \| Stopped \|/.test(shown()), `its first frame: ${shown()}`);
 
   // Replaced by Enter, the same.
   page.fire(page.$("host"), "keydown", { key: "Enter" });
@@ -5911,12 +5938,16 @@ test("program: a phone's Log shows with the first line, counts them, and opens o
   check(shut() === "false no" && /^Show/.test(title(toggle)), `shut again: ${shut()}`);
   const programCss = stylesheet("program.css");
   const base = cssRules(outside(programCss, "@"));
-  check(/display:\s*none;/.test(bodyOf(base, ".logToggle")), "Log a phone's alone");
+  check(/display:\s*none;/.test(bodyOf(base, ".programConsole .logToggle")), "Log a phone's alone");
+  // The scan's Log shares the class: a rule here for any Log hid it on
+  // every screen wider than a phone's, from F9 on.
+  const unscoped = cssRules(programCss).flatMap((r) => r.selector.split(/,\s*/)).filter((s) => /\.logToggle/.test(s) && !s.startsWith(".programConsole .logToggle"));
+  check(unscoped.length === 0, `every rule for Log in program.css the console's alone: ${unscoped}`);
   const logRule = bodyOf(base, ".programLog");
   check(/flex:\s*none;/.test(logRule) && /max-height:\s*calc\(5 \* var\(--t-sm\) \* 1\.6 \+ var\(--s-1\) \+ var\(--s-2\)\);/.test(logRule) && /overflow-y:\s*auto;/.test(logRule) && /background:\s*var\(--panel\);/.test(logRule),
     `wider, the log as tall as it needs up to five lines, on the console's ground: ${logRule}`);
   const phone = blockRules(programCss, "@media (max-width: 599.98px), (max-height: 520.98px) {") || [];
-  check(/display:\s*inline-flex;/.test(bodyOf(phone, ".logToggle:not([hidden])")), "a phone's Log, once there is a log");
+  check(/display:\s*inline-flex;/.test(bodyOf(phone, ".programConsole .logToggle:not([hidden])")), "a phone's Log, once there is a log");
   check(/display:\s*none;/.test(bodyOf(phone, '.programLog:not([data-open="yes"])')), "shut, the log takes no room");
   const open = bodyOf(phone, '.programLog[data-open="yes"]');
   check(/position:\s*absolute;/.test(open) && /bottom:\s*calc\(100% \+ 6px\);/.test(open) && /position:\s*relative;/.test(bodyOf(phone, ".programConsole")), `open, over the editor's foot, out of the flow: ${open}`);
@@ -5997,6 +6028,113 @@ test("the connect card: the verb alone and the address on a line of its own wher
   const hostRules = rules.filter((r) => /\.connectHost\b/.test(r.selector)).map((r) => r.body).join("");
   check(/overflow-wrap:\s*anywhere;/.test(own) && /-webkit-line-clamp:\s*2;/.test(shown) && !/white-space:\s*nowrap|text-overflow:\s*ellipsis/.test(hostRules), `wrapped, at most two lines, never cut with an ellipsis: ${hostRules}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+// A Stop with no link reached nothing, and the page looked as it did
+// before the press (the UI scout, PR 3: the rover exploring, its link
+// lost, Stop, and nothing changed). It stands down as ever, and the note
+// and the connect card say that it sent nothing, until a press of Connect
+// (Cancel too), a link that opens, or a switch of target. Never with an
+// open link, stale or not: the STOP went out on it.
+const STOP_UNSENT = "Stop sent nothing: no link to the rover.";
+function stopUnsent(page: Page) {
+  const line = page.$("connectStop");
+  const note = page.$("note");
+  return {
+    said: () => !line.hidden && line.textContent === STOP_UNSENT && note.textContent === STOP_UNSENT && note.title === STOP_UNSENT && note.dataset.tone === "bad",
+    gone: () => line.hidden && note.textContent !== STOP_UNSENT,
+    now: () => `${line.hidden ? "hidden" : line.textContent} | ${note.textContent}`,
+  };
+}
+
+test("Stop with no link: it stands down as ever, and the note and the connect card say it sent nothing, until a Connect, a link or a switch", () => {
+  const page = loadPage();
+  const card = up(page.$("connectGo"));
+  const unsent = stopUnsent(page);
+  check(all(card).includes(page.$("connectStop")) && unsent.gone(), `on the connect card, unsaid at first: ${unsent.now()}`);
+
+  // Never connected: a held rotate button let go, and both say it.
+  press(page, page.$("cw"), 1);
+  check(page.$("cw").dataset.held !== undefined, "held, with no link");
+  page.fire(page.$("stop"), "click");
+  check(page.$("cw").dataset.held === undefined, "let go, as ever");
+  check(unsent.said(), `never connected: ${unsent.now()}`);
+  lift(page, page.$("cw"), 1);
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `again: ${unsent.now()}`);
+
+  // A press of Connect clears it.
+  page.$("host").value = "10.0.0.7";
+  page.fire(page.$("connect"), "click");
+  check(unsent.gone() && page.$("note").textContent === "Connecting to ws://10.0.0.7:81", `Connect: ${unsent.now()}`);
+
+  // Connecting: said, nothing sent; Cancel clears it.
+  let ws = found(page.sockets[page.sockets.length - 1], "a socket");
+  page.fire(page.$("stop"), "click");
+  check(unsent.said() && count(ws) === 0, `connecting: ${unsent.now()} ${count(ws)}`);
+  page.fire(page.$("connect"), "click");
+  check(unsent.gone() && page.$("note").textContent === "Disconnected.", `Cancel: ${unsent.now()}`);
+
+  // Connecting again: the link that opens clears it, and sends nothing
+  // then: no STOP waits for a link.
+  page.fire(page.$("connect"), "click");
+  ws = found(page.sockets[page.sockets.length - 1], "a socket");
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `connecting: ${unsent.now()}`);
+  ws.serverOpen();
+  check(unsent.gone() && count(ws) === 0, `the link opens: ${unsent.now()} ${names(ws)}`);
+
+  // Open, live or stale: the STOP goes out, and nothing new is said.
+  ws.serverMsg(telemetry({ mode: "AUTONOMOUS" }));
+  page.fire(page.$("stop"), "click");
+  check(names(ws).join() === "STOP" && unsent.gone(), `live: ${names(ws)} ${unsent.now()}`);
+  page.clock.advance(page.evalIn("Link.STALE_MS") + 100);
+  check(page.doc.body.dataset.link === "stale", `stale: ${page.doc.body.dataset.link}`);
+  page.fire(page.$("stop"), "click");
+  check(names(ws).join() === "STOP,STOP" && unsent.gone(), `stale: ${names(ws)} ${unsent.now()}`);
+
+  // Lost: said; the card's Reconnect clears it.
+  ws.serverDrop();
+  const lostNote = page.$("note").textContent;
+  page.fire(page.$("stop"), "click");
+  check(unsent.said() && card.dataset.fit === "full" && page.$("connectGo").textContent === "Reconnect to 10.0.0.7", `lost: ${unsent.now()} ${page.$("connectGo").textContent}`);
+  page.fire(page.$("connectGo"), "click");
+  check(unsent.gone() && page.doc.body.dataset.link === "connecting", `the card's Reconnect: ${unsent.now()}`);
+
+  // Not reachable: said; a switch of target clears it, and the note is
+  // what it was before the press.
+  found(page.sockets[page.sockets.length - 1], "a socket").serverDrop();
+  const unreachable = page.$("note").textContent;
+  check(unreachable !== lostNote && /^Not reachable/.test(unreachable), unreachable);
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `not reachable: ${unsent.now()}`);
+  toSimulator(page);
+  check(unsent.gone() && page.$("note").textContent === unreachable && page.$("note").dataset.tone === "bad", `a switch of target: ${unsent.now()}`);
+
+  // On the simulator, Stop is the simulator's: the rover is not the
+  // target, so nothing is said of it.
+  page.fire(page.$("stop"), "click");
+  check(unsent.gone(), `the simulator target: ${unsent.now()}`);
+  toRover(page);
+  check(unsent.gone(), `back on the rover, until the next Stop: ${unsent.now()}`);
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `the rover target again: ${unsent.now()}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+// Amber, as the note gone bad is, and in every shape of the card: under
+// its title, and in a short view's compact row a line of its own across
+// the card under the buttons, where the scheme wish's line and the
+// address's take the rows over them; gone, as the wish is, only where
+// there is no room for a line (the popover's note still says it).
+test("Stop with no link: the card's line is amber, a line of its own in every shape of the card", () => {
+  const rules = cssRules(outside(panelCss(), "@container"));
+  const own = bodyOf(rules, ".stopUnsent");
+  check(/color:\s*var\(--warn\);/.test(own) && !/white-space:\s*nowrap|text-overflow/.test(own), `amber, wrapping: ${own}`);
+  const short = blockRules(panelCss(), "@container scan (max-height: 169.98px) {") || [];
+  check(/grid-area:\s*4 \/ 1 \/ auto \/ -1;/.test(bodyOf(short, ".connectCard .stopUnsent")), `a short card's line under its buttons, across the card: ${bodyOf(short, ".connectCard .stopUnsent")}`);
+  const noRoom = blockRules(panelCss(), "@container scan (max-height: 119.98px) {") || [];
+  check(/display:\s*none;/.test(bodyOf(noRoom, ".connectCard .stopUnsent")), "gone with the wish, where there is no room for a line");
 });
 
 /* --- the target: the Drive tab on the simulator ---------------------------- */

@@ -57,7 +57,7 @@ const AUDIT: [string, string[], number, string][] = [
   ["--ok", ["--case", "--panel", "--ok-soft over --panel", "--ok-soft over --case"], TEXT,
     "the log's done, a firmware update's, the Autonomous switch's knob on its tinted track while on"],
   ["--warn", ["--case", "--panel", "--glow over --panel", "--warn-soft over --case", "--warn-soft over --panel"], TEXT,
-    "the note gone bad, the phase, the stick's caption and the pivot stick's line saying why a press cannot drive, the link chip lost or stale or saying the rover's alert, on its tint in a cell, the fault's headline in the scan's card, the log"],
+    "the note gone bad, the phase, the stick's caption and the pivot stick's line saying why a press cannot drive, the link chip lost or stale or saying the rover's alert, on its tint in a cell, the fault's headline in the scan's card, the log, a Stop that sent nothing on the connect card (on the scan's glow in its compact row)"],
   ["--stop-ink", ["--panel", "--glow over --panel", "--stop-soft over --case"], TEXT,
     "a stall or a bump in the simulator, the scan legend's stop dashes"],
   ["--on-stop", ["--stop", "--stop-hi"], TEXT, "Stop"],

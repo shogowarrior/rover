@@ -2581,6 +2581,95 @@ reviewed on its own and nothing is lost on the way:
   change; under Normal a pivot press turns the line amber until it lifts,
   by touch or by a mouse let go over the page; "Press again" wins.
 
+*Small improvements, from a UI scout's report.*
+
+- **Log on every layout.** The scan's Log, at the readouts' far end, was
+  hidden on every screen wider than a phone's from F9 on: it shares its
+  class with the Program console's Log, which is a phone's alone, and
+  `program.css`'s `display: none` hit both. Those rules are now the
+  console's alone, and `rover.css` gives the scan's Log its own display, so
+  the log, its warnings' count and the graphs open on a laptop or a tablet
+  too. Measured in headless Chromium at 1280 x 800 and 1366 x 1024: Log
+  shows and opens the drawer, the graphs beside the lines, and nothing in
+  the top or the dock moves.
+- **A Stop that reaches nothing says so.** With the rover exploring and its
+  link lost, Stop changed nothing on the page, which read as a Stop that
+  worked. On the rover target with no open link (never connected,
+  connecting, lost or not reachable), Stop and Space stand down as ever,
+  and the link's note and a line of the connect card, in amber, say "Stop
+  sent nothing: no link to the rover.", until a press of Connect (Cancel
+  too), a link that opens, or a switch of target. Nothing new in the top;
+  nothing is sent later.
+- **The screen kept awake.** A phone locks its screen after 30 s untouched
+  and an iPad after 2 minutes, and a locked screen hides the page: that
+  stands down what the panel drives, ends a program and the checks, and on
+  iOS takes the link with it, so Stop is out of reach until the operator
+  unlocks and connects again. The page now holds a screen wake lock
+  (`wakelock.ts`) while the rover's link is being made, up or stale (the
+  checks and a firmware update need it, so that covers them), and while a
+  program or a preview runs, and asks again as the page shows while it
+  still wants one. A browser without the API, or one that refuses it
+  (headless Chromium refuses a page opened from disk), sleeps as it always
+  did, with no fault. It shows nothing.
+- **The Move readout in words.** The scan's Move said the rover's
+  `MOVE_DIAGONAL45` where the simulator's bar says "Diagonal
+  forward-right" for the same move (F3f asks the two to agree). It now
+  says the motion's label from `mecanum.ts`, and "Stopped" for STOP, as the
+  bar does, the rover's name in its title, which its log lines use; a name
+  the panel does not know (firmware newer than the page) shows as it came.
+  The bar's speed stays a share of full speed (25 % beside the slider's
+  64): the blocks take their speed in that unit (0 to 100 %), and the bar
+  is read most while a program previews, so it says the speed as the
+  program asked it.
+- **Full screen in Options.** On a phone on its side and on a tablet the
+  browser's bars take height the sticks and the view could have. Options
+  now has Screen, Full | Window, under the themes, the same segmented
+  control as every other switch, shown only where the browser offers full
+  screen (not iPhone Safari). It follows the browser, Escape included; a
+  request the browser refuses goes back to Window with no fault. Going in
+  or out resizes the window, which lets go of a held stick as any resize
+  does. Nothing new in the top.
+
+*Ideas, not built, for the owner to pick from.* The scout weighed these
+and they were left out of PR 3; say which, if any, to build.
+
+- **A haptic tick under the thumb.** A short buzz as a stick leaves its
+  dead zone and at each change of the move it asks for, three pulses when
+  a stick waits for a fresh press, one on Stop, none for a program's moves.
+  A thumb on glass cannot feel a sector change. Android only: iPads,
+  iPhones and desktops have no Vibration API, so it does nothing on the
+  owner's main devices.
+- **"Reconnect and stop".** After a Stop that sent nothing (above), for
+  10 s the one Connect would say "Reconnect and stop", and that press would
+  send one STOP as the link's first frame once it opens; Autonomous, a
+  drive press, Disconnect or a switch of target in between would drop the
+  "and stop", and an ordinary reconnect would send nothing. PR 3 built the
+  feedback alone: this touches the Link's open path, and is a second way
+  for a press to reach the rover later than it was made.
+
+*Weighed and turned down,* each for its reason:
+
+- **The browser's Gamepad API.** F4 deferred it unless the owner asks. It
+  is a fourth input path and a new way to lose control, needing its own
+  failsafe on `gamepaddisconnected`, and its polling stops while the page
+  is hidden. Not a small change.
+- **Reconnecting by itself, or connecting at load.** F6 says the panel does
+  not reconnect by itself. A retry loop would hit a rover rebooting through
+  an update or a trial boot, and a page the browser restores would join
+  silently.
+- **Escape as a second Stop key.** Escape already closes the popovers, the
+  File menu and the dialog: a press meant to close Options would knock an
+  exploring rover into manual. Space already stops.
+- **A panel-side obstacle brake** (refusing forward moves with the front
+  under 25 cm). It would refuse the operator's command silently, any limit
+  belongs in `Rover::drive()`, the one clamped path, with host tests, and
+  the sonar is not bench-verified. The fan already draws a wedge inside
+  25 cm in red.
+- **Hiding the pivot stick under Normal, or a press on it that switches to
+  Advanced.** F3h keeps both sticks on screen, the pivot stick off under
+  Normal, and a stick press that changes the scheme is an implicit change
+  where the owner asked for a menu or an explicit control.
+
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured
 steps and its hundreds of tested behaviours, for the same page. Typed

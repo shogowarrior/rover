@@ -518,6 +518,99 @@ function makeWebSocketClass(clock: Clock, sockets: FakeSocket[]) {
   };
 }
 
+/* --- the screen kept awake ------------------------------------------------- */
+
+// navigator.wakeLock, as a browser gives it, and what the page asked of it:
+// how many locks it requested and how many were released (by the page, or
+// by the browser as the page hid), and how many it holds now. "ok" grants
+// each request, as a page from this computer is granted one; "rejects"
+// refuses each, as headless Chromium refuses a page opened from disk. A
+// hidden page's request is refused, as a browser refuses it, and drop()
+// lets go of every lock, as a browser does when the page is hidden: each
+// says "release" to its listeners.
+type WakeLockMode = "ok" | "rejects" | "none";
+class FakeSentinel {
+  readonly type = "screen";
+  released = false;
+  readonly #listeners: Array<() => void> = [];
+  readonly #lock: FakeWakeLock;
+  constructor(lock: FakeWakeLock) { this.#lock = lock; }
+  addEventListener(type: string, fn: () => void): void { if (type === "release") this.#listeners.push(fn); }
+  release(): Promise<void> {
+    if (!this.released) {
+      this.released = true;
+      this.#lock.releases++;
+      this.#listeners.forEach((fn) => fn());
+    }
+    return Promise.resolve();
+  }
+}
+export class FakeWakeLock {
+  requests = 0;
+  releases = 0;
+  readonly #granted: FakeSentinel[] = [];
+  readonly #mode: WakeLockMode;
+  readonly #doc: Document_;
+  constructor(mode: WakeLockMode, doc: Document_) {
+    this.#mode = mode;
+    this.#doc = doc;
+  }
+  get held(): number { return this.#granted.filter((s) => !s.released).length; }
+  request(type: string): Promise<FakeSentinel> {
+    this.requests++;
+    if (this.#mode === "rejects" || this.#doc.hidden || type !== "screen") {
+      return Promise.reject(Object.assign(new Error("Wake Lock permission request denied"), { name: "NotAllowedError" }));
+    }
+    const sentinel = new FakeSentinel(this);
+    this.#granted.push(sentinel);
+    return Promise.resolve(sentinel);
+  }
+  drop(): void { this.#granted.forEach((s) => void s.release()); }
+}
+
+/* --- full screen ------------------------------------------------------------ */
+
+// The Fullscreen API, as a browser gives it on the document and its root,
+// and what the page asked of it. "ok" grants each request and each exit;
+// "rejects" refuses each request, as a browser refuses one that no press
+// started, or a frame that may not; "none" has no fullscreenEnabled, as
+// iPhone Safari has none. A grant or an exit sets fullscreenElement, then
+// fires fullscreenchange on the document, before its promise settles.
+// leave() is the browser's own way out (Escape).
+type FullscreenMode = "ok" | "rejects" | "none";
+export class FakeFullscreen {
+  requests = 0;
+  exits = 0;
+  readonly #doc: Document_ & { fullscreenElement?: Node_ | null };
+  readonly #mode: FullscreenMode;
+  constructor(mode: FullscreenMode, doc: Document_) {
+    this.#mode = mode;
+    this.#doc = doc;
+    if (mode === "none") return;
+    Object.assign(doc, { fullscreenEnabled: true, fullscreenElement: null, exitFullscreen: () => this.#exit() });
+    Object.assign(doc.documentElement, { requestFullscreen: () => this.#request() });
+  }
+  get full(): boolean { return Boolean(this.#doc.fullscreenElement); }
+  leave(): void { this.#set(null); }
+  #request(): Promise<void> {
+    this.requests++;
+    if (this.#mode === "rejects") return Promise.reject(new TypeError("Permissions check failed"));
+    this.#set(this.#doc.documentElement);
+    return Promise.resolve();
+  }
+  #exit(): Promise<void> {
+    this.exits++;
+    if (!this.full) return Promise.reject(new TypeError("Not in fullscreen mode"));
+    this.#set(null);
+    return Promise.resolve();
+  }
+  #set(element: Node_ | null): void {
+    if ((this.#doc.fullscreenElement ?? null) === element) return;
+    this.#doc.fullscreenElement = element;
+    dispatch(this.#doc, { type: "fullscreenchange", bubbles: false });
+  }
+}
+
 /* --- page ------------------------------------------------------------------- */
 
 // What a test fires bubbles, as most of a browser's events do, but for
@@ -541,7 +634,10 @@ const STAYS = new Set(["pointerenter", "pointerleave", "mouseenter", "mouseleave
 // "fails" (it failed to load) or "broken" (it loaded, but nothing the panel
 // calls on it is there), the last two learnt once the page's promises
 // settle: await flush(). served: the page's address, by default a file on
-// disk, as the operator opens the built page.
+// disk, as the operator opens the built page. wakeLock: navigator.wakeLock
+// "ok" or "rejects" (FakeWakeLock), or "none", as a browser without it.
+// fullscreen: the Fullscreen API "ok" or "rejects" (FakeFullscreen), or
+// "none", as a browser without it.
 export interface PageOptions {
   touch?: boolean;
   storage?: "ok" | "null" | "throws";
@@ -552,6 +648,8 @@ export interface PageOptions {
   looks?: string;
   blockly?: "loading" | "fails" | "broken";
   served?: string;
+  wakeLock?: WakeLockMode;
+  fullscreen?: FullscreenMode;
 }
 
 // A page, and what a test drives it by.
@@ -575,9 +673,14 @@ export interface Page {
   // page called the function it returned (pwa-register-stub.ts).
   readonly registered: RegisterSWOptions[];
   readonly updatesForced: number;
+  // navigator.wakeLock, and what the page asked of it (with "none" it
+  // counts nothing, the page having no way to ask).
+  readonly wakeLock: FakeWakeLock;
+  // The Fullscreen API, and what the page asked of it.
+  readonly fullscreen: FakeFullscreen;
 }
 
-export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading", served = "file:///home/operator/rover/extras/joystick/dist/index.html" }: PageOptions = {}): Page {
+export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading", served = "file:///home/operator/rover/extras/joystick/dist/index.html", wakeLock = "none", fullscreen = "none" }: PageOptions = {}): Page {
   const clock = makeClock();
   const sockets: FakeSocket[] = [];
 
@@ -636,6 +739,9 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     crypto: { getRandomValues: <T extends ArrayBufferView | null>(array: T) => webcrypto.getRandomValues(array as never) as T },
   };
   if (storage !== "throws") ctx.localStorage = localStorage;
+  const fakeWakeLock = new FakeWakeLock(wakeLock, doc);
+  ctx.navigator = wakeLock === "none" ? {} : { wakeLock: fakeWakeLock };
+  const fakeFullscreen = new FakeFullscreen(fullscreen, doc);
   const resizeCallbacks: Array<(entries: unknown[]) => void> = [];
   // nipplejs's one frame, by the name the tests' build gives it
   // (global-setup.ts): on every page, where requestAnimationFrame is only on
@@ -684,6 +790,8 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     resized: () => resizeCallbacks.forEach((fn) => fn([])),
     get registered() { return (ctx.__registered as RegisterSWOptions[] | undefined) ?? []; },
     get updatesForced() { return (ctx.__updatesForced as number | undefined) ?? 0; },
+    wakeLock: fakeWakeLock,
+    fullscreen: fakeFullscreen,
   };
   return page;
 }

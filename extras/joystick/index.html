@@ -234,6 +234,12 @@
               <h2 class="menuLabel" id="lookLabel">Theme</h2>
               <div class="segmented flavours" id="flavourChoice" role="group" aria-label="Dark or light"></div>
               <div class="looks" id="lookChoice" role="radiogroup" aria-labelledby="lookLabel"></div>
+              <!-- Full screen (fullscreen.ts): shown only where the browser
+                   offers it. -->
+              <div class="screenSetting" id="screenRow" hidden>
+                <span class="label" id="screenLabel">Screen</span>
+                <div class="segmented" id="screenChoice" role="group" aria-labelledby="screenLabel"></div>
+              </div>
               <h2 class="menuLabel" id="keysLabel">Keys</h2>
               <dl class="keys" id="keyList" aria-labelledby="keysLabel"></dl>
               <p class="keysNote">Stop and Autonomous work on both tabs; the rest on the Drive tab.</p>
@@ -326,6 +332,9 @@
              in the address (app.ts). -->
         <div class="connectCard" role="group" aria-labelledby="connectTitle" data-fit="full">
           <p class="connectTitle" id="connectTitle">Not connected</p>
+          <!-- After a Stop with no link on the rover target, that it sent
+               nothing, in amber (app.ts). -->
+          <p class="stopUnsent" id="connectStop" role="status" hidden></p>
           <p class="connectHost" id="connectHost"></p>
           <!-- A scheme pressed meanwhile, in words (scheme.ts): sent once
                the rover connects. -->
