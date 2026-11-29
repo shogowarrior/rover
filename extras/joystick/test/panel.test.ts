@@ -762,10 +762,36 @@ test("phase readout: autonomous only, halt reason shown", () => {
   ws.serverMsg(telemetry({ mode: "MANUAL", move: "MOVE_FORWARD" }));
   check(page.$("phaseCell").hidden === true, "hidden in manual");
   check(page.$("auto").getAttribute("aria-pressed") === "false", "auto not pressed");
-  check(page.$("move").textContent === "MOVE_FORWARD", "move shown");
+  check(page.$("move").textContent === "Forward" && page.$("move").getAttribute("title") === "Move: MOVE_FORWARD", `move shown in words, the rover's name for it in its title: ${page.$("move").textContent}, ${page.$("move").getAttribute("title")}`);
   check(page.$("temp").textContent === "41.5°C", page.$("temp").textContent);
   ws.serverMsg(telemetry({ phase: "SWEEP" }));
   check(!page.$("phaseCell").hidden && page.$("phase").textContent === "SWEEP" && page.$("phase").dataset.tone === "", "back");
+});
+
+// The move in the words the simulator's bar and the blocks use: the rover's
+// MOVE_DIAGONAL45 read as code beside the simulator's "Diagonal
+// forward-right" for the same move (the UI scout, PR 3). Its title keeps
+// the rover's name, which its log lines use, and a name this panel does not
+// know (firmware newer than the page) shows as it came.
+test("telemetry: the Move readout says each move in words, the rover's name in its title", () => {
+  const { page, ws } = connected(telemetry({ move: "STOP" }));
+  const move = page.$("move");
+  const said = () => `${move.textContent} | ${move.getAttribute("title")}`;
+  check(said() === "Stopped | Move: STOP", `stopped, as the simulator says it: ${said()}`);
+  for (const motion of MOTIONS) {
+    ws.serverMsg(telemetry({ move: motion.name }));
+    check(said() === `${motion.label} | Move: ${motion.name}`, `${motion.name}: ${said()}`);
+  }
+  for (const name of ["UNKNOWN", "MOVE_SOMERSAULT"]) {
+    ws.serverMsg(telemetry({ move: name }));
+    check(said() === `${name} | Move: ${name}`, `a name the panel does not know, as it came: ${said()}`);
+  }
+  // A new link starts from nothing, with no title of its own: the cell's
+  // caption is the value's title again.
+  page.fire(page.$("connect"), "click");
+  connectOpen(page);
+  check(said() === "— | null", `a new link: ${said()}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
 // The frames test/test_protocol checks writeTelemetry() against, each read as
@@ -796,7 +822,8 @@ test("telemetry: the page shows every frame in test/vectors/telemetry.json", () 
       check(phase.textContent === (frame.halt ? `Halted: ${frame.halt}` : frame.phase), `${name}: phase '${phase.textContent}'`);
       check(phase.dataset.tone === (frame.halt ? "warn" : ""), `${name}: phase tone '${phase.dataset.tone}'`);
     }
-    check(page.$("move").textContent === frame.move, `${name}: move ${page.$("move").textContent}`);
+    const words = found(({ STOP: "Stopped", MOVE_FORWARD: "Forward" } as Record<string, string>)[found(frame.move, "move")], `${name}: words for ${frame.move}`);
+    check(page.$("move").textContent === words && page.$("move").getAttribute("title") === `Move: ${frame.move}`, `${name}: move ${page.$("move").textContent}, ${page.$("move").getAttribute("title")}`);
     check(page.$("temp").textContent === `${found(frame.temperature, "temperature").toFixed(1)}°C`, `${name}: temperature ${page.$("temp").textContent}`);
     const fault = page.$("motorsFault");
     check(shield(fault) === (frame.motorsReady ? "hidden/yes" : "shown/no"), `${name}: shield warning ${shield(fault)}`);
@@ -1110,7 +1137,7 @@ test("a new link starts the scan and readouts from nothing; a link that went kee
   const all150 = Object.fromEntries(B.map((b) => [b.key, 150]));
   let ws = connectOpen(page);
   ws.serverMsg(telemetry({ ...all150, phase: "CRUISE", move: "MOVE_FORWARD", temperature: 41.5 }));
-  const live = "5 wedges | 150cm 150cm 150cm 150cm 150cm | AUTONOMOUS | MOVE_FORWARD | 41.5°C | CRUISE | auto true";
+  const live = "5 wedges | 150cm 150cm 150cm 150cm 150cm | AUTONOMOUS | Forward | 41.5°C | CRUISE | auto true";
   check(shown() === live, `live: ${shown()}`);
 
   // The link goes: what it last reported stays, for panel.css to dim.
@@ -1122,7 +1149,7 @@ test("a new link starts the scan and readouts from nothing; a link that went kee
   ws = connectOpen(page);
   check(page.doc.body.dataset.link === "up" && shown() === clear, `a new link, no frame yet: ${shown()}`);
   ws.serverMsg(telemetry({ mode: "MANUAL", distanceFront: 30 }));
-  check(/^5 wedges \| .* 30cm .* \| MANUAL \| STOP \|/.test(shown()), `its first frame: ${shown()}`);
+  check(/^5 wedges \| .* 30cm .* \| MANUAL \| Stopped \|/.test(shown()), `its first frame: ${shown()}`);
 
   // Replaced by Enter, the same.
   page.fire(page.$("host"), "keydown", { key: "Enter" });

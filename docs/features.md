@@ -2519,6 +2519,16 @@ reviewed on its own and nothing is lost on the way:
   still wants one. A browser without the API, or one that refuses it
   (headless Chromium refuses a page opened from disk), sleeps as it always
   did, with no fault. It shows nothing.
+- **The Move readout in words.** The scan's Move said the rover's
+  `MOVE_DIAGONAL45` where the simulator's bar says "Diagonal
+  forward-right" for the same move (F3f asks the two to agree). It now
+  says the motion's label from `mecanum.ts`, and "Stopped" for STOP, as the
+  bar does, the rover's name in its title, which its log lines use; a name
+  the panel does not know (firmware newer than the page) shows as it came.
+  The bar's speed stays a share of full speed (25 % beside the slider's
+  64): the blocks take their speed in that unit (0 to 100 %), and the bar
+  is read most while a program previews, so it says the speed as the
+  program asked it.
 
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured

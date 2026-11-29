@@ -754,11 +754,15 @@ while the rover reports one, in that row in the legend's place, so that
 closed it never shrinks the fan, on one line at most 520 px wide with its
 caret beside its words (what to do behind that disclosure); the fan
 (`ScanView`), in whichever of its two shapes, wide or tall, draws it the
-larger; and the readouts on one line at its foot: the move, the chip's
-temperature, and the phase while the rover explores, or "Halted: boxed
-in" (or "sensor silent") in amber, its caption hidden, or while the rover
-runs its checks the one under way, captioned Check ("Check wheel FL": one
-wheel turning alone reads as a STOP); and Log, at the line's far end. The fan's bearing
+larger; and the readouts on one line at its foot: the move, in the words
+the simulator's bar and the blocks use ("Diagonal forward-right",
+"Stopped": `moveWords()` in `mecanum.ts`), the rover's name for it
+(`MOVE_DIAGONAL45`, as its log says it) in its title, and a name the panel
+does not know as it came; the chip's temperature; and the phase while the
+rover explores, or "Halted: boxed in" (or "sensor silent") in amber, its
+caption hidden, or while the rover runs its checks the one under way,
+captioned Check ("Check wheel FL": one wheel turning alone reads as
+Stopped); and Log, at the line's far end. The fan's bearing
 names and readings are never drawn under 12 px: where the fan is too small
 for its names they go, and the left and right readings move under the
 fan's ends; where it is smaller still those two go, and then the rest
