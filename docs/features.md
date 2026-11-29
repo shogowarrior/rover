@@ -2739,8 +2739,11 @@ a `github.io` page is refused even where the browser would let it try.
   Screen takes it as the app (the manifest's name, icon and standalone
   display), which opens only while the Mac serves it, with no copy kept.
   Options says so under "This panel", and that it cannot keep the screen
-  awake (the wake lock needs a secure context too). A page from a host the
-  rover refuses, or served over https, links nothing, as before.
+  awake (the wake lock needs a secure context too), so a screen that locks
+  drops the link: lengthen Auto-Lock while the rover explores. A page from
+  a host the rover refuses, or served over https, links nothing, as before.
+  Every 127 address is this computer's, a secure context, where the page
+  becomes the app that keeps its copy, as at `localhost`.
 - The panel's rule for hosts is a copy of the firmware's, so the two share
   their cases: `test/vectors/origins.json` holds every origin
   `test/test_protocol` checks `originAllowed()` against, and
@@ -2754,12 +2757,21 @@ whether Node may accept incoming connections: Allow). The Mac's name is in
 System Settings, General, Sharing, under Local hostname (say
 `Operator-MacBook-Air.local`). On the iPad, on the same WiFi: Safari,
 `http://<that name>:8767`, then Share, Add to Home Screen. The icon opens
-the panel as an app, full screen, while the Mac serves it; with the Mac
-asleep or the server stopped, it says it cannot connect. The address the
-server prints by number works too, but the router may hand the Mac
-another one later, where the name stays. On the iPad the screen can lock
-while a program runs untouched, which hides the page and stops the
-program (as any hidden page does): set Auto-Lock longer for long programs.
+the panel as an app, without Safari's bars, while the Mac serves it; with
+the Mac asleep or the server stopped, it says it cannot connect. The
+address the server prints by number works too, but the router may hand
+the Mac another one later, where the name stays.
+
+**Watch for, on the iPad.** The page cannot keep the screen awake, so the
+iPad's Auto-Lock locks it while nobody touches it, which hides the page
+and, on iOS, drops the link. A running program stops then, as on any
+hidden page; a rover exploring on its own goes on exploring, and Stop
+needs the iPad unlocked and the link made again first. Set Auto-Lock
+longer (Settings, Display & Brightness) while the rover explores or a
+program runs. And update the rover's firmware from the Mac's own copy
+(opened from disk or `localhost`), not from the iPad: the page comes over
+plain http from a name anything on the WiFi could answer, so a page of
+someone else's could take the OTA password typed into Options, Firmware.
 
 ## Menu or explicit: every control
 

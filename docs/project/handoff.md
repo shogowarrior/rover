@@ -583,14 +583,18 @@ once it is pasted there again.
   `extras/joystick` (allow Node's incoming connections once), then on the
   iPad Safari, `http://<the Mac's Local hostname>:8767` (System Settings,
   General, Sharing), Share, Add to Home Screen; the icon opens the panel
-  full screen and connects to the rover while the Mac serves it, and
-  Options, Firmware, says it opens only while served (features.md, F12).
+  without Safari's bars and connects to the rover while the Mac serves it,
+  and Options, Firmware, says it opens only while served; lengthen
+  Auto-Lock while the rover explores, and update firmware from the Mac,
+  not the iPad (features.md, F12, "Watch for, on the iPad").
 - F11's stick check for the owner, which needs real fingers: on iOS
   Safari and Android Chrome, drive with two thumbs, let a system gesture
   cancel a held thumb, turn the phone under a held stick, and press the
   box's corners; by mouse, drag out of the window, right- and ctrl-click
   the sticks; and pick a look in Options under a held stick (it drives
-  on). On a phone and an iPad: the screen stays awake while connected and
+  on). On a phone and an iPad, where the page can keep the screen awake
+  (from disk, from `localhost` or the try-it link; served over the
+  network, F12, it cannot): the screen stays awake while connected and
   sleeps once disconnected, Options, Screen, Full goes full screen and
   Escape or the browser's own control comes back (none on iPhone Safari,
   where Screen is hidden), and a slider, Blockly or the fan's aim drag

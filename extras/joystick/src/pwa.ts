@@ -22,17 +22,18 @@
  *     onNetwork fn() the page is served over the local network: it keeps no
  *               copy, and opens only while that computer serves it.
  *
- *   servedHere(location)       whether a page at location is served from
- *                              this computer, the one place it may become
- *                              the app that opens with nothing serving it.
+ *   servedHere(location)       whether a page at location is served over
+ *                              http from this computer (localhost, a 127
+ *                              address or [::1]), the one place it may
+ *                              become the app that opens with nothing
+ *                              serving it.
  *   servedOnNetwork(location)  whether it is served over http from another
  *                              host the rover lets in.
  */
 import { registerSW } from "virtual:pwa-register";
 
-const HOSTS = ["localhost", "127.0.0.1", "[::1]"];
-
 type Where = Pick<Location, "protocol" | "hostname">;
+type Octets = [number, number, number, number];
 
 interface AppOptions {
   onNewer: () => void;
@@ -40,29 +41,39 @@ interface AppOptions {
   onNetwork: () => void;
 }
 
-export function servedHere(at: Where): boolean {
-  return at.protocol === "http:" && HOSTS.includes(at.hostname);
+// A dotted quad's four numbers, as readIpv4() in src/Protocol.cpp reads
+// one: one to three digits each, none over 255. Null for anything else.
+function ipv4(host: string): Octets | null {
+  const octets = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)?.slice(1).map(Number);
+  return octets === undefined || octets.some((octet) => octet > 255) ? null : (octets as Octets);
 }
 
-// The hosts the rover lets a page in from besides this computer's, as
-// protocol::originAllowed() in src/Protocol.cpp has them: a name with no
-// dot, a name ending ".local", or a private IPv4 address (127, 10,
-// 172.16-31, 192.168, 169.254), the host under 64 characters, an IPv6
-// literal only as [::1]. test/vectors/origins.json holds the cases both are
-// checked against. A page from any other host could not drive the rover,
-// so it never becomes the app.
-function roverLetsIn(host: string): boolean {
+// Every 127 address is this computer's, and a secure context, as localhost
+// and [::1] are.
+export function servedHere(at: Where): boolean {
+  return at.protocol === "http:" && (at.hostname === "localhost" || at.hostname === "[::1]" || ipv4(at.hostname)?.[0] === 127);
+}
+
+// The rest of the hosts the rover lets a page in from, as
+// protocol::originAllowed() in src/Protocol.cpp has them, under 64
+// characters: a name with no dot, a name ending ".local", or a private IPv4
+// address (10, 172.16-31, 192.168, 169.254). Its others (localhost, [::1],
+// 127) are servedHere()'s, checked first, and it takes no other IPv6
+// literal. test/vectors/origins.json holds the cases both are checked
+// against. A page from any other host could not drive the rover, so it
+// never becomes the app.
+function onTheNetwork(host: string): boolean {
   if (host === "" || host.length >= 64 || host.startsWith("[")) return false;
   if (!host.includes(".")) return true;
   if (host.length > ".local".length && host.endsWith(".local")) return true;
-  const octets = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)?.slice(1).map(Number);
-  if (octets === undefined || octets.some((octet) => octet > 255)) return false;
-  const [a, b] = octets as [number, number];
-  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  const octets = ipv4(host);
+  if (octets === null) return false;
+  const [a, b] = octets;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
 
 export function servedOnNetwork(at: Where): boolean {
-  return at.protocol === "http:" && !servedHere(at) && roverLetsIn(at.hostname);
+  return at.protocol === "http:" && !servedHere(at) && onTheNetwork(at.hostname);
 }
 
 // The manifest the browser installs from, and the icon Safari's Add to Dock

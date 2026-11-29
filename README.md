@@ -90,9 +90,19 @@ default install path, `~/.platformio/penv/bin/pio`.
    with nothing serving it. After an update, build it and
    serve it once more, then open the app: Options, Firmware, says when a
    newer build is ready, which runs once every window of the app has
-   closed. Only the computer serving it can install it: a browser installs
-   an app only from https or from itself, and a page served over https may
-   not open the rover's link. Or, from a terminal:
+   closed. Only the computer serving it can install it this way: a browser
+   installs an app only from https or from itself, and a page served over
+   https may not open the rover's link (so GitHub Pages cannot serve it).
+   For an iPad, the Mac serves it on the WiFi instead: `npm run serve:lan`
+   (allow Node's incoming connections when macOS asks), then on the iPad
+   Safari opens `http://<the Mac's Local hostname>:8767` (System Settings,
+   General, Sharing) and Share, Add to Home Screen puts it there as an app.
+   That one keeps no copy, so it opens only while the Mac serves it, and it
+   cannot keep the screen awake: a screen that locks drops the link, so
+   lengthen the iPad's Auto-Lock while the rover explores or a program
+   runs. Update the rover's firmware from the Mac's own copy, not from the
+   iPad: anything on the WiFi could answer the Mac's name with a page of
+   its own. Or, from a terminal:
    ```
    pip install websockets
    python3 client/drive.py                   # or --host rover.local

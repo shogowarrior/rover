@@ -28,7 +28,8 @@ const registration = (page: Page) => {
 // only a build can resolve.
 test("servedHere: a page served over http from this computer, and nowhere else", () => {
   const servedHere: (at: URL) => boolean = loadPage().evalIn("servedHere");
-  for (const at of ["http://localhost:8767/", "http://127.0.0.1:8767/", "http://[::1]:8767/"]) assert.ok(servedHere(new URL(at)), at);
+  // Every 127 address is this computer's, and a secure context.
+  for (const at of ["http://localhost:8767/", "http://127.0.0.1:8767/", "http://127.0.0.2:8767/", "http://[::1]:8767/"]) assert.ok(servedHere(new URL(at)), at);
   for (const at of ["file:///home/operator/rover/extras/joystick/dist/index.html", "https://claude.ai/artifact/x", "http://192.168.0.20:8767/", "https://localhost:8767/", "http://rover.local:8767/"]) {
     assert.ok(!servedHere(new URL(at)), at);
   }
@@ -36,10 +37,10 @@ test("servedHere: a page served over http from this computer, and nowhere else",
 
 test("servedOnNetwork: a page served over http from another host on the local network, and nowhere else", () => {
   const servedOnNetwork: (at: URL) => boolean = loadPage().evalIn("servedOnNetwork");
-  for (const at of [ON_NETWORK, "http://My-Mac.Local:8767/", "http://192.168.0.20:8767/", "http://10.0.0.5/", "http://172.20.1.2/", "http://169.254.3.4/", "http://macbook:8767/", "http://127.0.0.2/"]) {
+  for (const at of [ON_NETWORK, "http://My-Mac.Local:8767/", "http://192.168.0.20:8767/", "http://10.0.0.5/", "http://172.20.1.2/", "http://169.254.3.4/", "http://macbook:8767/"]) {
     assert.ok(servedOnNetwork(new URL(at)), at);
   }
-  for (const at of ["http://localhost:8767/", "http://127.0.0.1:8767/", "http://[::1]:8767/", "https://my-mac.local:8767/", "https://192.168.0.20/", "file:///home/operator/rover/extras/joystick/dist/index.html", "https://claude.ai/artifact/x", "http://example.com/", "http://8.8.8.8/", "http://[fe80::1]/"]) {
+  for (const at of ["http://localhost:8767/", "http://127.0.0.1:8767/", "http://127.0.0.2/", "http://[::1]:8767/", "https://my-mac.local:8767/", "https://192.168.0.20/", "file:///home/operator/rover/extras/joystick/dist/index.html", "https://claude.ai/artifact/x", "http://example.com/", "http://8.8.8.8/", "http://[fe80::1]/"]) {
     assert.ok(!servedOnNetwork(new URL(at)), at);
   }
 });
@@ -49,7 +50,7 @@ test("servedOnNetwork: a page served over http from another host on the local ne
 // read from each origin as protocol::originAllowed() reads it, so that the
 // cases a browser would never hand the page (it writes every address in
 // full) are held to the firmware's answer too.
-test("the page links the app only where the rover lets it in: the origins the firmware's tests check", () => {
+test("servedHere or servedOnNetwork holds only where the rover lets the page in: the origins the firmware's tests check", () => {
   const page = loadPage();
   const servedHere: (at: Where) => boolean = page.evalIn("servedHere");
   const servedOnNetwork: (at: Where) => boolean = page.evalIn("servedOnNetwork");
@@ -97,13 +98,15 @@ test("a page served to the local network links the manifest and icon at once, re
 });
 
 test("a page served from this computer registers the service worker at once, and links the manifest and icon once it is registered", () => {
-  const page = loadPage({ served: SERVED });
-  const options = registration(page);
-  assert.equal(options.immediate, true);
-  assert.deepEqual(links(page), [], "nothing linked before the worker is in");
-  options.onRegisteredSW?.("sw.js", undefined);
-  assert.deepEqual(links(page), ["manifest manifest.webmanifest", "apple-touch-icon apple-touch-icon-180x180.png"]);
-  assert.equal(page.$("panelServed").hidden, true, "it keeps its copy: nothing said of the network");
+  for (const served of [SERVED, "http://127.0.0.2:8767/"]) {
+    const page = loadPage({ served });
+    const options = registration(page);
+    assert.equal(options.immediate, true, served);
+    assert.deepEqual(links(page), [], `${served}: nothing linked before the worker is in`);
+    options.onRegisteredSW?.("sw.js", undefined);
+    assert.deepEqual(links(page), ["manifest manifest.webmanifest", "apple-touch-icon apple-touch-icon-180x180.png"], served);
+    assert.equal(page.$("panelServed").hidden, true, `${served}: it keeps its copy, so nothing is said of the network`);
+  }
 });
 
 // The plugin says a first install is ready to work offline: no newer build

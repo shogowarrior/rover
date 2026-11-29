@@ -39,6 +39,11 @@
     "http://0010.0.0.1",
     "http://10..0.1",
     "http://.local",
-    "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local:8767"
+    "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.local:8767",
+    "http://192.168.1.300",
+    "http://10.0.0.256",
+    "http://169.1.2.3",
+    "http://169.253.0.1",
+    "http://169.255.0.1"
   ]
 }

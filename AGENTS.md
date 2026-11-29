@@ -491,7 +491,7 @@ port apart from the dev server's so that the app's service worker never
 answers for it, and the browser installs it from there. An installed app
 must come from https or this computer, and a page served over https may not
 open the rover's `ws://` link, so only a page served over http from
-`localhost`, `127.0.0.1` or `[::1]` becomes one (`servedHere()` in
+`localhost`, a 127 address or `[::1]` becomes one (`servedHere()` in
 `pwa.ts`): there it registers the service worker (vite-plugin-pwa's
 `generateSW`, through its `registerSW`), then links the manifest and the
 icon Safari's Add to Dock takes (`apple-touch-icon`). `npm run serve:lan`
@@ -545,12 +545,15 @@ checks, aim, log and graphs in `rover.test.ts`, and the screen kept awake
 and full screen in `screen.test.ts`), and the runner and blocks (`program.test.ts`), the
 simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
 tokens and contrast (`looks.test.ts`), a firmware update with its MD5
-(`ota.test.ts`) and the app's registration (`pwa.test.ts`) on their own,
+(`ota.test.ts`) and the app's registration, and where the page links the
+manifest alone (`pwa.test.ts`, against `test/vectors/origins.json`), on
+their own,
 and `build.test.ts` builds the shipped page
 with the real `vite.config.ts` and checks what the build does to it (every
 script and style inside, nothing fetched, the order of the scripts the
 first paint needs, Blockly's icons beside it, the app's manifest, icons and
-worker). The test build puts `test/blockly-stub.ts` in Blockly's place,
+worker, and which names Vite's preview answers when it serves the build to
+the local network). The test build puts `test/blockly-stub.ts` in Blockly's place,
 which never loads (or fails to, `loadPage({ blockly: "fails" })`), and
 `test/pwa-register-stub.ts` in the plugin's `registerSW`, which keeps
 what each call asked for (`page.registered`; `loadPage({ served })` sets the
