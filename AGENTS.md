@@ -371,8 +371,9 @@ each servo step's settle is mostly a fixed 60 ms (`sweepStepDeg` in
 degrees, one more point past each flank (`cornerDeg`, never past
 `SONAR_AIM_MAX_DEG`), beside the front corners, where a chair leg is out of
 the flank's cone and the corner drives into it: on every sweep but the one
-after a cruise, since driving straight on brings nothing to a front corner
-that the sweep before did not see in the path, and a corner reading counts
+after a cruise, since driving straight on, what reaches a front corner was
+ahead, where the sweep before and the cruise's weave look (looking after
+cruises too stopped no more bumps in the room simulator), and a corner reading counts
 only on the sweep that measured it. Telemetry never reports the corners.
 Manual mode's sweep keeps to the five bearings. It cruises only when nothing *in the rover's path* is within
 `EXPLORE_GO_CM` (40 cm), read at every point but the two flank bearings (as

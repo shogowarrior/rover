@@ -304,6 +304,7 @@ class Explorer {
   bool readyToPing(uint32_t now) const;
   float ping(uint32_t now);
   void record(int point, float rawCm);
+  uint32_t settleLeft(uint32_t now) const;
   // The sweep's points, left to right: each bearing, and sweepParts - 1 more
   // in each gap between two of them.
   // With corner looks, point 0 and lastPoint() are the corners.

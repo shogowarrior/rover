@@ -2857,6 +2857,9 @@ the rover's centre as it was.
   its last whole reading.
 - Manual mode, taking over an exploring sweep aimed at a corner, still
   waits out that aim's settle before its first reading.
+- And a settle's stamp left behind by a look held for weeks reads as
+  passed: compared as signed, one over 24.8 days old read as the future,
+  and a new aim after it kept the sonar deaf as long again.
 - Unchanged: the motors (every speed, duration and move), telemetry's five
   distances, the panel, manual mode's Sweep (the five bearings, no corner
   looks), the checks, and every failsafe.

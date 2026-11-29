@@ -520,8 +520,8 @@ void Explorer::aim(uint32_t now, int angleDeg) {
   // Sent on before an earlier aim settled, the servo is somewhere on its
   // way there: never wait less than that aim asked (survey() moves an
   // exploring sweep's first aim, which came from anywhere, a point on).
-  const uint32_t readyAt = now + params.servoBaseMs + static_cast<uint32_t>(params.servoMsPerDeg * travel);
-  if (timing::reached(now, sonar.readyAt) || timing::reached(readyAt, sonar.readyAt)) sonar.readyAt = readyAt;
+  const uint32_t settle = params.servoBaseMs + static_cast<uint32_t>(params.servoMsPerDeg * travel);
+  if (settleLeft(now) < settle) sonar.readyAt = now + settle;
   sonar.lookDeg = angleDeg;
 }
 
@@ -538,8 +538,18 @@ void Explorer::lookAt(uint32_t now, int angleDeg) {
   if (bearingAt(angleDeg, bearing)) record(pointOf(bearing), raw);
 }
 
+// How long the servo still needs to settle. A stamp more than one
+// worst-case settle ahead is no pending settle but an old one, which a
+// held look can leave for weeks: compared as signed, one over 24.8 days old
+// read as the future and kept the sonar deaf as long again.
+uint32_t Explorer::settleLeft(uint32_t now) const {
+  const uint32_t worst = params.servoBaseMs + static_cast<uint32_t>(params.servoMsPerDeg * hardware::SERVO_MAX_DEG);
+  const uint32_t left = sonar.readyAt - now;
+  return left <= worst ? left : 0;
+}
+
 bool Explorer::readyToPing(uint32_t now) const {
-  if (!reached(now, sonar.readyAt)) return false;
+  if (settleLeft(now) > 0) return false;
   return !sonar.hasPinged || elapsed(now, sonar.lastPingAt, params.pingIntervalMs);
 }
 

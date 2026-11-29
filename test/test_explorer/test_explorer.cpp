@@ -431,8 +431,8 @@ std::vector<int> pingsBetween(const Harness& h, uint32_t fromMs, uint32_t toMs) 
   return angles;
 }
 
-// Driving straight on brings nothing to a front corner that the sweep before
-// did not see in the path, so the sweep after a cruise measures the nine
+// Driving straight on, what reaches a front corner was ahead, where the
+// sweep before and the weave looked, so the sweep after a cruise measures the nine
 // points alone, and its log line has no corner readings. After any other
 // motion (here the wander a capped cruise ends with) the corners are looked
 // at again.
@@ -1682,6 +1682,19 @@ void test_aim_points_the_sonar_where_asked(void) {
 
 // A new aim turns the servo at once and waits for it to settle: no ping at
 // the old angle after the change, and none before the servo could get there.
+// A look held for weeks leaves its settle's stamp far behind: past 24.8
+// days a signed comparison read it as the future, and a new aim then left
+// the sonar deaf for as long again.
+void test_a_look_held_for_weeks_still_pings_after_a_new_aim(void) {
+  Harness h;
+  survey(h, 2000, Explorer::SONAR_FRONT, 0);
+  h.now += 0x80000000u + 1000u;
+  const int before = h.scanner.pings;
+  survey(h, 5000, Explorer::SONAR_AIM, 30);
+  TEST_ASSERT_TRUE(h.scanner.pings > before);
+  TEST_ASSERT_EQUAL_INT(servoFor(30), h.scanner.pingAngles.back());
+}
+
 void test_a_new_aim_moves_the_sonar_before_its_next_ping(void) {
   Harness h;
   sweptOnce(h);
@@ -1936,6 +1949,7 @@ int main(int, char**) {
   RUN_TEST(test_every_mode_sweeps_once_before_it_holds);
   RUN_TEST(test_front_holds_the_sonar_straight_ahead);
   RUN_TEST(test_aim_points_the_sonar_where_asked);
+  RUN_TEST(test_a_look_held_for_weeks_still_pings_after_a_new_aim);
   RUN_TEST(test_a_new_aim_moves_the_sonar_before_its_next_ping);
   RUN_TEST(test_a_look_along_a_bearing_keeps_its_reading_live);
   RUN_TEST(test_sweep_after_a_look_measures_every_bearing_again);
