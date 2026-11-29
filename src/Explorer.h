@@ -26,6 +26,10 @@ struct ExploreParams {
   float minTurnClearCm = 8;      // closer than this at any point ahead: back off before rotating
   float halfWidthCm = 8;         // half the 160 mm chassis
   float pathMarginCm = 4;        // clearance kept each side of the rover's path
+  // Beside a front corner the rover passes a post within a few cm of
+  // driving, so no drift in its heading needs room: a post there blocks the
+  // path only this near the side. A corridor's mouth passes the corners too.
+  float cornerMarginCm = 2;
   float sideMarginCm = 4;        // a flank within halfWidth + this: veer away
   float rotateClearanceCm = 16;  // rotating in place swings the corners ~15 cm out
 
@@ -46,6 +50,17 @@ struct ExploreParams {
   // servoBaseMs, so nine points take about 40% longer than five. Manual
   // mode's sweep keeps to the five bearings, the ones telemetry reports.
   int sweepStepDeg = 18;
+  // Exploring's sweep also looks this far round at each end, past the flank
+  // bearings, beside the front corners: a chair leg there is more than 78
+  // degrees off the sensor, out of the flank's cone, and the front corner
+  // drives into it. A turn, a sidestep or a backoff can bring one there
+  // unseen, so every sweep looks but the one after a cruise: driving straight
+  // on brings nothing to a front corner that the sweep before did not see
+  // in the path. Two more servo settles a sweep, each short (the corner is
+  // next to the flank). At most tuning::SONAR_AIM_MAX_DEG, clear of the
+  // servo's end stops; no more than sweepOuterDeg means none. Telemetry
+  // never reports them: the five bearings stay the clients'.
+  int cornerDeg = 80;
   // servo degrees = 90 + servoDegPerBearing x angle. -1 means servo 20
   // points left and 160 right, as the scanner is mounted today. If a hand at
   // the rover's left moves "distanceRight" on the panel, make this +1.
@@ -107,7 +122,8 @@ class Explorer {
   // Tuning.h or ExploreParams, because it sizes the scan's arrays below and
   // is no setting: sweepStepDeg is the one to tune.
   static constexpr int MAX_SWEEP_PARTS = 3;
-  static constexpr int MAX_SWEEP_POINTS = (BEARING_COUNT - 1) * MAX_SWEEP_PARTS + 1;
+  // The points between the flank bearings, and a corner look at each end.
+  static constexpr int MAX_SWEEP_POINTS = (BEARING_COUNT - 1) * MAX_SWEEP_PARTS + 1 + 2;
 
   // What the explorer wants the wheels to do. Nothing when !requested.
   struct Motion {
@@ -166,6 +182,11 @@ class Explorer {
  private:
   enum TurnStage { ROTATING, SETTLING, LOOKING };
 
+  // Which points a sweep measures: manual mode's five bearings; exploring's
+  // points between the flank bearings, after a cruise; or those and the
+  // corner looks, after any other motion (cornerDeg says why).
+  enum SweepPoints { BEARINGS, PATH, WITH_CORNERS };
+
   // Where the servo points and when the sonar may next ping. Describes the
   // hardware, so it survives reset().
   struct Sonar {
@@ -185,6 +206,11 @@ class Explorer {
     int point = 0;             // the one the servo is aimed at
     bool leftToRight = false;  // flipped before every sweep
     bool heardEcho = false;    // anything at all, this sweep
+    SweepPoints points = WITH_CORNERS;  // what this sweep measures
+    // The corner looks were measured by the last whole sweep, so they say
+    // where the rover is now. A corner reading from before a cruise is
+    // never read again.
+    bool cornersFresh = false;
   };
 
   // A sidestep awaiting its check by the next sweep.
@@ -247,7 +273,7 @@ class Explorer {
   };
 
   // Phase transitions. Each returns the motion that goes with entering it.
-  Motion startSweep(uint32_t now);
+  Motion startSweep(uint32_t now, SweepPoints points = WITH_CORNERS);
   Motion decide(uint32_t now);
   Motion startCruise(uint32_t now);
   // `direction` is +1 (left, counter-clockwise) or -1 (right), never 0.
@@ -279,12 +305,17 @@ class Explorer {
   void record(int point, float rawCm);
   // The sweep's points, left to right: each bearing, and sweepParts - 1 more
   // in each gap between two of them.
-  int pointOf(Bearing bearing) const { return bearing * sweepParts; }
-  int lastPoint() const { return pointOf(RIGHT); }
+  // With corner looks, point 0 and lastPoint() are the corners.
+  int pointOf(Bearing bearing) const { return corners + bearing * sweepParts; }
+  int lastPoint() const { return pointOf(RIGHT) + corners; }
+  bool isCorner(int point) const { return corners && (point == 0 || point == lastPoint()); }
+  bool onBearing(int point) const;
   int pointAngle(int point) const;
-  // The point a sweep measures after `point`, or -1 once it is done: the next
-  // one, or with `everyPoint` false the next bearing.
-  int nextSweepPoint(int point, bool everyPoint) const;
+  // The first and last points a sweep measures, and the point it measures
+  // after `point`, or -1 once it is done.
+  int firstSweepPoint(SweepPoints points) const;
+  int lastSweepPoint(SweepPoints points) const;
+  int nextSweepPoint(int point) const;
   // The sweep bearing at `angleDeg`, if one is: false between them.
   bool bearingAt(int angleDeg, Bearing& bearing) const;
   void logSweep(uint32_t now);
@@ -295,6 +326,17 @@ class Explorer {
   bool opensToward(int point) const { return pathBlocker(params.goCm, pointAngle(point)) < 0; }
   int nearestAheadPoint() const;
   float lateralCm(Bearing bearing) const;
+  // Each side's corner look (+1 left, -1 right), and how it reads: nearer
+  // the rover's side than what the flank bearing sees there, it is a post
+  // (a chair leg) by the corner rather than the wall the flank sees too.
+  // Only a fresh corner reading counts (Scan::cornersFresh).
+  int cornerPoint(int side) const { return side > 0 ? 0 : lastPoint(); }
+  bool cornerHeard(int side) const;
+  bool cornerIsPost(int side) const;
+  float pointLateralCm(int point) const;
+  // The nearest thing beside the rover on that side, sideways: the flank,
+  // or a fresh corner look nearer than it.
+  float sideLateralCm(int side) const;
   bool roomToRotate() const;
   int commitTurnDirection();
   int chooseTurnDirection();
@@ -310,6 +352,8 @@ class Explorer {
   EventLog& log;
   const ExploreParams params;
   const int sweepParts;  // each gap between bearings, in exploring's sweep (sweepStepDeg)
+  const int cornerAngle;  // cornerDeg, clamped to the servo's safe reach
+  const int corners;      // 1 with corner looks, else 0
 
   Phase currentPhase = SWEEP;
   uint32_t phaseUntil = 0;

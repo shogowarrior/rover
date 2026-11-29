@@ -33,8 +33,18 @@ const int FRONT_LEFT_DEG = 55;
 const int FRONT_DEG = 90;
 const int FRONT_RIGHT_DEG = 125;
 const int RIGHT_DEG = 160;
+// Exploring's corner looks, +-80 degrees, beside the front corners.
+const int LEFT_CORNER_DEG = 10;
+const int RIGHT_CORNER_DEG = 170;
 
 bool isRotation(MoveCode move) { return move == ROTATE_CLOCKWISE || move == ROTATE_COUNTERCLOCKWISE; }
+
+bool pingedAt(const std::vector<int>& angles, int servo) {
+  for (int angle : angles) {
+    if (angle == servo) return true;
+  }
+  return false;
+}
 
 // Steps the explorer the way Rover does: every 5 ms, applying each requested
 // motion as a deadline, so `motorsIdle` goes true when the motion ends.
@@ -290,17 +300,19 @@ void assertFirstTurnBothWays(const float (&cm)[9], MoveCode turn, const char* wh
 // --- sweeping ----------------------------------------------------------------
 
 // Exploring sweeps a point every 17.5 degrees: the five bearings and one
-// between each two, at +-18 and +-53 degrees (servo 72, 108, 37, 143).
+// between each two, at +-18 and +-53 degrees (servo 72, 108, 37, 143), and
+// at each end a corner look at +-80 (servo 10 and 170).
 void test_first_sweep_measures_every_point_before_moving(void) {
   Harness h;
   h.run(3000);
-  const int expected[9] = {LEFT_DEG, 37, FRONT_LEFT_DEG, 72, FRONT_DEG, 108, FRONT_RIGHT_DEG, 143, RIGHT_DEG};
-  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 9);
-  for (int i = 0; i < 9; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
+  const int expected[11] = {LEFT_CORNER_DEG, LEFT_DEG, 37, FRONT_LEFT_DEG, 72, FRONT_DEG,
+                            108, FRONT_RIGHT_DEG, 143, RIGHT_DEG, RIGHT_CORNER_DEG};
+  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 11);
+  for (int i = 0; i < 11; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
   TEST_ASSERT_TRUE(h.explorer.hasScan());
 
-  // Nothing but STOP is requested before the ninth reading.
-  const uint32_t lastPing = h.scanner.pingTimes[8];
+  // Nothing but STOP is requested before the eleventh reading.
+  const uint32_t lastPing = h.scanner.pingTimes[10];
   for (size_t i = 0; i < h.motions.size(); i++) {
     if (h.motionTimes[i] < lastPing) TEST_ASSERT_EQUAL_INT(STOP, h.motions[i].move);
   }
@@ -347,38 +359,193 @@ void test_pings_are_spaced_for_the_echo_to_die_away(void) {
 
 // Rays 35 degrees apart cost 150 ms each (a 35-degree swing); 17.5 apart,
 // about 105 (mostly servoBaseMs), so nine points take under half as long
-// again as five. And however fine sweepStepDeg asks, MAX_SWEEP_PARTS holds
-// a sweep to thirteen points and under 1.2 s.
+// again as five, each with its two corner looks. And however fine
+// sweepStepDeg asks, MAX_SWEEP_PARTS holds a sweep to fifteen points and
+// under 1.4 s.
 void test_finer_sweep_stays_short(void) {
   struct Sweep {
     int stepDeg;
     size_t points;
     uint32_t ms;  // from its first ping to its last
   };
-  Sweep sweeps[3] = {{35, 5, 0}, {ExploreParams().sweepStepDeg, 9, 0}, {1, Explorer::MAX_SWEEP_POINTS, 0}};
+  Sweep sweeps[3] = {{35, 7, 0}, {ExploreParams().sweepStepDeg, 11, 0}, {1, Explorer::MAX_SWEEP_POINTS, 0}};
   for (Sweep& sweep : sweeps) {
     ExploreParams params;
     params.sweepStepDeg = sweep.stepDeg;
     Harness h(params);
     TEST_ASSERT_TRUE(h.runUntil(3000, [&h] { return h.firstMotion() != STOP; }));
     TEST_ASSERT_EQUAL_UINT(sweep.points, h.scanner.pingAngles.size());
-    TEST_ASSERT_EQUAL_INT(RIGHT_DEG, h.scanner.pingAngles.back());
+    TEST_ASSERT_EQUAL_INT(RIGHT_CORNER_DEG, h.scanner.pingAngles.back());
     sweep.ms = h.scanner.pingTimes.back() - h.scanner.pingTimes.front();
   }
   TEST_ASSERT_TRUE(sweeps[1].ms * 2 < sweeps[0].ms * 3);
-  TEST_ASSERT_TRUE(sweeps[2].ms < 1200);
+  TEST_ASSERT_TRUE(sweeps[2].ms < 1400);
 }
 
 // Manual mode's sweep keeps to the five bearings, the only readings
-// telemetry reports. Taking over a sweep exploring left aimed between two
-// of them, it starts a sweep of its own, from the end.
+// telemetry reports: no corner looks. Taking over a sweep exploring left
+// aimed between two of them, it starts a sweep of its own, from the end.
 void test_manual_sweep_keeps_to_the_bearings(void) {
   Harness h;
-  h.runUntil(1000, [&h] { return h.scanner.pings == 1; });  // exploring pinged +70, aimed at +53
+  h.runUntil(1000, [&h] { return h.scanner.pings == 2; });  // exploring pinged +80 and +70, aimed at +53
   advance(h.now, 2000, 5, [&h](uint32_t now) { h.explorer.survey(now, Explorer::SONAR_SWEEP, 0); });
-  const int expected[7] = {LEFT_DEG, RIGHT_DEG, FRONT_RIGHT_DEG, FRONT_DEG, FRONT_LEFT_DEG, LEFT_DEG, LEFT_DEG};
-  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 7);
-  for (int i = 0; i < 7; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
+  const int expected[8] = {LEFT_CORNER_DEG, LEFT_DEG, RIGHT_DEG, FRONT_RIGHT_DEG, FRONT_DEG, FRONT_LEFT_DEG, LEFT_DEG, LEFT_DEG};
+  TEST_ASSERT_TRUE(h.scanner.pingAngles.size() >= 8);
+  for (int i = 0; i < 8; i++) TEST_ASSERT_EQUAL_INT(expected[i], h.scanner.pingAngles[i]);
+}
+
+// Taking over an exploring sweep that has only aimed at its first corner,
+// manual mode goes on from the flank bearing beside it, the same way.
+void test_manual_sweep_skips_the_corner_it_was_aimed_at(void) {
+  Harness h;
+  advance(h.now, 2000, 5, [&h](uint32_t now) { h.explorer.survey(now, Explorer::SONAR_SWEEP, 0); });
+  for (int angle : h.scanner.pingAngles) {
+    TEST_ASSERT_NOT_EQUAL(LEFT_CORNER_DEG, angle);
+    TEST_ASSERT_NOT_EQUAL(RIGHT_CORNER_DEG, angle);
+  }
+}
+
+// --- the corner looks ---------------------------------------------------------
+
+// Something `lateralCm` out to the side of the sensor, seen from the servo
+// angle `servoDeg`: what the sonar reads there.
+void atLateral(FakeScanner& scanner, int servoDeg, float lateralCm) {
+  scanner.range[servoDeg] = lateralCm / sinf(abs(servoDeg - FRONT_DEG) * kinematics::PI_F / 180.0f);
+}
+
+// The pings from just after `fromMs` to `toMs`, both on the harness's clock.
+std::vector<int> pingsBetween(const Harness& h, uint32_t fromMs, uint32_t toMs) {
+  std::vector<int> angles;
+  for (size_t i = 0; i < h.scanner.pingTimes.size(); i++) {
+    if (h.scanner.pingTimes[i] > fromMs && h.scanner.pingTimes[i] <= toMs) angles.push_back(h.scanner.pingAngles[i]);
+  }
+  return angles;
+}
+
+// Driving straight on brings nothing to a front corner that the sweep before
+// did not see in the path, so the sweep after a cruise measures the nine
+// points alone, and its log line has no corner readings. After any other
+// motion (here the wander a capped cruise ends with) the corners are looked
+// at again.
+void test_the_sweep_after_a_cruise_leaves_out_the_corners(void) {
+  Harness h;
+  h.closing(10.0f);
+  TEST_ASSERT_TRUE(h.runUntil(8000, [&h] { return h.rotationsBetweenCruises() >= 0; }));
+  const int cruiseEnd = h.indexOf(STOP, h.indexOf(MOVE_FORWARD));
+  const int wander = h.indexWhere(isRotation, cruiseEnd);
+  const int nextCruise = h.indexOf(MOVE_FORWARD, wander);
+  TEST_ASSERT_TRUE(cruiseEnd > 0 && wander > cruiseEnd && nextCruise > wander);
+
+  const std::vector<int> afterCruise = pingsBetween(h, h.motionTimes[cruiseEnd], h.motionTimes[wander]);
+  TEST_ASSERT_EQUAL_UINT(9, afterCruise.size());
+  TEST_ASSERT_FALSE(pingedAt(afterCruise, LEFT_CORNER_DEG) || pingedAt(afterCruise, RIGHT_CORNER_DEG));
+  TEST_ASSERT_TRUE(logged(h.log, "Sweep (cm): L "));
+
+  const std::vector<int> afterTurn = pingsBetween(h, h.motionTimes[wander], h.motionTimes[nextCruise]);
+  TEST_ASSERT_TRUE(pingedAt(afterTurn, LEFT_CORNER_DEG) && pingedAt(afterTurn, RIGHT_CORNER_DEG));
+}
+
+// cornerDeg is clamped to the servo's safe reach, and no more than
+// sweepOuterDeg turns the corner looks off: the bench's way out if the
+// sensor hears its own chassis there.
+void test_corner_looks_stay_in_the_servos_reach_and_can_be_turned_off(void) {
+  ExploreParams far;
+  far.cornerDeg = 95;
+  Harness wide(far);
+  wide.run(1500);
+  TEST_ASSERT_EQUAL_INT(LEFT_CORNER_DEG, wide.scanner.pingAngles.front());
+  for (int angle : wide.scanner.pingAngles) {
+    TEST_ASSERT_TRUE(angle >= LEFT_CORNER_DEG && angle <= RIGHT_CORNER_DEG);
+  }
+
+  ExploreParams off;
+  off.cornerDeg = off.sweepOuterDeg;
+  Harness h(off);
+  TEST_ASSERT_TRUE(h.runUntil(3000, [&h] { return h.firstMotion() != STOP; }));
+  TEST_ASSERT_EQUAL_UINT(9, h.scanner.pingAngles.size());
+  TEST_ASSERT_EQUAL_INT(LEFT_DEG, h.scanner.pingAngles.front());
+  TEST_ASSERT_EQUAL_INT(RIGHT_DEG, h.scanner.pingAngles.back());
+}
+
+// A chair leg beside a front corner, more than 78 degrees off the sensor, is
+// out of the flank's cone, and driving on put the corner into it. Within
+// cornerMarginCm of the side the corner look now blocks the path. Both
+// flanks too tight to rotate beside and to sidestep from, so the rover
+// turns, and says where it was blocked.
+void test_a_post_by_a_front_corner_blocks_the_path(void) {
+  for (int side = +1; side >= -1; side -= 2) {
+    Harness h;
+    atLateral(h.scanner, side > 0 ? LEFT_CORNER_DEG : RIGHT_CORNER_DEG, 9.0f);
+    atLateral(h.scanner, side > 0 ? RIGHT_DEG : LEFT_DEG, 14.0f);
+    h.run(3000);
+    TEST_ASSERT_TRUE(isRotation(h.firstMotion()));
+    TEST_ASSERT_TRUE(logged(h.log, side > 0 ? "the path is blocked at +80 deg" : "the path is blocked at -80 deg"));
+  }
+}
+
+// ...but one further out, which driving straight on passes, does not.
+void test_a_post_further_out_from_the_corner_does_not_block(void) {
+  Harness h;
+  atLateral(h.scanner, LEFT_CORNER_DEG, 11.0f);
+  atLateral(h.scanner, RIGHT_DEG, 14.0f);
+  h.run(3000);
+  TEST_ASSERT_EQUAL_INT(MOVE_FORWARD, h.firstMotion());
+}
+
+// A wall beside the rover reads as near sideways at the flank bearing as at
+// the corner: it runs along the rover's side, so the rover drives along it.
+// Only a post, nearer the side than what the flank sees, blocks.
+void test_a_wall_by_a_front_corner_is_driven_along(void) {
+  Harness h;
+  atLateral(h.scanner, LEFT_CORNER_DEG, 9.0f);
+  atLateral(h.scanner, LEFT_DEG, 9.0f);
+  atLateral(h.scanner, RIGHT_DEG, 18.0f);
+  h.run(3000);
+  TEST_ASSERT_EQUAL_INT(MOVE_FORWARD, h.firstMotion());
+}
+
+// A corner look says where the rover is only until it drives on: after a
+// cruise, a post the corner saw is beside the chassis or behind it. So the
+// sweep after the cruise, which leaves the corners out, never reads the old
+// one: here it would have made the wander a sidestep.
+void test_a_corner_look_from_before_a_cruise_is_never_read_again(void) {
+  Harness h;
+  atLateral(h.scanner, LEFT_CORNER_DEG, 14.0f);  // tight to rotate beside, not to drive past
+  h.closing(10.0f);
+  h.run(8000);
+  TEST_ASSERT_TRUE(h.rotationsBetweenCruises() > 0);
+  TEST_ASSERT_EQUAL_UINT(0, h.strafes().size());
+}
+
+// What the corner looks see is beside the rover, no opening a turn could
+// face, so it never chooses which way to turn: blocked ahead and the same
+// on both sides but one corner, the rover turns the same way as with that
+// corner on the other side.
+void test_the_corner_looks_never_choose_the_turn(void) {
+  MoveCode first[2];
+  for (int i = 0; i < 2; i++) {
+    Harness h;
+    h.scanner.setArc(64, 116, 30.0f);
+    atLateral(h.scanner, i == 0 ? RIGHT_CORNER_DEG : LEFT_CORNER_DEG, 20.0f);
+    h.run(3000);
+    first[i] = h.firstMotion();
+  }
+  TEST_ASSERT_TRUE(isRotation(first[0]));
+  TEST_ASSERT_EQUAL_INT(first[0], first[1]);
+}
+
+// ...nor closes a heading a turn could face: facing there, the rover's
+// corner is no longer by the post. Here the right opens nearer (-35) and the
+// left is more open on average; a post by the right corner leaves the
+// opening open, and one by the left corner (no nearer the side than 18 cm)
+// leaves the rover no room to strafe from it.
+void test_a_post_by_a_front_corner_closes_no_heading_a_turn_could_face(void) {
+  Harness h;
+  setPoints(h.scanner, {400, 400, 25, 30, 30, 30, 100, 100, 100});
+  atLateral(h.scanner, RIGHT_CORNER_DEG, 9.0f);
+  atLateral(h.scanner, LEFT_CORNER_DEG, 18.0f);
+  h.run(3000);
+  TEST_ASSERT_EQUAL_INT(ROTATE_CLOCKWISE, h.firstMotion());
 }
 
 // --- cruising ----------------------------------------------------------------
@@ -906,6 +1073,37 @@ void test_converging_on_a_wall_steps_away_from_it(void) {
   TEST_ASSERT_EQUAL_INT(MOVE_RIGHT, h.firstMotion());
 }
 
+// A post by a front corner makes that side as tight as a wall would, though
+// the flank hears nothing there: blocked ahead, the rover strafes away from
+// it, as from a near wall, rather than turn beside it.
+void test_a_post_by_a_front_corner_is_strafed_away_from(void) {
+  Harness h;
+  h.scanner.setArc(60, 120, 30.0f);
+  atLateral(h.scanner, RIGHT_CORNER_DEG, 12.0f);
+  h.run(3000);
+  TEST_ASSERT_EQUAL_INT(MOVE_LEFT, h.firstMotion());
+}
+
+// ...and the rover never strafes toward one that would leave it too little
+// room to rotate there.
+void test_no_sidestep_toward_a_post_by_a_front_corner(void) {
+  Harness h;
+  h.scanner.setArc(60, 120, 30.0f);
+  h.scanner.setArc(0, 30, 12.0f);                 // left wall ~11 cm to the side
+  atLateral(h.scanner, RIGHT_CORNER_DEG, 18.0f);  // the right flank open, a post by its corner
+  h.run(3000);
+  TEST_ASSERT_EQUAL_UINT(0, h.strafes().size());
+}
+
+// With the way ahead clear, a post near the side by a front corner is
+// stepped away from, as a converging wall is.
+void test_a_post_near_the_side_by_a_front_corner_is_stepped_away_from(void) {
+  Harness h;
+  atLateral(h.scanner, LEFT_CORNER_DEG, 11.0f);
+  h.run(3000);
+  TEST_ASSERT_EQUAL_INT(MOVE_RIGHT, h.firstMotion());
+}
+
 // Whether MOVE_LEFT carries the rover toward what the scanner calls left is
 // unverified wiring. If a sidestep brings the flank it left closer, the next
 // sidestep goes the other way instead of pinning the rover to the wall.
@@ -1190,7 +1388,7 @@ void test_backing_out_of_a_dead_end_stops_where_the_drive_began(void) {
   h.onMotion = [&](const Explorer::Motion& m) {
     if (m.move == MOVE_BACKWARD) h.recede(m);
   };
-  h.run(10000);
+  h.run(14000);  // a sweep after every step back, each with its corner looks
   assertReversedAllItDrove(h);
   assertMovesRunTheirCourse(h);
 }
@@ -1364,13 +1562,6 @@ std::vector<int> pingsFrom(const Harness& h, size_t from) {
   return std::vector<int>(h.scanner.pingAngles.begin() + static_cast<long>(from), h.scanner.pingAngles.end());
 }
 
-bool pingedAt(const std::vector<int>& angles, int servo) {
-  for (int angle : angles) {
-    if (angle == servo) return true;
-  }
-  return false;
-}
-
 // The one sweep every mode starts with, done; returns the pings so far.
 size_t sweptOnce(Harness& h) {
   survey(h, 2000, Explorer::SONAR_SWEEP, 0);
@@ -1515,21 +1706,23 @@ void test_pings_and_silent_pings_are_counted(void) {
 void test_each_decision_is_logged_with_what_it_rests_on(void) {
   Harness h;
   h.scanner.setArc(LEFT_DEG, LEFT_DEG, -1.0f);
-  h.run(1500);
-  TEST_ASSERT_TRUE(logged(h.log, "Sweep (cm): L - 200 FL 200 200 F 200 200 FR 200 200 R 200"));
+  h.run(2000);  // the first sweep, its corner looks and all
+  TEST_ASSERT_TRUE(logged(h.log, "Sweep (cm): 200 L - 200 FL 200 200 F 200 200 FR 200 200 R 200 200"));
   TEST_ASSERT_TRUE(logged(h.log, "Cruise: the path is clear"));
 }
 
-// The finest sweep (a step of 0 asks for it), every reading three digits:
-// still one whole line.
+// The finest sweep (a step of 0 asks for it), every reading three digits,
+// with its corner looks is longer than a log line: it is cut at the line's
+// end, never written past it. The default sweep's line is whole (above).
 void test_finest_sweep_logs_every_reading(void) {
   ExploreParams finest;
   finest.sweepStepDeg = 0;
   Harness h(finest);
   h.scanner.setAll(123.0f);
   h.run(2000);
-  TEST_ASSERT_TRUE(logged(h.log,
-                          "Sweep (cm): L 123 123 123 FL 123 123 123 F 123 123 123 FR 123 123 123 R 123"));
+  const char* const whole = "Sweep (cm): 123 L 123 123 123 FL 123 123 123 F 123 123 123 FR 123 123 123 R 123 123";
+  const std::string cut = std::string(whole).substr(0, EventLog::TEXT_MAX - 1);
+  TEST_ASSERT_TRUE(logged(h.log, cut.c_str()));
 }
 
 void test_a_blocked_path_logs_the_turn_and_why(void) {
@@ -1600,6 +1793,16 @@ int main(int, char**) {
   RUN_TEST(test_pings_are_spaced_for_the_echo_to_die_away);
   RUN_TEST(test_finer_sweep_stays_short);
   RUN_TEST(test_manual_sweep_keeps_to_the_bearings);
+  RUN_TEST(test_manual_sweep_skips_the_corner_it_was_aimed_at);
+  // the corner looks
+  RUN_TEST(test_the_sweep_after_a_cruise_leaves_out_the_corners);
+  RUN_TEST(test_corner_looks_stay_in_the_servos_reach_and_can_be_turned_off);
+  RUN_TEST(test_a_post_by_a_front_corner_blocks_the_path);
+  RUN_TEST(test_a_post_further_out_from_the_corner_does_not_block);
+  RUN_TEST(test_a_wall_by_a_front_corner_is_driven_along);
+  RUN_TEST(test_a_corner_look_from_before_a_cruise_is_never_read_again);
+  RUN_TEST(test_the_corner_looks_never_choose_the_turn);
+  RUN_TEST(test_a_post_by_a_front_corner_closes_no_heading_a_turn_could_face);
   // cruising
   RUN_TEST(test_open_space_cruises_forward_on_a_short_lease);
   RUN_TEST(test_obstacle_appearing_mid_cruise_stops_the_rover);
@@ -1629,6 +1832,9 @@ int main(int, char**) {
   RUN_TEST(test_flank_too_close_to_rotate_strafes_away_first);
   RUN_TEST(test_no_sidestep_toward_a_flank_without_room_to_spare);
   RUN_TEST(test_converging_on_a_wall_steps_away_from_it);
+  RUN_TEST(test_a_post_by_a_front_corner_is_strafed_away_from);
+  RUN_TEST(test_no_sidestep_toward_a_post_by_a_front_corner);
+  RUN_TEST(test_a_post_near_the_side_by_a_front_corner_is_stepped_away_from);
   RUN_TEST(test_sidestep_that_went_the_wrong_way_flips_direction);
   RUN_TEST(test_pinned_sidestep_does_not_flip_direction);
   RUN_TEST(test_one_flank_moving_does_not_flip_direction);
