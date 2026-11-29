@@ -584,6 +584,42 @@ function holdSimPlayback(): void {
     : null);
 }
 
+/* --- a Stop that reaches nothing ------------------------------------------ */
+
+// Stop (or Space) on the rover target with no open link stands down as
+// ever, but nothing reaches the rover, and a press that changed nothing on
+// screen read as one that worked (the UI scout, PR 3: the rover exploring,
+// its link lost, Stop, and the page looked the same). So the link's note
+// says it sent nothing, and the connect card too, in amber, until a press
+// of Connect (Cancel too), a link that opens, or a switch of target, which
+// puts back the note it replaced. Never with an open link, stale or not:
+// the STOP went out on it. Stop is not changed: it sends nothing more, now
+// or once a link opens.
+const STOP_UNSENT = "Stop sent nothing: no link to the rover.";
+const stopUnsent = byId("connectStop");
+const linkNote = byId("note");
+let noteBeforeStop: { text: string; tone: string } | null = null;
+function sayStopUnsent(): void {
+  if (stopUnsent.hidden) noteBeforeStop = { text: linkNote.textContent ?? "", tone: linkNote.dataset.tone ?? "" };
+  stopUnsent.textContent = STOP_UNSENT;
+  stopUnsent.hidden = false;
+  link.note(STOP_UNSENT, "bad");
+}
+function forgetStopUnsent(): void {
+  if (stopUnsent.hidden) return;
+  stopUnsent.hidden = true;
+  if (noteBeforeStop && linkNote.textContent === STOP_UNSENT) link.note(noteBeforeStop.text, noteBeforeStop.tone);
+  noteBeforeStop = null;
+}
+byId("stop").addEventListener("click", () => {
+  if (!driven.simulator && (link.state === "down" || link.state === "connecting")) sayStopUnsent();
+});
+byId("connect").addEventListener("click", forgetStopUnsent);
+link.onState((state) => {
+  if (state === "connecting" || state === "up") forgetStopUnsent();
+});
+targetSwitch.onChange(forgetStopUnsent);
+
 /* --- the Program tab ----------------------------------------------------- */
 
 // Programs run on the target the switch picks. A program reaches the rover

@@ -695,7 +695,15 @@ card is tighter, and drops Change address where the view is under 230 px
 wide too; under 170 px tall (a phone's band over the Program tab's editor)
 it is one compact row under the fan, its title left to the chip, so it
 covers nothing, and where that view is under 330 px wide the row is
-Connect alone. `Link.onSay()` tells its listeners each time the chip is
+Connect alone. A Stop (or Space) on the rover target with no open link
+(never connected, connecting, lost or not reachable) stands down as ever
+and reaches nothing, and says so: the link's note, and a line of the card
+under its title in amber, "Stop sent nothing: no link to the rover." (a
+line under the compact row's buttons, gone with a scheme wish's under
+120 px tall), until a press of Connect (Cancel too), a link that opens, or
+a switch of target, which puts the note back. A press that changed nothing
+read as one that worked. Nothing is sent later: a link that opens carries
+no STOP. `Link.onSay()` tells its listeners each time the chip is
 said again, its word or its address, so the alerts, the chip's word and
 the card's fit follow an address typed with no link at once. The card, and
 the Connect beside the Program tab's console line, give way while the

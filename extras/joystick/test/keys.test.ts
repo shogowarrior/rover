@@ -552,6 +552,23 @@ test("keys: on the simulator target they drive the simulator, and Space stops th
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
+// Space is Stop, so with no link on the rover target it says what Stop
+// says there: that it sent nothing (panel.test.ts has the rest).
+test("keys: Space with no link says, as Stop does, that it sent nothing", () => {
+  const page = loadPage();
+  const said = () => !page.$("connectStop").hidden && page.$("note").textContent === "Stop sent nothing: no link to the rover.";
+  check(!said(), "unsaid at first");
+  check(down(page, " ").defaultPrevented, "Space is the panel's");
+  up(page, " ");
+  check(said(), `Space with no link: ${page.$("note").textContent}`);
+  const ws = connectOpen(page);
+  check(!said(), "a link clears it");
+  ws.serverMsg(telemetry({ mode: "MANUAL" }));
+  tap(page, " ");
+  check(names(ws).join() === "STOP" && !said(), `with a link, a STOP and nothing new: ${names(ws)}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
 test("keys: a drive key is a press, and answers a stick's request for one", () => {
   const { page } = connected();
   page.evalIn("globalThis.__presses = []; driver.onManualInput((stick) => __presses.push(String(stick)))");

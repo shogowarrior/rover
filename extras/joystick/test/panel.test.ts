@@ -5871,6 +5871,113 @@ test("the connect card: the verb alone and the address on a line of its own wher
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
+// A Stop with no link reached nothing, and the page looked as it did
+// before the press (the UI scout, PR 3: the rover exploring, its link
+// lost, Stop, and nothing changed). It stands down as ever, and the note
+// and the connect card say that it sent nothing, until a press of Connect
+// (Cancel too), a link that opens, or a switch of target. Never with an
+// open link, stale or not: the STOP went out on it.
+const STOP_UNSENT = "Stop sent nothing: no link to the rover.";
+function stopUnsent(page: Page) {
+  const line = page.$("connectStop");
+  const note = page.$("note");
+  return {
+    said: () => !line.hidden && line.textContent === STOP_UNSENT && note.textContent === STOP_UNSENT && note.title === STOP_UNSENT && note.dataset.tone === "bad",
+    gone: () => line.hidden && note.textContent !== STOP_UNSENT,
+    now: () => `${line.hidden ? "hidden" : line.textContent} | ${note.textContent}`,
+  };
+}
+
+test("Stop with no link: it stands down as ever, and the note and the connect card say it sent nothing, until a Connect, a link or a switch", () => {
+  const page = loadPage();
+  const card = up(page.$("connectGo"));
+  const unsent = stopUnsent(page);
+  check(all(card).includes(page.$("connectStop")) && unsent.gone(), `on the connect card, unsaid at first: ${unsent.now()}`);
+
+  // Never connected: a held rotate button let go, and both say it.
+  press(page, page.$("cw"), 1);
+  check(page.$("cw").dataset.held !== undefined, "held, with no link");
+  page.fire(page.$("stop"), "click");
+  check(page.$("cw").dataset.held === undefined, "let go, as ever");
+  check(unsent.said(), `never connected: ${unsent.now()}`);
+  lift(page, page.$("cw"), 1);
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `again: ${unsent.now()}`);
+
+  // A press of Connect clears it.
+  page.$("host").value = "10.0.0.7";
+  page.fire(page.$("connect"), "click");
+  check(unsent.gone() && page.$("note").textContent === "Connecting to ws://10.0.0.7:81", `Connect: ${unsent.now()}`);
+
+  // Connecting: said, nothing sent; Cancel clears it.
+  let ws = found(page.sockets[page.sockets.length - 1], "a socket");
+  page.fire(page.$("stop"), "click");
+  check(unsent.said() && count(ws) === 0, `connecting: ${unsent.now()} ${count(ws)}`);
+  page.fire(page.$("connect"), "click");
+  check(unsent.gone() && page.$("note").textContent === "Disconnected.", `Cancel: ${unsent.now()}`);
+
+  // Connecting again: the link that opens clears it, and sends nothing
+  // then: no STOP waits for a link.
+  page.fire(page.$("connect"), "click");
+  ws = found(page.sockets[page.sockets.length - 1], "a socket");
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `connecting: ${unsent.now()}`);
+  ws.serverOpen();
+  check(unsent.gone() && count(ws) === 0, `the link opens: ${unsent.now()} ${names(ws)}`);
+
+  // Open, live or stale: the STOP goes out, and nothing new is said.
+  ws.serverMsg(telemetry({ mode: "AUTONOMOUS" }));
+  page.fire(page.$("stop"), "click");
+  check(names(ws).join() === "STOP" && unsent.gone(), `live: ${names(ws)} ${unsent.now()}`);
+  page.clock.advance(page.evalIn("Link.STALE_MS") + 100);
+  check(page.doc.body.dataset.link === "stale", `stale: ${page.doc.body.dataset.link}`);
+  page.fire(page.$("stop"), "click");
+  check(names(ws).join() === "STOP,STOP" && unsent.gone(), `stale: ${names(ws)} ${unsent.now()}`);
+
+  // Lost: said; the card's Reconnect clears it.
+  ws.serverDrop();
+  const lostNote = page.$("note").textContent;
+  page.fire(page.$("stop"), "click");
+  check(unsent.said() && card.dataset.fit === "full" && page.$("connectGo").textContent === "Reconnect to 10.0.0.7", `lost: ${unsent.now()} ${page.$("connectGo").textContent}`);
+  page.fire(page.$("connectGo"), "click");
+  check(unsent.gone() && page.doc.body.dataset.link === "connecting", `the card's Reconnect: ${unsent.now()}`);
+
+  // Not reachable: said; a switch of target clears it, and the note is
+  // what it was before the press.
+  found(page.sockets[page.sockets.length - 1], "a socket").serverDrop();
+  const unreachable = page.$("note").textContent;
+  check(unreachable !== lostNote && /^Not reachable/.test(unreachable), unreachable);
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `not reachable: ${unsent.now()}`);
+  toSimulator(page);
+  check(unsent.gone() && page.$("note").textContent === unreachable && page.$("note").dataset.tone === "bad", `a switch of target: ${unsent.now()}`);
+
+  // On the simulator, Stop is the simulator's: the rover is not the
+  // target, so nothing is said of it.
+  page.fire(page.$("stop"), "click");
+  check(unsent.gone(), `the simulator target: ${unsent.now()}`);
+  toRover(page);
+  check(unsent.gone(), `back on the rover, until the next Stop: ${unsent.now()}`);
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `the rover target again: ${unsent.now()}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+// Amber, as the note gone bad is, and in every shape of the card: under
+// its title, and in a short view's compact row a line of its own across
+// the card under the buttons, where the scheme wish's line and the
+// address's take the rows over them; gone, as the wish is, only where
+// there is no room for a line (the popover's note still says it).
+test("Stop with no link: the card's line is amber, a line of its own in every shape of the card", () => {
+  const rules = cssRules(outside(panelCss(), "@container"));
+  const own = bodyOf(rules, ".stopUnsent");
+  check(/color:\s*var\(--warn\);/.test(own) && !/white-space:\s*nowrap|text-overflow/.test(own), `amber, wrapping: ${own}`);
+  const short = blockRules(panelCss(), "@container scan (max-height: 169.98px) {") || [];
+  check(/grid-area:\s*4 \/ 1 \/ auto \/ -1;/.test(bodyOf(short, ".connectCard .stopUnsent")), `a short card's line under its buttons, across the card: ${bodyOf(short, ".connectCard .stopUnsent")}`);
+  const noRoom = blockRules(panelCss(), "@container scan (max-height: 119.98px) {") || [];
+  check(/display:\s*none;/.test(bodyOf(noRoom, ".connectCard .stopUnsent")), "gone with the wish, where there is no room for a line");
+});
+
 /* --- the target: the Drive tab on the simulator ---------------------------- */
 
 // Every command the page's simulator takes from the Driver, as move names,

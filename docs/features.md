@@ -2500,6 +2500,14 @@ reviewed on its own and nothing is lost on the way:
   too. Measured in headless Chromium at 1280 x 800 and 1366 x 1024: Log
   shows and opens the drawer, the graphs beside the lines, and nothing in
   the top or the dock moves.
+- **A Stop that reaches nothing says so.** With the rover exploring and its
+  link lost, Stop changed nothing on the page, which read as a Stop that
+  worked. On the rover target with no open link (never connected,
+  connecting, lost or not reachable), Stop and Space stand down as ever,
+  and the link's note and a line of the connect card, in amber, say "Stop
+  sent nothing: no link to the rover.", until a press of Connect (Cancel
+  too), a link that opens, or a switch of target. Nothing new in the top;
+  nothing is sent later.
 
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured
