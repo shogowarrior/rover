@@ -149,6 +149,22 @@ holds still but keeps sweeping its five bearings, so the distances stay live.
    takes about a second. If neighbouring readings of a still scene jump
    about, the servo is still moving when it pings: raise `servoBaseMs` in
    `ExploreParams` ([src/Explorer.h](../src/Explorer.h)).
+5. **The corner looks,** exploring as in step 4: on every sweep but the one
+   after a cruise, the servo stops once more past each end, at +-80 degrees
+   (servo 10 and 170, its safe reach), and the sweep's line has a reading
+   outside `L` and `R`, unnamed: `Sweep (cm): 210 L 120 95 FL ... R 30 28`.
+   With nothing within half a metre at the sides, both should be far or
+   `-`. **A number under about 15 at a corner with nothing there** means the
+   sensor hears the rover itself (the chassis or a front wheel) at that
+   angle. On the floor that rover would strafe away, then turn a full circle
+   and halt `boxed in`, each sweep's decision saying `the path is blocked at
+   +80 deg` (or -80): safe, but stuck. Set `cornerDeg = 70` in
+   `ExploreParams` ([src/Explorer.h](../src/Explorer.h)), which turns the
+   corner looks off, and say so in the project's chat. Then stand a bottle
+   beside the front-left corner, about 1 cm out from the side and level with
+   the front: the reading outside `L` should drop to about 9, and the next
+   line should be `Sidestep away from the left side: too close to turn
+   beside`, not "Cruise: the path is clear".
 
 ## 4. Echo levels and the GPIO12 hazard
 

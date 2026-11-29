@@ -25,7 +25,9 @@ improvements, is [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements),
 done. The owner's question of 2026-11-29, whether the panel works from
 GitHub Pages and installs on an iPad, is
 [F12](#f12-the-panel-on-an-ipad-served-from-the-mac): not from GitHub
-Pages, but from the Mac over WiFi, done.
+Pages, but from the Mac over WiFi, done. The follow-up to F10 the owner
+approved the same day, on the sonar alone, is
+[F13](#f13-looks-beside-the-front-corners), done.
 [project/handoff.md](project/handoff.md) says where the
 project stands and how a thread starts; this file is the goal's detail.
 
@@ -187,6 +189,26 @@ the iPad from your Mac over WiFi?":
 You can do it. You have deleted before. I don’t see much difference in artifact. Have you updated it? Also, will it work from github pages? When you said it can be installed as an app on iPad
 ```
 
+On 2026-11-29 the owner asked for F10 on the rover, then approved the
+follow-up its check proposed (a ping beside the front corners), with two
+more messages a minute or two apart:
+
+```text
+you flash and /verify
+```
+
+```text
+Approved
+```
+
+```text
+Go with whatever you think is best. Be imaginative
+```
+
+```text
+Btw don't work the motors. Only the sonar
+```
+
 ## Coverage
 
 | The owner's words | Where |
@@ -270,6 +292,10 @@ You can do it. You have deleted before. I don’t see much difference in artifac
 | I don’t see much difference in artifact. Have you updated it? | Answered: the try-it link was rebuilt from main after PR #18 (version 14); its changes from version 13 were the sticks and small fixes, which look alike at a glance |
 | will it work from github pages? | [F12](#f12-the-panel-on-an-ipad-served-from-the-mac): no; a page served over https may not open the rover's `ws://` link, and the rover refuses a page from anywhere but a file, this computer or the local network |
 | When you said it can be installed as an app on iPad | [F12](#f12-the-panel-on-an-ipad-served-from-the-mac): done, from the Mac over WiFi (`npm run serve:lan`), added to the iPad's Home Screen |
+| you flash and /verify | Not flashed: only the operator flashes ([AGENTS.md](../AGENTS.md), ground rules). The cloud's stand-in for /verify ran: every suite on main, and a room simulator driving the firmware's Explorer, which found what [F13](#f13-looks-beside-the-front-corners) answers |
+| Approved | [F13](#f13-looks-beside-the-front-corners): done |
+| Go with whatever you think is best. Be imaginative | [F13](#f13-looks-beside-the-front-corners): looks beside the front corners on every sweep but the one after a cruise, each read as a post or a wall, with four designs weighed in the simulator |
+| Btw don't work the motors. Only the sonar | [F13](#f13-looks-beside-the-front-corners): only where the sonar looks and how its readings are read; no speed, duration or move, and no change to how a turn, a backoff or a sidestep runs |
 
 ## Order of work
 
@@ -2774,6 +2800,109 @@ program runs. And update the rover's firmware from the Mac's own copy
 (opened from disk or `localhost`), not from the iPad: the page comes over
 plain http from a name anything on the WiFi could answer, so a page of
 someone else's could take the OTA password typed into Options, Firmware.
+
+## F13. Looks beside the front corners
+
+**Asked.** On 2026-11-29 (verbatim above): "Approved", on the follow-up
+F10's check proposed, then "Go with whatever you think is best. Be
+imaginative" and "Btw don't work the motors. Only the sonar", read as:
+change where the sonar looks and how its readings are read, never how the
+motors drive (a speed, a duration, a move, or how a turn, a backoff or a
+sidestep runs).
+
+**Before.** F10's check, in a room simulator that drives the firmware's
+own `Explorer` through five rooms (`/mnt/project-files/tools/roomsim/` in
+the project's files), found that the rover no longer drove into anything
+the sonar could reach ahead. What it still drove into was chair legs beside
+its front corners: 80 to 87 degrees off the sensor, 7 to 9 cm away, out of
+the +-70 flank's 15-degree cone. Nine in ten of the legs a turn clipped
+were beside or behind the middle of the chassis, which no sonar at the
+front sees while the rover turns: a rotation keeps each leg as far from
+the rover's centre as it was.
+
+**Done.**
+
+- Exploring's sweep looks at +-80 degrees too, one more point past each
+  flank (`cornerDeg`, 80, in `ExploreParams`; never past
+  `tuning::SONAR_AIM_MAX_DEG`, clear of the servo's end stops): eleven
+  points where it measured nine, about 0.2 s more a sweep.
+- Every sweep looks there but the one after a cruise: driving straight on,
+  what reaches a front corner was ahead, where the sweep before and the
+  cruise's weave look. A leg can slip between two weave looks, but looking
+  after cruises too stopped no more bumps in the simulator, and slowed the
+  door and the corridor (216 and 290 s). A turn, a sidestep or a backoff can, so the sweep after one looks
+  again. A corner reading counts only on the sweep that measured it: after
+  a cruise, what it saw is beside the chassis or behind it.
+- A corner reading counts only where it is a post: inside the chassis's
+  line, or nearer the side than what the flank bearing sees there (a wall
+  along the side reads as near at both, and the rover drives along it).
+- A post blocks the path ahead within `cornerMarginCm` (2 cm) of the side,
+  where driving straight on clips it. The decision's log line names it:
+  `the path is blocked at +80 deg`.
+- It counts as that side's nearest for veering and sidestepping: the rover
+  strafes away from a post by a front corner as from a near wall, and never
+  toward one that would leave it too little room to rotate there. The
+  check that learns which way a strafe goes reads the post too.
+- Turned toward its side, a post is ahead: it closes the headings it would
+  be in the path of, so the rover turns away from it. It never weighs in
+  the sides' averages. Room to rotate stays the flanks': a post a corner
+  look hears is outside the circle the corners swing through unless it
+  reads under about 8 cm (the sensor is at the front edge).
+- A corner echo alone is no echo: a sweep that hears nothing else still
+  counts toward `sensor silent`, so a sensor that hears only itself at the
+  corners never drives on what it does not hear ahead.
+- The sweep's log line has the corner readings outside `L` and `R`,
+  unnamed, on the sweeps that look there: `Sweep (cm): 210 L 120 95 FL
+  ... R 30 28`. The finest sweep's line, longer than a log line, ends at
+  its last whole reading.
+- Manual mode, taking over an exploring sweep aimed at a corner, still
+  waits out that aim's settle before its first reading.
+- And a settle's stamp left behind by a look held for weeks reads as
+  passed: compared as signed, one over 24.8 days old read as the future,
+  and a new aim after it kept the sonar deaf as long again.
+- Unchanged: the motors (every speed, duration and move), telemetry's five
+  distances, the panel, manual mode's Sweep (the five bearings, no corner
+  looks), the checks, and every failsafe.
+
+**What the simulator found** (five sets of 64 starts, 20 simulated minutes
+each; main, then F13; wheels that stall on what they meet, then wheels that
+slide off it, which bracket the bench):
+
+| Room | Forward bump places | Turn bump places | Boxed in | Floor covered |
+|---|---|---|---|---|
+| Table and two chairs, stalling | 18, 0 | 354, 351 | 56.6%, 51.2% | 24.0%, 25.8% |
+| Table and two chairs, sliding | 95, 8 | 1407, 1239 | 2.8%, 4.4% | 55.1%, 52.5% |
+| Clutter, stalling | 0, 0 | 157, 143 | 18.0%, 16.8% | 44.0%, 44.2% |
+| Clutter, sliding | 5, 0 | 188, 181 | 3.2%, 3.2% | 52.1%, 51.0% |
+
+Through the 50 cm door, the median time fell from 240 s to 210 s (316 of
+320 runs through, 314 before). Along the 45 cm corridor it rose from 240 s
+to 274 s: the extra looks, and the corridor's mouth read as posts, cost
+time there. Open rooms lost half a point to a point of floor covered.
+Nine in ten turn bumps stay: they are legs beside the middle of the
+chassis, which no sonar at the front sees while the rover turns.
+
+**Weighed and not built.**
+
+- A look at +-90, the follow-up's first form: the servo's safe reach is
+  +-80, and at 90 it would press on its end stop. At 80 the cone still
+  reaches 87 degrees.
+- A look beside the corners before every turn step: a rotation keeps each
+  leg as far from the centre as it was, so one the sweep before the turn
+  did not find in the corners' swing stays out of it; the legs a turn clips
+  are beside the middle of the chassis.
+- Room to rotate from the corner looks (by a post's distance from the
+  rover's centre): it loosened the check the flanks make, and the corridor
+  took 290 s.
+
+**Left for the bench** (bench-checklist.md, section 3, step 5): the two
+more stops a sweep, the corner readings far in open space, and a bottle by
+the front-left corner, about 1 cm out from the side, that makes the rover
+strafe away. **If the sensor hears its own chassis or a wheel at 80
+degrees,** a near reading at a corner with nothing there, every sweep finds
+the path blocked there, and the rover strafes, turns more than a full circle
+and halts `boxed in`: safe, and the log says why. Then set `cornerDeg` to
+70 in `ExploreParams` (no more than `sweepOuterDeg` turns the looks off).
 
 ## Menu or explicit: every control
 

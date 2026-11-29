@@ -167,6 +167,16 @@ void test_refusals_and_stops_from_below_are_said_once_a_hold(void) {
   TEST_ASSERT_EQUAL_INT(1, logged("PAD has control: MOVE_FORWARD", EventLog::INFO, SOURCE_PAD));
 }
 
+// timing::leftOf(): the time to a deadline set at most `bound` ahead, 0
+// once passed, however long ago, across the wrap too.
+void test_left_of_a_deadline_is_zero_once_passed(void) {
+  TEST_ASSERT_EQUAL_UINT32(300, timing::leftOf(1000, 1300, 510));
+  TEST_ASSERT_EQUAL_UINT32(0, timing::leftOf(1300, 1300, 510));
+  TEST_ASSERT_EQUAL_UINT32(0, timing::leftOf(1301, 1300, 510));
+  TEST_ASSERT_EQUAL_UINT32(20, timing::leftOf(0xFFFFFFF6u, 10, 510));
+  TEST_ASSERT_EQUAL_UINT32(0, timing::leftOf(1300 + 0x80000000u + 1000u, 1300, 510));  // ~24.8 days on
+}
+
 // timing::ageOf(): a stamp a little ahead of `now` is age 0, and any other
 // is as old as since() says, across millis()'s wrap too.
 void test_the_age_of_a_stamp(void) {
@@ -448,6 +458,7 @@ int main(int, char**) {
   RUN_TEST(test_a_refusal_is_logged_once_until_control_passes);
   RUN_TEST(test_stop_from_anyone_is_always_acted_on);
   RUN_TEST(test_refusals_and_stops_from_below_are_said_once_a_hold);
+  RUN_TEST(test_left_of_a_deadline_is_zero_once_passed);
   RUN_TEST(test_the_age_of_a_stamp);
   RUN_TEST(test_the_last_driver);
   RUN_TEST(test_a_hold_stamped_later_in_the_pass_holds);
