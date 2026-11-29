@@ -28,6 +28,7 @@ const panel = () => (panelScript ??= new vm.Script(fs.readFileSync(inject("pageB
 export interface Clock {
   now(): number;
   setTimeout(fn: () => void, ms?: number): number;
+  setInterval(fn: () => void, ms?: number): number;
   clear(id: number): void;
   pending(): number;
   advance(ms: number): void;
@@ -45,6 +46,15 @@ function makeClock(): Clock {
   const clock: Clock = {
     now: () => now,
     setTimeout(fn, ms = 0) { const id = nextId++; timers.set(id, { at: now + Math.max(0, ms), fn }); return id; },
+    // Due every ms (1 at the least), under one id, until cleared: each run
+    // schedules the next before it calls fn, which may clear it.
+    setInterval(fn, ms = 0) {
+      const id = nextId++;
+      const every = Math.max(1, ms);
+      const schedule = () => timers.set(id, { at: now + every, fn: () => { schedule(); fn(); } });
+      schedule();
+      return id;
+    },
     clear(id) { timers.delete(id); },
     pending() { return timers.size; },
     advance(ms) {
@@ -87,10 +97,12 @@ export interface FakeEventInit {
   [property: string]: unknown;
 }
 
-// What a listener is handed: the event as fired, with the stopPropagation()
-// dispatch() gives every event.
+// What a listener is handed: the event as fired, with the
+// stopPropagation() and stopImmediatePropagation() dispatch() gives every
+// event.
 export interface FakeEvent extends FakeEventInit {
   stopPropagation(): void;
+  stopImmediatePropagation(): void;
 }
 
 // A file a test hands a file <input>, as the browser's picker would: its
@@ -172,6 +184,10 @@ export class Node_ {
   }
   get id(): string { return this.attributes.id || ""; }
   set id(v: string) { this.attributes.id = v; }
+  get className(): string { return this.attributes.class || ""; }
+  set className(v: string) { this.attributes.class = v; }
+  // The parent if it is an element: <html>'s is the document, which is none.
+  get parentElement(): Node_ | null { return this.parentNode && this.parentNode.tagName !== "#DOCUMENT" ? this.parentNode : null; }
   get offsetParent(): Node_ | null { return this.parentNode; }
   get textContent(): string { return this._text; }
   set textContent(v: unknown) { this._text = String(v); }
@@ -190,6 +206,8 @@ export class Node_ {
   // A node already in the page moves, as in a browser: it leaves its old parent.
   appendChild(c: Node_): Node_ { if (c.parentNode) c.remove(); c.parentNode = this; this.children.push(c); return c; }
   remove(): void { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter((c) => c !== this); this.parentNode = null; } }
+  // As in a browser, only a child can be removed.
+  removeChild(c: Node_): Node_ { if (c.parentNode !== this) throw new Error("removeChild() of a node that is not a child"); c.remove(); return c; }
   // A listener for the capture phase (a third argument of true, or
   // {capture: true}) runs on the way down to the target, before any on the
   // way back up.
@@ -261,8 +279,21 @@ export class Node_ {
   // As in a browser, an element with no layout box has no rects, and an
   // empty bounding rect. Laid out, it sits at the sum of its own and its
   // ancestors' offsets: a test moves one by changing offsetLeft/offsetTop.
+  // One a script positions absolutely (style.position) sits where its
+  // inline left and top (px, or % of its parent's size) and margins put it
+  // in its parent, which the page positions for it: no transform moves it.
   getClientRects(): object[] { return this.rendered ? [{}] : []; }
   getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
+    const style = this.style;
+    if (this.rendered && style.position === "absolute" && this.parentNode) {
+      const parent = this.parentNode.getBoundingClientRect();
+      return {
+        left: parent.left + length(style.left, parent.width) + length(style.marginLeft, parent.width),
+        top: parent.top + length(style.top, parent.height) + length(style.marginTop, parent.width),
+        width: this.clientWidth,
+        height: this.clientHeight,
+      };
+    }
     let left = 0;
     let top = 0;
     if (this.rendered) for (let n: Node_ | null = this; n; n = n.offsetParent) { left += n.offsetLeft; top += n.offsetTop; }
@@ -293,6 +324,15 @@ export class Document_ extends Node_ {
   createElement(tag: string): Node_ { return new Node_(tag, this); }
   createElementNS(_ns: string, tag: string): Node_ { return new Node_(tag, this); }
   override querySelector(selector: string): Node_ | null { return this.documentElement.querySelector(selector); }
+}
+
+// An inline length a script set: px, or % of the size given (a margin's
+// percentages are of the width, as in CSS); none is 0.
+function length(value: unknown, of: number): number {
+  if (value === undefined || value === "" || value === "0") return 0;
+  const m = String(value).match(/^(-?[\d.]+)(px|%)$/);
+  if (!m) throw new Error(`fake-dom: unsupported length "${value}"`);
+  return m[2] === "%" ? (Number(m[1]) / 100) * of : Number(m[1]);
 }
 
 // A test for one compound selector -- a tag, #id, .class, [attr] or
@@ -344,17 +384,24 @@ function fakeContext(): FakeContext {
 // the document, as in a browser: down from the top through the capture
 // listeners, then at the target, then back up through the others if it
 // bubbles. stopPropagation() ends the trip after the node it was called on,
-// as Blockly's workspace does to every press. Its target is the node it was
-// fired at, unless the test gave it another; a real Event the page
-// dispatches keeps its own (null: nothing here sets it).
+// as Blockly's workspace does to every press; stopImmediatePropagation()
+// ends it at once, so no other listener of that node runs either, its
+// listeners for the other phase at the target among them. Its target is
+// the node it was fired at, unless the test gave it another; a real Event
+// the page dispatches keeps its own (null: nothing here sets it).
 function dispatch(target: Node_, init: FakeEventInit): FakeEvent {
   if (init.target === undefined) init.target = target;
   let stopped = false;
-  const e: FakeEvent = Object.assign(init, { stopPropagation: () => { stopped = true; } });
+  let halted = false;
+  const e: FakeEvent = Object.assign(init, {
+    stopPropagation: () => { stopped = true; },
+    stopImmediatePropagation: () => { stopped = halted = true; },
+  });
   const path: Node_[] = [];
   for (let n: Node_ | null = target; n; n = n.parentNode) path.push(n);
   const run = (node: Node_, listeners: Record<string, Listener[]>) => {
     for (const f of (listeners[e.type] || []).slice()) {
+      if (halted) return;
       try { f.call(node, e); } catch (err) { (target instanceof Document_ ? target : found(target.ownerDocument, `${target.tagName}'s document`)).__errors.push(err); }
     }
   };
@@ -571,7 +618,17 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   const pivotStick = found(doc.getElementById("pivotStick"), "index.html's #pivotStick");
   for (const box of [stick, pivotStick]) { box.clientWidth = stickSize; box.clientHeight = stickSize; }
 
-  const win = new Node_("#window", doc);
+  // The window: a browser's with Pointer Events, never scrolled, and its
+  // own timers, on the page's clock.
+  const win = Object.assign(new Node_("#window", doc), {
+    PointerEvent: class PointerEvent {},
+    scrollX: 0,
+    scrollY: 0,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clear,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clear,
+  });
 
   const store: Record<string, string> = { ...stored };
   let localStorage: { getItem(k: string): string | null; setItem(k: string, v: unknown): void } | null = null;
@@ -580,13 +637,21 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   const WebSocket = makeWebSocketClass(clock, sockets);
   const lookBlocks = readLooks(looks);
   const ctx: Record<string, unknown> = {
-    document: doc, window: win, WebSocket, console, Event,
+    document: doc, window: win, WebSocket, Event,
+    // A warning or an error on the console is the page's: what went wrong
+    // in a library that says so only there.
+    console: {
+      log: console.log, info: console.info, debug: console.debug,
+      warn: (...said: unknown[]) => doc.__errors.push(new Error(`console.warn: ${said.join(" ")}`)),
+      error: (...said: unknown[]) => doc.__errors.push(new Error(`console.error: ${said.join(" ")}`)),
+    },
     location: new URL(served),
     // A program run's waits are aborted through one (src/program.ts).
     AbortController,
     // No setInterval: nothing in the panel repeats on one (the Driver sets a
-    // timeout per send), and a script that started to would fail here.
-    setTimeout: clock.setTimeout, clearTimeout: clock.clear,
+    // timeout per send), and a script that started to would fail here. The
+    // window has one (above).
+    setTimeout: clock.setTimeout, clearTimeout: clock.clear, clearInterval: clock.clear,
     performance: { now: clock.now },
     // As in a browser: report an error without throwing it. Collected, so a
     // test that expects no errors sees one a listener raised.

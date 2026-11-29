@@ -85,6 +85,16 @@ test("loads clean from the HTML: one script, ids, initial state", () => {
   check(page.sockets.length === 0, "no socket until asked");
 });
 
+// A library that finds something wrong says so on the console alone, so a
+// warning or an error there fails a test as a thrown one does.
+test("the page's console: a warning and an error are the page's errors, a log is not", () => {
+  const page = loadPage();
+  page.evalIn("console.log('a log'); console.info('some info')");
+  check(page.errors.length === 0, `a log is an error: ${page.errors}`);
+  page.evalIn("console.warn('a warning', 1); console.error('an error')");
+  check(page.errors.map(String).join(" | ") === "Error: console.warn: a warning 1 | Error: console.error: an error", `errors ${page.errors}`);
+});
+
 // app.ts's header is the map of the panel: a line for each module, naming
 // every class it exports, so a reader finds a part without a search.
 test("app.ts names every module and every class one exports", () => {
