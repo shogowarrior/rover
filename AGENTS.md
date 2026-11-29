@@ -522,9 +522,9 @@ Every constant mirrored from the firmware is in `protocol.ts`, except the scan's
 bearings and telemetry keys (`BEARINGS` in `scan.ts`), the stick mapping,
 its family names and the move names telemetry reports (`mecanum.ts`), and
 the simulator's own copies (`sim.ts`). `protocol.ts` also holds the shapes
-of what goes over the link (`Telemetry` and the other frames). `joy.js` is
-a vendored third-party joystick (`vendor/joy.js`, typed by `vendor/joy.d.ts`;
-the build exports its one name): leave it unmodified. `test/` runs the
+of what goes over the link (`Telemetry` and the other frames). The sticks
+are nipplejs's (1.0.4, from npm), which the Driver (`drive.ts`) builds,
+sizes and paints. `test/` runs the
 page's modules, built once a run into one script (`test/global-setup.ts`),
 in Node against `index.html`'s source in a fake DOM, WebSocket and clock
 (`panel.test.ts`, the keyboard in
@@ -537,12 +537,14 @@ and `build.test.ts` builds the shipped page
 with the real `vite.config.ts` and checks what the build does to it (every
 script and style inside, nothing fetched, the order of the scripts the
 first paint needs, Blockly's icons beside it, the app's manifest, icons and
-worker). The test build puts `test/joy-spy.ts` in
-joy.js's place, which records each stick it builds, `test/blockly-stub.ts`
-in Blockly's, which never loads (or fails to, `loadPage({ blockly: "fails" })`),
-and `test/pwa-register-stub.ts` in the plugin's `registerSW`, which keeps
+worker). The test build puts `test/blockly-stub.ts` in Blockly's place,
+which never loads (or fails to, `loadPage({ blockly: "fails" })`), and
+`test/pwa-register-stub.ts` in the plugin's `registerSW`, which keeps
 what each call asked for (`page.registered`; `loadPage({ served })` sets the
-page's address).
+page's address). nipplejs runs as shipped, its animation frames on the
+fake clock (`__nippleFrame`, the one rename the test build makes in it),
+and the tests read each stick from what nipplejs writes into the page
+(`fake-dom.ts`: `knob()`, `reach()`, `stickBuilt()`, `stickPaint()`).
 `test/firmware.ts` reads what they check against in the firmware's `src/` and
 `test/vectors/`, `test/css.ts` reads the stylesheets as they check them, and
 `vitest.config.ts` sets the time limit a test runs under, so one that never
@@ -891,14 +893,19 @@ No layout squeezes a pane between two others. Each stick is as large as
 what is above and under it, and the width around it, leave; `css/panel.css`
 sums each layout's budget, from the viewport alone (`--stick`), over dock
 rows of fixed height. The editor refits as its box changes size, which
-Blockly does only for a window's resize. No ancestor of either stick may
-be positioned, transformed, filtered or contained: joy.js places a touch by
-its canvas's offsetParent, and `panel.test.ts` reads every stylesheet for
+Blockly does only for a window's resize. Each stick's box is positioned
+and isolated: nipplejs places its knob inside the box, and lifts it to
+z-index 999, which, unisolated, would lift it over every menu and card
+the page layers at z-index 1 wherever one came over a stick;
+`panel.test.ts` reads the stylesheet for both. The
+whole square box takes a press, corners and all, the round well drawn in
 it. Any move of a stick's box on the screen while it is held lets go of
 that stick: a thumb resting where it was would otherwise steer the moved
 stick another way. A window resize or a turned phone lets go at once; a
 move nothing reports, a row above the sticks coming or going or the page
-scrolling, lets go at joy.js's next report, before it can drive. So
+scrolling, lets go at nipplejs's next report, before it can drive. A press
+measures the stick where it is then (`reposition()`), so a box that moved
+with nothing held drives the right way at the next press. So
 nothing above or beside a held stick changes size or place on a scheme
 change, a link lost or stale, a fault, the chip's alert or a switch of
 target: the cells are one height whatever they say, the view absorbs its
@@ -912,18 +919,18 @@ narrowest: 13 px words, the family's 12 px only in a column under 152 px,
 never 11), which keeps a family chosen under a held pivot stick a
 re-steer. The pivot stick's corner hints say their pivots in 12 px words
 on one line, or not at all where the column is under 190 px. Under NORMAL
-the pivot stick is drawn grey, by a filter on its own canvas (never on an
-ancestor), its hints dimmed, and its line says "Needs Advanced", the pad's
+the pivot stick is drawn grey, by a filter on its knob, its hints dimmed, and its line says "Needs Advanced", the pad's
 title saying where to choose it; under ADVANCED the line says "Untried: go
 slow", because no pivot row is bench-verified; and while Advanced is
 wished for the rover (the scheme toggle, below), "Advanced on link" with
 no link yet, or "Advanced waits" while a linked rover has yet to report
-its scheme. joy.js sizes its canvas once, as it is built, so when the
-boxes settle at a new size (a turned phone's, say) the Driver builds the
-sticks again; it paints them once too, so it builds them again when the
-look changes, in the new look's `--live`, `--stick-rim` and `--stick-ring`
-(`drive.ts`), letting go of a held stick first. A look picked while the
-Drive tab is hidden is drawn as the tab is shown, before a press can land.
+its scheme. nipplejs takes a stick's size once, as it is built, so when a
+box settles at a new size (a turned phone's, say) the Driver builds that
+stick again, letting go of it first, and of it alone: the other stick
+drives on. The knob and the ring are painted by name, in the look's
+`--live`, `--stick-rim` and `--stick-ring` through `var()` (`Driver.KNOB`,
+`Driver.RING`), so a look change repaints them as they stand: it sends
+nothing, lets go of nothing and rebuilds nothing.
 
 **The look.** The page's colours are `css/looks.css`'s (and the rover's
 parts', `css/rover.css`, on the same tokens): six looks, three
@@ -949,8 +956,8 @@ and a green lamp), and its alert is a word on an amber tint, so a fault
 stands out; a clear way on the scan is drawn open, a sonar ray closing in
 is heavy in the simulator, and Autonomous on moves its switch's knob as
 well as lighting it. The popover is not modal: Stop stays one press while
-it is open. What takes a colour as a plain value (joy.js's canvas,
-Blockly's theme, the browser's bar) is given it again on a change, through
+it is open. What takes a colour as a plain value (Blockly's theme, the
+browser's bar) is given it again on a change, through
 `lookToken()`; everything else follows through `var()`. A new colour is a
 token in every look, never a literal: `test/looks.test.ts` fails a
 stylesheet that writes one, a token missing from a look, a pairing in its

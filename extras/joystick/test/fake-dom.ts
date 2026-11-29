@@ -1,6 +1,6 @@
 // A minimal fake DOM, WebSocket and virtual clock: just enough to run the
-// panel's real code (joy.js included, unmodified) in a Node vm context, as
-// the page loads it, and the steps every test takes with such a page.
+// panel's real code (nipplejs included) in a Node vm context, as the page
+// loads it, and the steps every test takes with such a page.
 // Nothing here is a test; the tests drive it.
 //
 // The page is read from index.html. Its inline classic scripts run first, in
@@ -16,7 +16,6 @@ import { inject } from "vitest";
 import { lookBlocks } from "./css.ts";
 import { NAMES, telemetry } from "./firmware.ts";
 import { PANEL_ROOT } from "./harness.ts";
-import type { JoyStickInstance, JoyStickParameters } from "../src/vendor/joy.js";
 import type { RegisterSWOptions } from "vite-plugin-pwa/types";
 
 // The panel, compiled once for every page this process loads.
@@ -153,9 +152,6 @@ export class Node_ {
   declare value?: string | number;
   declare max?: string | number;
   declare files?: FakeFile[];
-  // A canvas's size, which joy.js sets as it builds a stick.
-  declare width?: number;
-  declare height?: number;
   declare scrollTop?: number;
   declare scrollHeight?: number;
   // Blockly's text fields, or any element a test marks editable.
@@ -192,8 +188,7 @@ export class Node_ {
   get textContent(): string { return this._text; }
   set textContent(v: unknown) { this._text = String(v); }
   // As in a browser, an element inside a hidden (display: none) ancestor has
-  // no layout box and measures 0. joy.js sizes its canvas from its container
-  // as it is built, so a stick built while its tab is hidden is drawn at 0.
+  // no layout box and measures 0: a stick's box in a hidden tab among them.
   get rendered(): boolean { for (let n: Node_ | null = this; n && n.tagName !== "#DOCUMENT"; n = n.parentNode) if (n.hidden) return false; return true; }
   get clientWidth(): number { return this.rendered ? this._clientWidth : 0; }
   set clientWidth(v: number) { this._clientWidth = v; }
@@ -275,7 +270,6 @@ export class Node_ {
   closest(selector: string): Node_ | null { const test = parseSelector(selector); for (let n: Node_ | null = this; n && n.tagName !== "#DOCUMENT"; n = n.parentNode) if (test(n)) return n; return null; }
   querySelectorAll(selector: string): Node_[] { const test = parseSelector(selector); return all(this).slice(1).filter(test); }
   querySelector(selector: string): Node_ | null { return this.querySelectorAll(selector)[0] || null; }
-  getContext(): FakeContext { return fakeContext(); }
   // As in a browser, an element with no layout box has no rects, and an
   // empty bounding rect. Laid out, it sits at the sum of its own and its
   // ancestors' offsets: a test moves one by changing offsetLeft/offsetTop.
@@ -356,31 +350,9 @@ function parseSelector(selector: string): (n: Node_) => boolean {
   return (n) => typeof n.getAttribute === "function" && parts.every((test) => test(n));
 }
 
-interface FakeContext {
-  beginPath(): void;
-  arc(): void;
-  stroke(): void;
-  fill(): void;
-  clearRect(): void;
-  createRadialGradient(): { addColorStop(offset: number, colour: unknown): void };
-}
-
-function fakeContext(): FakeContext {
-  const noop = () => {};
-  return {
-    beginPath: noop, arc: noop, stroke: noop, fill: noop, clearRect: noop,
-    // A colour Chromium cannot parse, "" among them, throws, as there.
-    createRadialGradient: () => ({
-      addColorStop(offset, colour) {
-        if (typeof colour !== "string" || colour.trim() === "") throw new SyntaxError(`addColorStop: '${colour}' could not be parsed as a color`);
-      },
-    }),
-  };
-}
-
 // Listener exceptions are reported, not propagated, as in a browser. An event
 // travels the target's ancestors as they are when it fires, so one on a node
-// taken out of the page (a stick canvas rebuilt under a thumb) never reaches
+// taken out of the page (a stick's knob rebuilt under a thumb) never reaches
 // the document, as in a browser: down from the top through the capture
 // listeners, then at the target, then back up through the others if it
 // bubbles. stopPropagation() ends the trip after the node it was called on,
@@ -453,10 +425,6 @@ function parseHtml(html: string, doc: Document_): string[] {
 }
 
 export function all(node: Node_, out: Node_[] = []): Node_[] { out.push(node); node.children.forEach((c) => all(c, out)); return out; }
-
-// A stick's canvas, sized as joy.js sizes it when it builds the stick.
-export type Canvas = Node_ & { width: number; height: number };
-const isSized = (node: Node_): node is Canvas => typeof node.width === "number" && typeof node.height === "number";
 
 /* --- the look's tokens -------------------------------------------------------- */
 
@@ -551,6 +519,12 @@ function makeWebSocketClass(clock: Clock, sockets: FakeSocket[]) {
 }
 
 /* --- page ------------------------------------------------------------------- */
+
+// What a test fires bubbles, as most of a browser's events do, but for
+// these, which a browser fires at each element the pointer enters or
+// leaves and no further: a mouse passing over a button tells the document
+// nothing.
+const STAYS = new Set(["pointerenter", "pointerleave", "mouseenter", "mouseleave"]);
 
 // storage: "ok" (a working localStorage, `store` holds its contents), "null"
 // (the global is null) or "throws" (reading the global throws, as with site
@@ -663,6 +637,10 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
   };
   if (storage !== "throws") ctx.localStorage = localStorage;
   const resizeCallbacks: Array<(entries: unknown[]) => void> = [];
+  // nipplejs's one frame, by the name the tests' build gives it
+  // (global-setup.ts): on every page, where requestAnimationFrame is only on
+  // one with frames.
+  ctx.__nippleFrame = (fn: (now: number) => void) => clock.setTimeout(() => fn(clock.now()), frameMs);
   if (frames) {
     ctx.requestAnimationFrame = (fn: (now: number) => void) => clock.setTimeout(() => fn(clock.now()), frameMs);
     ctx.cancelAnimationFrame = clock.clear;
@@ -700,7 +678,7 @@ export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize 
     // (globalThis.__end = ...) stays for the next evalIn() to read.
     evalIn: (code) => vm.runInContext(`with (__panel) {\n${code}\n}`, ctx),
     fire(target, type, props = {}) {
-      return dispatch(target, { type, bubbles: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...props });
+      return dispatch(target, { type, bubbles: !STAYS.has(type), defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...props });
     },
     errors: doc.__errors,
     resized: () => resizeCallbacks.forEach((fn) => fn([])),
@@ -755,33 +733,41 @@ export const count = (ws: FakeSocket): number => ws.sent.length;
 
 /* --- the sticks ------------------------------------------------------------- */
 
-// What the page built in a stick's box (the translate stick's unless
+const classes = (node: Node_): string[] => (node.getAttribute("class") || "").split(/\s+/);
+
+// What nipplejs built in a stick's box (the translate stick's unless
 // another is given) to draw the stick in, the newest last: a rebuild puts
 // a new one in the old one's place.
 export function sticksBuilt(box: Node_): Node_[] {
-  return box.children.filter((n) => n.tagName === "CANVAS");
+  return box.children.filter((n) => classes(n).includes("joystick"));
 }
 export function stickBuilt(page: Page, box: Node_ = page.$("stick")): Node_ {
   return found(sticksBuilt(box).at(-1), `the stick built in #${box.id}`);
 }
 
+// The stick's knob ("front") or the ring it travels in ("back").
+function stickPart(page: Page, box: Node_, part: "front" | "back"): Node_ {
+  return found(stickBuilt(page, box).children.find((n) => classes(n).includes(part)), `the stick's .${part} in #${box.id}`);
+}
+
 // How far a push reaches full deflection from the stick's centre, in px:
-// the travel the stick was built with, a quarter of its box.
+// the travel the stick was built with, half the size nipplejs was given,
+// which it writes as its ring's width.
 export function reach(page: Page, box: Node_ = page.$("stick")): number {
-  const canvas = stickBuilt(page, box);
-  if (!isSized(canvas)) throw new Error(`joy.js has not sized #${box.id}'s canvas`);
-  return canvas.width / 4;
+  const width = String(stickPart(page, box, "back").style.width);
+  return Number(found(width.match(/^([\d.]+)px$/), `a size in px: '${width}'`)[1]) / 2;
 }
 
-// Where the knob is drawn, from the stick's centre: 0, 0 at rest.
+// Where the knob is drawn, from the stick's centre, in px: 0, 0 at rest.
 export function knob(page: Page, box: Node_ = page.$("stick")): { x: number; y: number } {
-  const joy = page.evalIn(`__joys[${JSON.stringify(box.id)}]`) as JoyStickInstance;
-  return { x: Number(joy.GetX()), y: Number(joy.GetY()) };
+  const transform = String(stickPart(page, box, "front").style.transform);
+  const [, x, y] = found(transform.match(/^translate\((\S+)px,\s*(\S+)px\)$/), `a translate: '${transform}'`);
+  return { x: Number(x), y: Number(y) };
 }
 
-// The colours the stick was built in.
-export function knobColours(page: Page, box: Node_ = page.$("stick")): JoyStickParameters {
-  return page.evalIn(`__joyParameters[${JSON.stringify(box.id)}]`) as JoyStickParameters;
+// What the knob and its ring are painted in, as CSS backgrounds.
+export function stickPaint(page: Page, box: Node_ = page.$("stick")): { knob: string; ring: string } {
+  return { knob: String(stickPart(page, box, "front").style.background), ring: String(stickPart(page, box, "back").style.background) };
 }
 
 // The stick's centre on the page now.
@@ -790,49 +776,49 @@ function centreOf(box: Node_): { x: number; y: number } {
   return { x: left + width / 2, y: top + height / 2 };
 }
 
-// A thumb on a stick, the translate stick's unless another box is given;
-// (dx, dy) is from the stick's centre where it was when the thumb pressed,
-// so a thumb resting on a stick that has moved since stays where it was on
-// the screen.
+// A thumb on a stick, the translate stick's unless another box is given,
+// as Pointer Events report a touch: the pointer id given, each event at the
+// box, which bubbles to the document. (dx, dy) is from the stick's centre
+// where it was when the thumb pressed, so a thumb resting on a stick that
+// has moved since stays where it was on the screen.
 export function stickTouch(page: Page, id = 0, box: Node_ = page.$("stick")) {
   let at: { x: number; y: number } | null = null;
-  let target: Node_ | null = null;
-  const touch = (dx: number, dy: number) => {
+  let last = { dx: 0, dy: 0 };
+  const pointer = (type: string, dx: number, dy: number, extra: Record<string, unknown>) => {
     at ??= centreOf(box);
-    target ??= stickBuilt(page, box);
-    return { identifier: id, target, pageX: at.x + dx, pageY: at.y + dy };
+    last = { dx, dy };
+    page.fire(box, type, { pointerId: id, pointerType: "touch", pageX: at.x + dx, pageY: at.y + dy, ...extra });
   };
   return {
     box,
     start(dx = 0, dy = 0) {
       at = null;
-      target = null;
-      const t = touch(dx, dy);
-      page.fire(t.target, "touchstart", { targetTouches: [t], changedTouches: [t] });
+      pointer("pointerdown", dx, dy, { button: 0, buttons: 1 });
     },
-    move(dx: number, dy: number) { const t = touch(dx, dy); page.fire(t.target, "touchmove", { targetTouches: [t], changedTouches: [t] }); },
-    end() { page.fire(touch(0, 0).target, "touchend", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
-    cancel() { page.fire(touch(0, 0).target, "touchcancel", { targetTouches: [], changedTouches: [{ identifier: id }] }); },
+    move(dx: number, dy: number) { pointer("pointermove", dx, dy, { button: -1, buttons: 1 }); },
+    end() { pointer("pointerup", last.dx, last.dy, { button: 0, buttons: 0 }); },
+    cancel() { pointer("pointercancel", last.dx, last.dy, { button: 0, buttons: 0 }); },
   };
 }
 export type StickTouch = ReturnType<typeof stickTouch>;
 
-// A mouse on a stick, the translate stick's unless another box is given;
-// (dx, dy) is from the stick's centre where it was as the button went down.
-// The stick follows a drag on the document, as it does the release.
+// A mouse on a stick, the translate stick's unless another box is given,
+// as Pointer Events report one: pointer 1, pressed on the box, and moved
+// and let go of on the document, as a drag that leaves the box is. (dx, dy)
+// is from the stick's centre where it was as the button went down.
 export function mouseStick(page: Page, box: Node_ = page.$("stick")) {
   let at: { x: number; y: number } | null = null;
   const point = (dx: number, dy: number) => {
     at ??= centreOf(box);
-    return { pageX: at.x + dx, pageY: at.y + dy };
+    return { pointerId: 1, pointerType: "mouse", pageX: at.x + dx, pageY: at.y + dy };
   };
   return {
     down(extra: Record<string, unknown> = {}) {
       at = null;
-      page.fire(stickBuilt(page, box), "mousedown", { button: 0, ...point(0, 0), ...extra });
+      page.fire(box, "pointerdown", { button: 0, buttons: 1, ...point(0, 0), ...extra });
     },
-    move(dx: number, dy: number) { page.fire(page.doc, "mousemove", point(dx, dy)); },
-    up() { page.fire(page.doc, "mouseup", { button: 0 }); },
+    move(dx: number, dy: number) { page.fire(page.doc, "pointermove", { button: -1, buttons: 1, ...point(dx, dy) }); },
+    up() { page.fire(page.doc, "pointerup", { button: 0, buttons: 0, ...point(0, 0) }); },
   };
 }
 

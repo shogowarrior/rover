@@ -1,21 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { viteStaticCopy } from "vite-plugin-static-copy";
-
-// joy.js is vendored unmodified (AGENTS.md): a classic script whose one
-// top-level name is JoyStick. As a module, it says so.
-export function vendoredJoy(): Plugin {
-  return {
-    name: "rover-vendored-joy",
-    transform(code, id) {
-      if (!id.split("?")[0]!.endsWith("/src/vendor/joy.js")) return undefined;
-      return { code: `${code}\nexport default JoyStick;\n`, map: null };
-    },
-  };
-}
 
 // The commit the page is built from, and its date, which Options shows
 // beside the build the rover runs: dist/ is not in git, so a page built
@@ -74,7 +62,6 @@ export default defineConfig({
   base: "./",
   define: { __PANEL_BUILD__: JSON.stringify(panelBuild()) },
   plugins: [
-    vendoredJoy(),
     viteSingleFile({ removeViteModuleLoader: true }),
     installableApp(),
     viteStaticCopy({

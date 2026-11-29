@@ -77,14 +77,15 @@ const AUDIT: [string, string[], number, string][] = [
   ["--stop", ["--glow over --panel", "--panel"], MARK, "the scan's wedge inside STOP, and the simulator key's ray"],
   ["--readout", ["--glow over --panel"], MARK, "the scan's rover"],
   ["--case", ["--ok", "--sim-back"], MARK, "the arrow on a turning wheel"],
-  // joy.js shades the stick's knob from --live at the canvas's centre
-  // toward --stick-rim 200 px out (src/drive.ts), and the well under it
-  // shades from --raised toward --case (css/panel.css) out to the box's
-  // corner. Either side of the knob's 2 px edge at rest, on the smallest
-  // stick (112 px) the knob is about 0.09 along and the well 0.30, and on
-  // the largest (400 px) the knob 0.46 and the well 0.34.
-  ["--live toward --stick-rim by 0.09", ["--raised toward --case by 0.30"], MARK, "the smallest stick's knob, at its edge"],
-  ["--live toward --stick-rim by 0.46", ["--raised toward --case by 0.34"], MARK, "the largest stick's knob, at its edge"],
+  // The knob shades from --live 5 px from its centre toward --stick-rim
+  // 200 px out (Driver.KNOB, src/drive.ts), inside a 2 px rim, its radius a
+  // quarter of the stick less 5 px (css/panel.css); the well under it shades
+  // from --raised toward --case out to the box's corner. Either side of the
+  // knob's rim at rest, on the smallest stick (112 px) the knob is about
+  // 0.08 along and the well 0.29, and on the largest (280 px) the knob 0.30
+  // and the well 0.33.
+  ["--live toward --stick-rim by 0.08", ["--raised toward --case by 0.29"], MARK, "the smallest stick's knob, at its edge"],
+  ["--live toward --stick-rim by 0.30", ["--raised toward --case by 0.33"], MARK, "the largest stick's knob, at its edge"],
   ["--readout", ["--sim-plate"], MARK, "the simulated rover's outline and nose"],
   ["--sim-back", ["--raised", "--panel", "--sim-plate"], MARK, "a backward wheel, in the room, its inset and its key"],
 
@@ -191,8 +192,8 @@ test("every look declares exactly the default look's tokens", () => {
 });
 
 // A token read but declared nowhere reads as nothing: a var() drops its
-// whole declaration, and lookToken() hands Blockly or joy.js an empty
-// colour.
+// whole declaration, and lookToken() hands Blockly or the browser's bar an
+// empty colour.
 // The look's tokens and panel.css's :root are everywhere; a stylesheet's own
 // (sim.css's .sim aliases, program.css's --dot) only in that stylesheet; a
 // script sets some on the element it styles (simview.ts's --room-aspect);

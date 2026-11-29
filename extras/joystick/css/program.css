@@ -16,8 +16,8 @@
    not, so the dot is green with its halo on either. In the tab's top right
    corner, over its padding and above the word's capitals, not after the
    word: there it widened the tab as it came and went, and at 320 px the
-   cell had no room for it. A tab is no stick's ancestor, and every button
-   in a cell is positioned already (panel.css), for its touch target. */
+   cell had no room for it. Every button in a cell is positioned already
+   (panel.css), for its touch target. */
 .tabs [role="tab"][data-running="yes"]::after {
   position: absolute;
   top: 3px;

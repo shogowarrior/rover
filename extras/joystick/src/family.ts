@@ -34,13 +34,12 @@
  *                       for none. "Needs Advanced" under a dashed Advanced
  *                       said the opposite of the wish (the reviewers' round
  *                       2).
- *   awaitPress(stick, on)
- *                       while on, that stick's caption ("move", the left
- *                       stick's label) or line ("pivot", the note) asks for
- *                       a fresh press of it, with data-tone="warn": the stick
- *                       has been let go of under the operator's thumb
- *                       (app.ts), and joy.js's knob, still following the
- *                       thumb, does not show it.
+ *   awaitPress(on)      while on, and the pivots are on, the pivot stick's
+ *                       line asks for a fresh press of it, with
+ *                       data-tone="warn": the stick was let go of under the
+ *                       operator's thumb as the pivots went off (app.ts),
+ *                       and a thumb still resting there once they are back
+ *                       drives nothing.
  *   family              the family chosen, FAMILY_PIVOT (the default) or
  *                       FAMILY_PIVOT_SIDEWAYS.
  *   onChange(fn)        fn(family) when the operator chooses the other.
@@ -55,9 +54,6 @@ import { Listeners, dom, pressSegment, segment } from "./support.ts";
 
 // The families the pivot stick drives in.
 export type PivotFamily = typeof FAMILY_PIVOT | typeof FAMILY_PIVOT_SIDEWAYS;
-
-// The sticks a fresh press can be asked of.
-export type AwaitedStick = "move" | "pivot";
 
 // The page's elements the selector keeps.
 export interface FamilySelectorElements {
@@ -93,10 +89,10 @@ export class FamilySelector {
 
   static TRANSLATE = "Translate";
 
-  // A caption's request, while a press is awaited. Short enough to keep to
-  // one line wherever a caption's own words do: a longer request wrapped on
-  // a narrow phone, and the stick below it moved under the thumb as it came
-  // and went (drive.ts).
+  // The pivot stick's line's request, while a press is awaited. Short
+  // enough to keep to one line wherever the line's own words do: a longer
+  // request wrapped on a narrow phone, and the stick below it moved under
+  // the thumb as it came and went (drive.ts).
   static PRESS_AGAIN = "Press again";
 
   // The pivot stick's line: the caveat while it is on, and what it waits
@@ -143,7 +139,7 @@ export class FamilySelector {
   #corners: Array<{ x: number; yUp: number; hint: HTMLSpanElement; path: SVGPathElement; text: HTMLSpanElement }> = []; // per corner
   #family: PivotFamily = FAMILY_PIVOT;
   #offered = false;
-  #awaiting = new Set<AwaitedStick>(); // the sticks a fresh press is asked of
+  #awaiting = false; // a fresh press of the pivot stick is asked for
   #wish: string | null = null; // what the line says while ADVANCED is wished (WISHED), or null
   #listeners = new Listeners<[PivotFamily]>();
 
@@ -187,9 +183,8 @@ export class FamilySelector {
     this.#render();
   }
 
-  awaitPress(stick: AwaitedStick, on: boolean): void {
-    if (on) this.#awaiting.add(stick);
-    else this.#awaiting.delete(stick);
+  awaitPress(on: boolean): void {
+    this.#awaiting = on;
     this.#render();
   }
 
@@ -217,9 +212,9 @@ export class FamilySelector {
     pad.dataset.off = offered ? "no" : "yes";
     pad.title = offered ? "" : FamilySelector.OFF_TITLE;
 
-    FamilySelector.#say(label, this.#awaiting.has("move") ? FamilySelector.PRESS_AGAIN : FamilySelector.TRANSLATE, this.#awaiting.has("move") ? "warn" : null);
+    FamilySelector.#say(label, FamilySelector.TRANSLATE, null);
     // A request for a press is for a stick that can take one.
-    const pressPivot = offered && this.#awaiting.has("pivot");
+    const pressPivot = offered && this.#awaiting;
     const wish = !offered && this.#wish;
     const tone = pressPivot ? "warn" : offered ? "caveat" : "off";
     const words = pressPivot ? FamilySelector.PRESS_AGAIN : offered ? FamilySelector.CAVEAT : wish || FamilySelector.OFF;

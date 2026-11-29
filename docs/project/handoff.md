@@ -474,7 +474,9 @@ app to install, served from this computer by `npm run serve`
 offline once installed, and takes MD5 from @noble/hashes; it weighed the
 popovers and graphs against libraries and kept them (features.md says
 why). The third brings simple UI improvements, the control stack among
-them, with the stick on nipplejs in joy.js's place.
+them: its sticks are on nipplejs now, in joy.js's place, painted by name
+so that a look change lets go of nothing (features.md, F11, "Done in PR
+3").
 
 ## Current work
 
@@ -559,6 +561,12 @@ and the next thread's task names that branch.
   block editor loads with no internet, its icons drawn; then `npm run
   serve`, install the app from `http://localhost:8767` in Chrome, stop the
   server, and check that the app opens and connects to the rover.
+- F11's stick check for the owner, which needs real fingers: on iOS
+  Safari and Android Chrome, drive with two thumbs, let a system gesture
+  cancel a held thumb, turn the phone under a held stick, and press the
+  box's corners; by mouse, drag out of the window, right- and ctrl-click
+  the sticks; and pick a look in Options under a held stick (it drives
+  on).
 - F10's check for the owner, which needs the rover: bench-checklist.md,
   section 3, step 4 (nine stops a sweep, a bottle at 18 degrees heard
   between `FL` and `F`, a sweep's time). F10's "Ideas, not built" in

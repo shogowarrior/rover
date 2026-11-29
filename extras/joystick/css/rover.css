@@ -3,7 +3,7 @@
    fan (scan.ts), the line saying who has control (heldby.ts), and the
    drawer of its log and graphs under the scan (roverlog.ts, graphs.ts).
    Every colour a token of css/looks.css, as in panel.css; the layout
-   tokens are panel.css's. Nothing here is an ancestor of a stick. */
+   tokens are panel.css's. */
 
 /* --- the rover's settings, first in Options ----------------------------------- */
 

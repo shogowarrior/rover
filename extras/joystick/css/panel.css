@@ -18,13 +18,11 @@
    thumbs; on a phone on its side the sticks run down the two edges, and
    the top and the view sit between them.
 
-   One rule shapes the layout: nothing that contains the stick may be
-   positioned, transformed, filtered or contained. joy.js places a touch by
-   its canvas's offsetParent, and any of those would make an ancestor that
-   offsetParent and put every touch off by the ancestor's offset (a test
-   reads every stylesheet for it). So the dock is at the foot of the screen
-   because it is the last row of a grid as tall as the screen, never because
-   it is fixed there. The top and the view are never ancestors of a stick. */
+   One rule shapes the layout: nothing may move a stick under a thumb
+   holding it, which lets go of the stick (src/drive.ts). So every row
+   around the sticks is one of a fixed height, and the dock is at the foot
+   of the screen because it is the last row of a grid as tall as the
+   screen. */
 
 /* --- tokens -------------------------------------------------------------- */
 
@@ -113,7 +111,7 @@
      custom property cannot fall back by being declared twice: an svh it
      held would only fail where used, leaving the stick unsized. */
   --svh: 1vh;
-  /* joy.js sizes the stick as it is built, and the Driver builds it again
+  /* nipplejs sizes the stick as it is built, and the Driver builds it again
      whenever --stick changes, letting go of a stick held then. So --stick
      must not depend on anything that settles later (a web font, a
      scrollbar); the viewport is enough. Upright, each stick is as wide as
@@ -278,10 +276,10 @@ input[type="range"]::-moz-range-thumb {
 /* --- menus (popover.ts) ------------------------------------------------------ */
 
 /* A menu hangs under its button, right edges together, over whatever is
-   below: the holder is positioned for it, and is never an ancestor of a
-   stick. Over the block editor and the simulator, which keep their own
-   layers inside them, and under the top (.bar, its own layer over them
-   all), which nothing may cover: Stop is there. A menu in the top hangs
+   below: the holder is positioned for it. Over the block editor, the
+   simulator and the sticks, which keep their own layers inside them, and
+   under the top (.bar, its own layer over them all), which nothing may
+   cover: Stop is there. A menu in the top hangs
    below its cells. */
 .menuHolder {
   position: relative;
@@ -735,10 +733,10 @@ input[type="range"]::-moz-range-thumb {
    so on the Drive tab the dock lands at the foot of the screen and nothing
    needs scrolling. And because the view is the one row that gives way,
    nothing in it (a fault, the connect card, its readouts) can grow it and
-   move the stick under a thumb that has not moved: joy.js reads the
-   canvas's place afresh on every move, so a stick that moved 13 px sent
-   another move. The view's content counts for nothing (min-height: 0, and
-   its parts give way inside it). The Program tab takes the rest under the
+   move the stick under a thumb that has not moved, which lets go of the
+   stick (src/drive.ts): a stick that moved 13 px under a still thumb once
+   sent another move. The view's content counts for nothing (min-height:
+   0, and its parts give way inside it). The Program tab takes the rest under the
    view, its editor growing to fill it, and the page scrolls past a short
    screen under the top stuck over it. --shell-top is the room above the
    top's cells, which the top takes into itself (.bar). */
@@ -797,7 +795,7 @@ body[data-target="simulator"] .shell {
    dropdowns go up to z-index 100000), which nothing may cover. The
    positioned box its link popover hangs from, below the cells, and the
    container whose width lays them out: one row from 900 px, a cell a row
-   below. Never an ancestor of a stick, so it may be all of these. */
+   below. */
 .bar {
   grid-area: head;
   position: sticky;
@@ -812,8 +810,7 @@ body[data-target="simulator"] .shell {
 
 /* A cell a row, 6 px apart: 86 px in all. The box the popovers hang
    from, 6 px below its foot: the link's from the chip's left edge, the
-   gear's right edges together (below). Never an ancestor of a stick, so
-   it may be positioned. */
+   gear's right edges together (below). */
 .cells {
   position: relative;
   display: grid;
@@ -1513,9 +1510,7 @@ body[data-link="down"] #connect {
    connect card or a switch of target cannot grow its row, and so move the
    dock under a held stick): what it holds trades height inside it.
    Positioned: on a phone on its side it lies over the dock's empty middle,
-   between the sticks, and takes its own presses there. Being neither
-   positioned nor contained matters only to a stick's ancestors, and it is
-   never one. */
+   between the sticks, and takes its own presses there. */
 .view {
   grid-area: view;
   position: relative;
@@ -1688,8 +1683,7 @@ body[data-target="simulator"] .view > :is(.scan, .readouts) { display: none; }
    its own, over the fan, whatever the fan's fade does: a faint fan is an
    SVG with an opacity, a stacking context of its own, which painted over
    the unpositioned card and took every press of its buttons (the
-   reviewers' round 2: the first screen's Connect did nothing). It is in
-   the view, never a stick's ancestor, so it may be positioned. */
+   reviewers' round 2: the first screen's Connect did nothing). */
 .connectCard {
   position: relative;
   z-index: 1;
@@ -2203,16 +2197,11 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   white-space: nowrap;
 }
 
-/* A stick let go of under the operator's thumb (a new look, say): the
-   caption asks for a fresh press until the next one. */
-#stickLabel[data-tone="warn"] { color: var(--warn); }
-
 #movePad { grid-area: move; }
 
 #pivotPad { grid-area: pivot; }
 
-/* A stick and its quadrant hints share one grid cell, so the hints lie
-   over the stick without anything being positioned. */
+/* A stick and its quadrant hints share one grid cell. */
 .stickArea {
   display: grid;
   justify-self: center;
@@ -2220,18 +2209,31 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
 
 .stickArea > * { grid-area: 1 / 1; }
 
-/* The well joy.js draws its ring and knob in, with a notch on each axis.
-   joy.js sizes its canvas from this box as it is built. The box is always
-   --stick, never stretched by the canvas, so the Driver sees it take a new
-   size and builds the stick again at it. Anything that moves or resizes
-   the box under a held stick lets go of it (src/drive.ts), so nothing above
-   it may change height while it is held. */
+/* The stick's box: the whole square takes a press, corners and all, as it
+   always has (nipplejs makes it touch-action: none, so a thumb there pans
+   and zooms nothing). The Driver builds nipplejs's stick at the box's
+   size. The box is always --stick, never stretched by what is in it, so
+   the Driver sees it take a new size and builds the stick again at it.
+   Anything that moves or resizes the box under a held stick lets go of it
+   (src/drive.ts), so nothing above it may change height while it is held.
+   Positioned, since nipplejs places its knob in the box, and isolated,
+   since it lifts the knob to z-index 999: kept inside the box, so the
+   knob never rises over a menu or a card the page layers at z-index 1. */
 #stick,
 #pivotStick {
-  display: grid;
-  place-items: center;
+  position: relative;
+  isolation: isolate;
   width: var(--stick);
   height: var(--stick);
+}
+
+/* The well the knob travels in, round in the square box, with a notch on
+   each axis. */
+#stick::before,
+#pivotStick::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
   background:
     linear-gradient(var(--faint), var(--faint)) 50% var(--s-2) / 2px var(--notch) no-repeat,
@@ -2242,14 +2244,33 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   box-shadow: inset 0 3px 14px var(--shade), inset 0 0 0 1px var(--rule);
 }
 
+/* nipplejs's knob (.front) and the ring it travels in (.back), painted in
+   the look's colours by the Driver (Driver.KNOB, Driver.RING) and drawn
+   here at the proportions the sticks have always had: the knob half the
+   box less 10 px across, the ring half the box and 50 px, the knob's
+   travel a quarter of the box. nipplejs writes its own sizes into each,
+   and makes the knob half see-through, inline: these win over both. */
+#stick .front,
+#pivotStick .front {
+  width: calc(var(--stick) / 2 - 10px) !important;
+  height: calc(var(--stick) / 2 - 10px) !important;
+  margin: calc(5px - var(--stick) / 4) 0 0 calc(5px - var(--stick) / 4) !important;
+  opacity: 1 !important;
+}
+
+#stick .back,
+#pivotStick .back {
+  width: calc(var(--stick) / 2 + 50px) !important;
+  height: calc(var(--stick) / 2 + 50px) !important;
+  margin: calc(-25px - var(--stick) / 4) 0 0 calc(-25px - var(--stick) / 4) !important;
+}
+
 /* Off under NORMAL (family.ts): drawn faded, its hints with it, and deaf
    to a touch, which lands on the pad instead, whose title says why. The
    Driver takes no press from it either. The pad takes that touch as the
-   stick would (joy.js sets touch-action: none on a stick's box): a thumb
-   resting there pans, zooms or calls out nothing, which would move the
-   page, and the other stick under its thumb with it. Opacity, which no
-   rule on a stick's ancestors may be a containing block for
-   (panel.test.ts). */
+   stick would (nipplejs sets touch-action: none on a stick's box): a
+   thumb resting there pans, zooms or calls out nothing, which would move
+   the page, and the other stick under its thumb with it. */
 #pivotPad[data-off="yes"] {
   opacity: 0.45;
   touch-action: none;
@@ -2258,18 +2279,18 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
 
 #pivotPad[data-off="yes"] #pivotStick { pointer-events: none; }
 
-/* Off, its knob grey, not the operator's blue: joy.js paints it once, in
-   --live, and the faded blue still read as a stick to use (the review's
-   laptops 5). A filter on the canvas itself, never on an ancestor: it is
-   no containing block for anything, so joy.js still places a touch by the
-   canvas's offsetParent. Its ring and notches are grey already. */
-#pivotPad[data-off="yes"] canvas { filter: grayscale(1); }
+/* Off, its knob grey, not the operator's blue: the faded blue still read
+   as a stick to use (the review's laptops 5). Its ring and notches are
+   grey already. */
+#pivotPad[data-off="yes"] .front { filter: grayscale(1); }
 
 /* The stick's own box, a label in each corner, clear of the stick's ring.
-   pointer-events: none, so every touch still lands on joy.js's canvas. It
-   reaches a little past the stick on each side, into the column gap: on a
-   short phone's smaller stick, "Left back" and "Right back" met. */
+   pointer-events: none, so every touch still lands on the stick's box.
+   Positioned, so that it paints over the box, which is. It reaches a
+   little past the stick on each side, into the column gap: on a short
+   phone's smaller stick, "Left back" and "Right back" met. */
 .hints {
+  position: relative;
   width: calc(var(--stick) + 2 * var(--s-2));
   height: var(--stick);
   margin-inline: calc(-1 * var(--s-2));
@@ -2326,8 +2347,8 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
    arrows alone said nothing a word does, and looked like controls (the
    review's phones 22); wrapped to two lines ("Right" over "back") they
    crowded the ring (the critic's round 1). The stick's family over it
-   says what it does. Not a stick's ancestor, so it may be a container.
-   After the rules that lay a corner out, which would show it again. */
+   says what it does. After the rules that lay a corner out, which would
+   show it again. */
 @container hints (max-width: 189.98px) {
   .hint { display: none; }
 }
@@ -2337,7 +2358,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
    page's smallest touch targets: the review's phones 21, tablets 14), 32
    with its track, and its words the top's 13 px. Its area's width is the
    container's, so the words step down where the area is narrow, never
-   past it. Not a stick's ancestor, so it may be a container. */
+   past it. */
 .family {
   grid-area: family;
   align-self: center;
@@ -2367,8 +2388,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
 }
 
 /* Its touch target 44 px, over the caption row's height and the gaps
-   round it, as the top's controls take their cell's padding. Not a
-   stick's ancestor, so it may be positioned. */
+   round it, as the top's controls take their cell's padding. */
 .family .segmented button::before {
   content: "";
   position: absolute;
@@ -2388,7 +2408,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
    the line has, the pivot stick's column on a phone on its side at its
    112 px floor and the gap beside it (below), or a short laptop's stacked
    column at its 120 px floor. Its row spans both sticks where they sit
-   side by side. No stick's ancestor. */
+   side by side. */
 .noteLine {
   grid-area: note;
   display: flex;
@@ -2422,8 +2442,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
 /* The rotate buttons, under the translate stick: 36 px tall, a pill each,
    the icon and the word. Each button's touch target reaches over the
    gap above it and the dock's padding under it, to 44 px, as the top's
-   controls do over their cell's padding: not a stick's ancestor, so it
-   may be positioned. */
+   controls do over their cell's padding. */
 .spin {
   grid-area: spin;
   display: grid;
@@ -2459,8 +2478,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
    to 11 px were the dock's smallest (the review's phones 20), and on an
    upright phone the speed takes the room they left (below). Each button
    keeps its words in its title and its name (aria-label), and its arrow
-   says which way it turns. Not an ancestor of a stick, so it may be a
-   container. */
+   says which way it turns. */
 @container spin (max-width: 155.98px) {
   .spinWord { display: none; }
 }

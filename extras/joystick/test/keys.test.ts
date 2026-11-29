@@ -552,15 +552,15 @@ test("keys: on the simulator target they drive the simulator, and Space stops th
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("keys: a drive key is a press, and answers a stick's request for one", () => {
-  const { page } = connected();
+test("keys: a drive key is a press, and answers the pivot stick's request for one", () => {
+  const { page } = connected(telemetry({ scheme: "ADVANCED" }));
   page.evalIn("globalThis.__presses = []; driver.onManualInput((stick) => __presses.push(String(stick)))");
-  page.evalIn("familySelector.awaitPress('move', true)");
-  check(page.$("stickLabel").textContent === page.evalIn("FamilySelector.PRESS_AGAIN"), "the caption asks for a press");
+  page.evalIn("familySelector.awaitPress(true)");
+  check(page.$("pivotNote").textContent === page.evalIn("FamilySelector.PRESS_AGAIN"), "the line asks for a press");
   down(page, "w");
   down(page, "w", { repeat: true });
   check(page.evalIn("__presses").join() === "undefined", `one press, the repeat none: ${page.evalIn("__presses")}`);
-  check(page.$("stickLabel").textContent === page.evalIn("FamilySelector.TRANSLATE"), "a key press answers it, as any drive press does");
+  check(page.$("pivotNote").textContent === page.evalIn("FamilySelector.CAVEAT"), "a key press answers it, as any drive press does");
   up(page, "w");
   check(page.evalIn("__presses").length === 1, "a release is not a press");
   check(page.errors.length === 0, `errors ${page.errors}`);

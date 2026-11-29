@@ -252,7 +252,7 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
 | think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
-| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements next |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements under way (PR 3), the sticks on nipplejs done |
 | i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
 | and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
 
@@ -621,10 +621,11 @@ stuff all over the place."
 **Binding rules.** AGENTS.md describes the current wide layout (two column
 widths, Stop under the controls) and must be rewritten with it. `--stick`
 budgets the Drive column, and the Driver (`drive.ts`) builds the stick
-again whenever `--stick` changes (joy.js sizes it only once), so it must
-stay a function of the viewport only. The stick-ancestor,
-landscape-fault, landscape-caveat and token checks in `panel.test.ts` all
-bind. Layout has no Node test: measure it in a browser.
+again whenever `--stick` changes (joy.js sized it only once, and so does
+nipplejs since F11's PR 3), so it must stay a function of the viewport
+only. The stick-ancestor (since F11's PR 3, the check that each stick's
+box is positioned and isolated), landscape-fault, landscape-caveat and
+token checks in `panel.test.ts` all bind. Layout has no Node test: measure it in a browser.
 
 **Proposal.** One `--rail` width for both tabs, used by every part of the
 right column (address, note, fault, scan, readouts, Autonomous), the foot
@@ -1157,7 +1158,8 @@ scheme. The pad's right stick is never read (`src/Gamepad.cpp` copies only
 right-stick fields), so neither controller has a second working stick today.
 
 **Binding rules.** joy.js is vendored and stays unmodified; two canvases work
-only if neither has a positioned or contained ancestor. The box-move and
+only if neither has a positioned or contained ancestor (since F11's PR 3 the
+sticks are nipplejs's, each in a positioned, isolated box). The box-move and
 resize rules, and "nothing above the stick changes height while held", apply
 to both sticks. A mapping shared with the pad lives in `Kinematics`,
 `mecanum.ts` and `test/vectors/stick_moves.json`, and a pad change runs
@@ -1205,8 +1207,9 @@ reaches the same pivots with L1 or R1 held).
 
 **Tests.** The stick, touch and rotate arbitration tests, `setFamily`
 re-steering, the resize/refit/box-move tests, the stick-ancestor check (both
-canvases), the quadrant and scheme-flip tests, `fake-dom.js` (a second canvas
-and joy.js capture); `mecanum.test.ts` and the vectors if the mapping is new;
+canvases; since F11's PR 3, both boxes positioned and isolated), the quadrant
+and scheme-flip tests, `fake-dom.js` (a second canvas and joy.js capture;
+since F11's PR 3, the sticks as nipplejs writes them); `mecanum.test.ts` and the vectors if the mapping is new;
 `test_kinematics` and `test_gamepad` if the pad changes.
 
 **Done when** every layout shows both sticks and the same controls under both
@@ -1572,28 +1575,32 @@ on each change, and a script holds every look to WCAG AA.
   phone's own font may still cut one (the fault's card under it says it in
   full).
 - What takes a colour as a plain value is given it again on a change:
-  joy.js's stick (built again, letting go of a held stick first as a scheme
-  change does: one STOP only if it was driving, and its caption asks for a
-  fresh press), Blockly's theme and the browser's `theme-color`, which
+  Blockly's theme and the browser's `theme-color`, which
   is painted before the first paint too (since F11 by a script first in
-  `index.html`'s `<body>`, once the stylesheets are in). The stick's knob
+  `index.html`'s `<body>`, once the stylesheets are in). joy.js's stick was
+  too, built again, letting go of a held stick first as a scheme change
+  does (one STOP only if it was driving, and its caption asked for a fresh
+  press); since F11's PR 3 nipplejs draws it, painted by name through
+  `var()`, so a look change repaints it as it stands and lets go of
+  nothing. The stick's knob
   shades toward a rim of its look's own (`--stick-rim`): Console Dark's was
   the one `drive.ts` gave joy.js before (`#1c1e21`), and a light look's its
   dark teal, where the case colour had faded the knob into its well; since
   [F7](#f7-darker-looks-and-a-dark--light-toggle) every look's rim is a dark
   blue (Console Dark's `#1d3f73`). A
-  look picked on the Program tab is drawn on the stick as the Drive tab is
-  shown.
-  Where no look can be read (`css/looks.css` missing), the stick takes
-  joy.js's own colours, and Stop still works.
+  look picked on the Program tab was drawn on joy.js's stick as the Drive
+  tab was shown; by name, it is on the stick at once.
+  Where no look can be read (`css/looks.css` missing), the stick took
+  joy.js's own colours; since F11's PR 3 it is drawn in none, as is
+  everything else painted through `var()`, and it and Stop still work.
 - `test/looks.test.ts` holds every look to the same tokens, fails a colour
   written into any other stylesheet, and holds each pairing of ink and
   surface in its audit (a hand-kept list: a new pairing adds its row) to its
   contrast: text 4.5:1, marks 3:1, quiet marks 1.1:1, and Field's ink 7:1
   and its rules 3:1. It found the scan's red echo wedge under 3:1 on the
   card at 85% opacity, so an echo's wedge is drawn whole now. Its audit
-  takes in the stick's knob as joy.js shades it, at the smallest and the
-  largest stick.
+  takes in the stick's knob as the Driver shades it (joy.js until F11's
+  PR 3), at the smallest and the largest stick.
 
 **Not carried over, and why.**
 - Word Finder's Settings is a modal pane, the page behind it inert. Options
@@ -2486,6 +2493,58 @@ reviewed on its own and nothing is lost on the way:
   (no positioned ancestor, a stick built again to resize or recolour it),
   but it is the control that drives the rover, so it changes with the
   Drive tab's rework and its hand check, not on its own.
+
+**Done in PR 3.**
+
+*The sticks, on nipplejs.*
+
+- **nipplejs 1.0.4** (from npm, typed, kept up) draws and reads both
+  sticks in joy.js's place. joy.js is gone from `src/vendor/`, and with it
+  the workarounds it needed: a fake touchend, the refit hacks, the guard
+  against an older stick, the colours read from the look for its canvas.
+  The Driver (`drive.ts`) builds each stick in its box, centred, its reach
+  half the box, and keeps every rule it had: only a primary press arms a
+  stick, a fresh press after any let-go, the deadzone, the let-go on a box
+  that moves or a window that resizes, a cancelled touch, no context menu.
+- **Painted by name.** The knob and the ring are CSS backgrounds in
+  `--live`, `--stick-rim` and `--stick-ring` through `var()` (`Driver.KNOB`,
+  `Driver.RING`), so a look change repaints them as they stand: it sends
+  nothing, lets go of nothing and rebuilds nothing. A look picked in
+  Options no longer stops a held stick.
+- **The same stick to the hand.** The whole square box takes a press, as
+  joy.js's canvas did, the round well drawn in it; the knob, the ring and
+  the travel keep joy.js's proportions (`css/panel.css` sets them over
+  nipplejs's own, and its half see-through knob); off under NORMAL, the
+  pivot stick's knob is grey. The contrast audit's knob rows are
+  recomputed for the new shading.
+- **A press measures the stick where it is** (`reposition()`): a box that
+  moved with nothing held, the view's row changing height say, drives the
+  right way at the next press, where nipplejs would measure from its old
+  place.
+- **One let-go, one STOP.** A let-go ends nipplejs's stick too, after the
+  Driver has forgotten it, so the end it reports sends nothing more, and
+  before a rebuild destroys it, which nipplejs reports on the console under
+  a press. A rebuild lets go of the rebuilt stick alone: the other drives
+  on.
+- **Each stick's box is positioned and isolated,** where no ancestor of a
+  stick could be positioned before: nipplejs places its knob in the box and
+  lifts it to z-index 999, which, unisolated, would lift it over every menu
+  and card the page layers at z-index 1. None hangs over a stick at any
+  size measured, from 568 x 320 to 1280 x 800. The rule and every comment
+  it justified are gone.
+- **Only the pivot stick asks for a fresh press** ("Press again",
+  `FamilySelector.awaitPress()`): the translate stick asked only after a
+  look change let go of it.
+- **Tests** read each stick from what nipplejs writes into the page (the
+  knob's offset, the ring's size, a new stick on a rebuild, the colours),
+  with nipplejs as shipped and its animation frames on the fake clock; the
+  spy in joy.js's place is gone. New: a press after the stick moved with
+  nothing held drives where it is now; a right-button press moves no knob;
+  Stop under a resting thumb recentres the knob; a rebuild under a held
+  touch says nothing on the console and drives nothing; a rebuild of one
+  stick lets go of it alone; a look change under both sticks held; each
+  box positioned and isolated; and a page that warns or errors on the
+  console fails its test.
 
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured

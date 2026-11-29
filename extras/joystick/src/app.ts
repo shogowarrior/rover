@@ -64,7 +64,6 @@
  *                    loaded apart from the rest so driving never waits
  *   pwa.ts           becomeAnApp(): the page as an app to install, where it
  *                    is served from this computer
- *   vendor/joy.js    JoyStick: the stick, vendored unmodified
  *   env.d.ts         __PANEL_BUILD__: the commit the build says the page
  *                    was built from (vite.config.ts)
  *
@@ -182,8 +181,8 @@ const driven: { simulator: SimTarget | null; send(frame: Command): void } = {
 };
 
 // Built while the Drive tab is still showing, before the tabs restore the one
-// last chosen: joy.js sizes the stick from its container as it is built, and a
-// hidden container has no size.
+// last chosen: the Driver builds each stick at its box's size, and a box in a
+// hidden tab has none.
 export const driver = new Driver({
   link: driven,
   stick: byId("stick"),
@@ -342,26 +341,21 @@ familySelector.onChange((family) => driver.setFamily(family));
 // redirects a held stick. Away from ADVANCED a held pivot stick lets go
 // (Driver.enablePivots: one STOP, only if it was driving), and it drives
 // again only from a fresh press once ADVANCED is back, which its line asks
-// for then (FamilySelector.awaitPress); a link that goes takes the requests
+// for then (FamilySelector.awaitPress); a link that goes takes the request
 // with it. The translate stick sends the same moves under either scheme, so
 // it drives on.
-const answerPresses = () => {
-  familySelector.awaitPress("move", false);
-  familySelector.awaitPress("pivot", false);
-};
 schemeToggle.onChange((scheme) => {
   const advanced = scheme === SCHEME_ADVANCED;
   const letGo = driver.enablePivots(advanced);
   familySelector.offer(advanced);
-  if (scheme === null) answerPresses();
-  else if (letGo) familySelector.awaitPress("pivot", true);
+  if (scheme === null) familySelector.awaitPress(false);
+  else if (letGo) familySelector.awaitPress(true);
 });
-// A press answers a request: a stick's press its own, since a thumb still
-// resting on the other stick drives nothing; a press of anything else both,
-// since the operator has taken the rover in hand again.
+// A press answers the request: a press of the pivot stick, or of anything
+// but the translate stick, since the operator has taken the rover in hand
+// again; a thumb resting on the pivot stick drives nothing meanwhile.
 driver.onManualInput((stick) => {
-  if (stick !== "pivot") familySelector.awaitPress("move", false);
-  if (stick !== "move") familySelector.awaitPress("pivot", false);
+  if (stick !== "move") familySelector.awaitPress(false);
 });
 
 /* --- tabs ---------------------------------------------------------------- */
@@ -675,17 +669,16 @@ runner.onState((state, { kind }) => {
 });
 
 // Leaving the Drive tab lets go of the held sticks (one STOP, only if one
-// was driving): hidden, a stick can no longer be steered or centred, since
-// joy.js throws on every move of a canvas with no layout, and the last move
-// went on repeating until the thumb lifted. On the rover a held rotate
-// button carries on, as it has nothing to steer and its release still
-// arrives; a program or an exploring rover is left alone. On the simulator
+// was driving): hidden, a stick can no longer be steered or centred, and
+// the last move went on repeating until the thumb lifted. On the rover a
+// held rotate button carries on, as it has nothing to steer and its release
+// still arrives; a program or an exploring rover is left alone. On the simulator
 // it goes too: off the Drive tab the view plays at the operator's speed,
 // and at 4x each re-sent move ran out before the next (holdSimPlayback).
 //
 // Blockly sizes its workspace from its container, and a hidden tab has no
 // size: fit it again whenever the tab is shown. So with the sticks, whose
-// look or size may have changed while they were hidden (Driver.shown). The
+// size may have changed while they were hidden (Driver.shown). The
 // simulator's playback is held at 1x on the Drive tab alone.
 tabs.onChange((tab) => {
   if (tab.id === "tabDrive") driver.shown();
@@ -765,16 +758,10 @@ export const lookPicker = new LookPicker({ flavours: byId("flavourChoice"), them
 new Popover(byId("options"), byId("optionsPanel"));
 
 // Whatever took the look's colours as plain values when it was built takes
-// the new look's: the stick's knob, which joy.js paints into its canvas,
-// and the block editor's Blockly theme (look.ts paints the browser's own
-// bar). Anything styled with var() follows by itself. Rebuilt, the sticks
-// let go of what they hold (one STOP, only if a stick was driving), and the
-// caption of each that was deflected asks for a fresh press; nothing else is
-// sent.
-lookPicker.onChange(() => {
-  for (const stick of driver.restyle()) familySelector.awaitPress(stick, true);
-  programTab.restyle();
-});
+// the new look's: the block editor's Blockly theme (look.ts paints the
+// browser's own bar). Anything styled with var() follows by itself, the
+// sticks among them, so a new look lets go of nothing and sends nothing.
+lookPicker.onChange(() => programTab.restyle());
 
 /* --- firmware updates ---------------------------------------------------- */
 

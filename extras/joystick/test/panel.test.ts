@@ -1,4 +1,4 @@
-// The panel's regression harness: the real index.html, joy.js and panel
+// The panel's regression harness: the real index.html, nipplejs and panel
 // modules, built by Vite, run against fake-dom.ts's DOM, WebSocket and
 // virtual clock.
 //
@@ -8,7 +8,7 @@
 // only the first, so one run shows the whole of a regression.
 import fs from "node:fs";
 import path from "node:path";
-import { loadPage, all, flush, connectOpen, pageFrames, found, title, attribute, connected, names, count, stickTouch, mouseStick, stickBuilt, sticksBuilt, reach, knob, knobColours, press, lift, toSimulator, toRover, answer } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, pageFrames, found, title, attribute, connected, names, count, stickTouch, mouseStick, stickBuilt, sticksBuilt, reach, knob, stickPaint, press, lift, toSimulator, toRover, answer } from "./fake-dom.ts";
 import type { Page, Node_, FakeSocket, FakeEvent, PageOptions, StickTouch, Answer } from "./fake-dom.ts";
 import { vectors, CODES, NAMES, FRAMES, telemetry } from "./firmware.ts";
 import { stylesheet, cssRules, blockRules, outside, bodyOf, firstBodyOf, listBodyOf, defaultLook, tokensOf, type CssRule } from "./css.ts";
@@ -408,7 +408,7 @@ test("touchcancel on the stick stops the repeat and recentres the knob", () => {
   check(names(ws).every((n) => n === "MOVE_FORWARD") && count(ws) >= 5, `drove ${names(ws)}`);
   check(knob(page).y !== 0, "knob deflected");
   const before = count(ws);
-  s.cancel(); // dispatched on the canvas, bubbles to #stick
+  s.cancel();
   page.clock.advance(3000);
   check(names(ws, before).join() === "STOP", `after cancel ${names(ws, before)}`);
   check(knob(page).x === 0 && knob(page).y === 0, `knob at ${JSON.stringify(knob(page))}`);
@@ -465,7 +465,7 @@ test("two thumbs: tapping the stick leaves a held rotate button driving", () => 
   const ws = connectOpen(page);
   press(page, page.$("cw"), 2);
   const s = stickTouch(page, 1);
-  s.start(); s.end(); // a tap: joy.js reports centre
+  s.start(); s.end(); // a tap: the stick reports centre
   s.start(); s.move(10, -40); s.end(); // a flick
   page.clock.advance(1000);
   const sent = names(ws);
@@ -512,7 +512,7 @@ test("mouse: blur mid-drag with the mouseup lost, then a bare mousemove sends no
   mark = count(ws);
   ws.serverMsg(telemetry()); // exploring again, from elsewhere
   page.clock.advance(2000);
-  m.move(185, 0); // back on the page, no button down; joy.js still thinks it is pressed
+  m.move(185, 0); // back on the page, no button down
   page.clock.advance(1000);
   check(count(ws) === mark, `sent ${names(ws, mark)}`);
   // A fresh press drives again.
@@ -531,9 +531,13 @@ test("touch: Stop under a resting thumb latches until the thumb presses again", 
   check(names(ws, mark).join() === "STOP", `stop ${names(ws, mark)}`);
   mark = count(ws);
   page.clock.advance(1000);
+  // The knob goes back to the centre under the thumb, and stays there: the
+  // stick shows it was let go of.
+  check(knob(page).x === 0 && knob(page).y === 0, `the knob after Stop at ${JSON.stringify(knob(page))}`);
   s.move(0, -82); s.move(20, -60); // the thumb twitches
   page.clock.advance(1000);
   check(count(ws) === mark, `twitch sent ${names(ws, mark)}`);
+  check(knob(page).x === 0 && knob(page).y === 0, `the knob after the twitch at ${JSON.stringify(knob(page))}`);
   s.end(); // lifting sends nothing either: nothing is being driven
   check(count(ws) === mark, `lift sent ${names(ws, mark)}`);
   s.start(); s.move(0, -80);
@@ -578,13 +582,16 @@ test("right-click and ctrl-click on the stick never drive, menu suppressed", () 
     m.move(-100, 40);
     page.clock.advance(1000);
     check(count(ws) === 0, `${JSON.stringify(press)}: sent ${names(ws)}`);
+    // Nor does the knob move: the stick never saw the press.
+    check(knob(page).x === 0 && knob(page).y === 0, `${JSON.stringify(press)}: the knob at ${JSON.stringify(knob(page))}`);
+    check(page.errors.length === 0, `${JSON.stringify(press)}: errors ${page.errors}`);
   }
 });
 
 test("a right-drag after a normal left press-and-release does not drive", () => {
   const { page, ws } = connected(telemetry(), { touch: false });
   const m = mouseStick(page);
-  m.down(); m.up(); // a plain click on the stick: joy.js reports centre, nothing driven
+  m.down(); m.up(); // a plain click on the stick: it reports centre, nothing driven
   m.down({ button: 2 }); m.move(0, -95);
   page.clock.advance(1000);
   check(count(ws) === 0, `sent ${names(ws)}`);
@@ -967,7 +974,8 @@ test("speed slider re-speeds a held move (throttled)", () => {
 
 // The slider is the operator's speed cap, and the stick sends a share of it:
 // its deflection, out of 100, measured from the centre and capped at full.
-// joy.js clamps each axis on its own, so a full diagonal reaches 141.
+// The knob stops at the edge of its travel, so a full diagonal reaches full
+// and no further.
 test("stick speed is its deflection times the slider, capped at the slider, and nothing inside the deadzone", () => {
   const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
   page.$("speed").value = "128";
@@ -1802,9 +1810,8 @@ test("tabs: switching leaves a held control driving, and Stop and Autonomous on 
   check(page.$("programTab").tagName === "SECTION", "#programTab is a section");
 });
 
-// In a browser, joy.js throws on every move of a canvas with no layout (its
-// offsetParent is null), so a stick held as the Drive tab hid could neither
-// be steered nor centred: its last move repeated until the thumb lifted.
+// A stick held as the Drive tab hid can be neither steered nor centred:
+// with joy.js, its last move repeated until the thumb lifted.
 test("tabs: leaving the Drive tab lets go of a held stick: one STOP, then nothing until a fresh press", () => {
   {
     const page = loadPage();
@@ -1896,7 +1903,7 @@ test("tabs: the last tab comes back, with the stick sized before it was hidden",
 
 /* --- the stick follows its box's size ------------------------------------ */
 
-// joy.js sizes its canvas once, as it is built; the Driver builds it again
+// nipplejs sizes a stick once, as it is built; the Driver builds it again
 // when the stick's box settles at a new size, and lets go of a held stick
 // when a window resize moves or resizes its box. The rebuilds need the page's
 // ResizeObserver, which loadPage gives with frames.
@@ -1932,7 +1939,7 @@ test("stick: a resize rebuilds the stick at the new size once it settles, and se
   check(reach(page) === 230 / 4, `rebuilt for ${reach(page) * 4} px`);
 
   // Hidden behind the Program tab the box has no size, and shown again it
-  // has the one it had: neither is a new canvas.
+  // has the one it had: neither is a new stick.
   page.fire(page.$("tabProgram"), "click");
   resizeStick(page, 230);
   page.fire(page.$("tabDrive"), "click");
@@ -1956,8 +1963,11 @@ function stoppedByRebuild(page: Page, ws: FakeSocket, from: number, move: string
   return sent.pop() === "STOP" && sent.every((n: string) => n === move) && ws.sentAt[count(ws) - 1] === page.clock.now();
 }
 
-test("stick: a rebuild under a held stick sends one STOP, then nothing until a fresh press", () => {
-  // By touch: the thumb stays on the old canvas, and moves on it.
+// A stick built again under a press is ended first: nipplejs forgets a
+// press only as it ends, and one destroyed under it reported each later
+// move of that pointer as an error on the console.
+test("stick: a rebuild under a held stick sends one STOP, then nothing until a fresh press, and nothing on the console", () => {
+  // By touch: the thumb stays where it was, and moves on.
   {
     const page = loadPage({ frames: true });
     const ws = connectOpen(page);
@@ -1969,20 +1979,18 @@ test("stick: a rebuild under a held stick sends one STOP, then nothing until a f
     resizeStick(page, 180);
     check(stoppedByRebuild(page, ws, mark, "MOVE_FORWARD"), `rebuilt under the thumb ${names(ws, mark)}`);
     check(reach(page) === 180 / 4, `rebuilt for ${reach(page) * 4} px`);
+    check(sticksBuilt(page.$("stick")).length === 1, `one stick in the box: ${sticksBuilt(page.$("stick")).length}`);
     mark = count(ws);
     thumb.move(30, -60); thumb.move(0, -80);
     page.clock.advance(1000);
-    check(count(ws) === mark, `the thumb on the old canvas sent ${names(ws, mark)}`);
+    check(count(ws) === mark, `the thumb resting there sent ${names(ws, mark)}`);
     thumb.end();
     check(count(ws) === mark, `lifting it sent ${names(ws, mark)}`);
-    const fresh = stickTouch(page, 1);
+    check(page.errors.length === 0, `the thumb's moves and lift, on the console: ${page.errors}`);
+    // A browser may give the next touch the lifted one's id.
+    const fresh = stickTouch(page, 0);
     fresh.start(); fresh.move(0, -50);
     check(names(ws, mark).join() === "MOVE_FORWARD", `a fresh press drove ${names(ws, mark)}`);
-    // The old JoyStick still listens on the document, and still holds the
-    // first thumb's identifier: another finger given it, lifting elsewhere,
-    // must not stop the stick the new thumb holds.
-    page.fire(page.$("cw"), "touchend", { targetTouches: [], changedTouches: [{ identifier: 0 }] });
-    check(names(ws, mark).join() === "MOVE_FORWARD", `the old JoyStick's report stopped the new stick: ${names(ws, mark)}`);
     fresh.end();
     check(names(ws, mark).join() === "MOVE_FORWARD,STOP", `the fresh press let go of ${names(ws, mark)}`);
     check(page.errors.length === 0, `errors ${page.errors}`);
@@ -2003,6 +2011,7 @@ test("stick: a rebuild under a held stick sends one STOP, then nothing until a f
     check(count(ws) === mark, `the mouse still down sent ${names(ws, mark)}`);
     m.up();
     check(count(ws) === mark, `the mouseup sent ${names(ws, mark)}`);
+    check(page.errors.length === 0, `the mouse's moves and release, on the console: ${page.errors}`);
     const fresh = mouseStick(page);
     fresh.down(); fresh.move(0, -95);
     check(names(ws, mark).join() === "MOVE_FORWARD", `a fresh click drove ${names(ws, mark)}`);
@@ -2026,8 +2035,7 @@ test("stick: a rebuild under a held stick sends one STOP, then nothing until a f
 
 // A resize of the window that leaves the stick's box at (left, top), its
 // size unchanged (one that changes the size builds the stick again, which
-// the rebuild tests hold). joy.js measures a thumb against where the box
-// is now.
+// the rebuild tests hold), under a thumb resting where it was.
 function moveStick(page: Page, left: number, top: number, id = "stick") {
   page.$(id).offsetLeft = left;
   page.$(id).offsetTop = top;
@@ -2146,8 +2154,8 @@ test("stick: a resize that changes the stick's size lets go of a held stick at o
 
 // A move of the stick that no resize reports: a row above it coming or going
 // (on a short phone, the address put away as the link comes up), or
-// the page scrolling. joy.js measures the resting thumb against the box where
-// it is now, so its next report would be another motion.
+// the page scrolling. The resting thumb now rests on another part of the
+// stick than the one it pushed, so its next report lets go instead.
 test("stick: a move no resize reports lets go of a held stick at its next report, then nothing until a fresh press", () => {
   {
     const page = loadPage();
@@ -2217,12 +2225,28 @@ test("stick: a press is measured against the box its own redraw leaves", () => {
   check(names(ws).slice(-1).join() === "STOP", `let go ${names(ws).slice(-1)}`);
 });
 
+// The stick measures a press against where it last saw itself. Moved by the
+// layout with nothing held and no resize to say so, a press at the centre
+// it shows drove at full speed the way it had moved, the push forward after
+// it backward.
+test("stick: a fresh press after the stick moved with nothing held, and no resize, drives where the stick is now", () => {
+  const page = loadPage();
+  const ws = connectOpen(page);
+  page.$("stick").offsetTop = 60;
+  const thumb = stickTouch(page, 0);
+  thumb.start();
+  check(count(ws) === 0 && knob(page).x === 0 && knob(page).y === 0, `a press at the stick's centre sent ${names(ws)}, the knob at ${JSON.stringify(knob(page))}`);
+  thumb.move(0, -30);
+  thumb.end();
+  check(names(ws).join() === "MOVE_FORWARD,STOP", `the push forward drove ${names(ws)}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
 /* --- two sticks ------------------------------------------------------------ */
 
 // The translate stick and the pivot stick, held at once by two thumbs, as
-// on a gamepad. Each JoyStick follows only the touch that started on its
-// own canvas (joy.js checks the touch's target and identifier), and the
-// Driver tracks each stick apart.
+// on a gamepad. Each stick follows only the pointer that pressed it
+// (nipplejs keeps each by its id), and the Driver tracks each stick apart.
 
 test("sticks: two thumbs at once: the stick pressed last drives, and letting go of it hands the rover to the other", () => {
   const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
@@ -2367,7 +2391,10 @@ test("sticks: a resize that moves the pivot stick under its thumb lets go of it 
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("sticks: a rebuild of either stick lets go of both: one STOP, then nothing until a fresh press of each", () => {
+// A rebuild lets go of the stick built again alone, as a thumb lifted off
+// it would: the stick still held drives on, at once if the rebuilt one
+// was driving.
+test("sticks: a rebuild of one stick lets go of it alone, and the other drives on", () => {
   const page = loadPage({ frames: true });
   const ws = connectOpen(page);
   ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
@@ -2381,19 +2408,20 @@ test("sticks: a rebuild of either stick lets go of both: one STOP, then nothing 
   page.$("pivotStick").clientHeight = 180;
   page.resized();
   page.clock.advance(page.evalIn("Driver.REFIT_MS"));
-  check(stoppedByRebuild(page, ws, mark, "PIVOT_RIGHT_FORWARD"), `rebuilt under both thumbs ${names(ws, mark)}`);
+  check(names(ws, mark).slice(0, -1).every((n) => n === "PIVOT_RIGHT_FORWARD") && names(ws).at(-1) === "MOVE_FORWARD" && ws.sentAt.at(-1) === page.clock.now(), `the pivot stick rebuilt under its thumb handed the rover back: ${names(ws, mark)}`);
   check(reach(page, page.$("pivotStick")) === 180 / 4 && stickBuilt(page) === translateStick, "the pivot stick alone built again");
   check(page.$("stick").resizeObserved && page.$("pivotStick").resizeObserved, "both boxes watched for a new size");
   mark = count(ws);
-  move.move(-60, 0); pivot.move(40, -40);
-  page.clock.advance(1000);
-  move.end(); pivot.end();
-  check(count(ws) === mark, `the thumbs let go of sent ${names(ws, mark)}`);
-  const fresh = stickTouch(page, 2);
-  fresh.start(); pushTo(page, fresh, 0, 70);
-  pivotTouch(page, 3).start();
-  pivotTouch(page, 3).move(0, -50);
-  check(names(ws, mark).join() === "MOVE_FORWARD,PIVOT_RIGHT_FORWARD", `fresh presses drove ${names(ws, mark)}`);
+  pivot.move(40, -40);
+  check(count(ws) === mark, `the thumb resting on the rebuilt stick sent ${names(ws, mark)}`);
+  pushTo(page, move, -70, 0);
+  check(names(ws, mark).join() === "MOVE_LEFT", `the translate thumb steers on: ${names(ws, mark)}`);
+  mark = count(ws);
+  pivot.end();
+  check(count(ws) === mark, `lifting the pivot thumb sent ${names(ws, mark)}`);
+  const fresh = pivotTouch(page, 2);
+  fresh.start(); pushTo(page, fresh, 60, 60);
+  check(names(ws, mark).join() === "PIVOT_RIGHT_FORWARD", `a fresh press of the rebuilt stick drove ${names(ws, mark)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
@@ -2820,99 +2848,37 @@ const panelCss = () => stylesheet("panel.css");
 const selectorsOf = (list: string): string[] => list.replace(/\([^()]*\)/g, (inner: string) => inner.replace(/,/g, "\u0000")).split(",").map((each: string) => each.replace(/\u0000/g, ",").trim());
 const mediaRules = (opening: string) => blockRules(panelCss(), opening);
 
-// A declaration that makes an element the containing block of positioned
-// descendants, and so the offsetParent of one of them: a position other
-// than static, or a transform, filter, perspective, containment and the
-// like with any value but none. Not text-transform.
-const CONTAINING_BLOCK = /(?<![\w-])(?:position\s*:\s*(?:relative|absolute|fixed|sticky)|(?:transform|translate|rotate|scale|perspective|filter|backdrop-filter|contain|container|container-type|content-visibility|will-change)\s*:(?!\s*(?:none|normal|visible)\s*[;!]|\s*(?:none|normal|visible)\s*$))/;
+// Layout the fake DOM cannot compute, held by the stylesheet's words.
+// nipplejs places its knob in the stick's box, from the box's centre, and
+// lifts it to z-index 999: positioned, the box holds the knob; isolated, it
+// holds the 999 too, so the knob never rises over a menu or a card the
+// page layers at z-index 1. The whole square takes a press, as joy.js's canvas did, the round well drawn
+// inside it.
+test("sticks: each box is positioned, isolated and square, and the hints paint over it and let touches through", () => {
+  const rules = cssRules(panelCss());
+  const naming = (selector: string) => rules.filter((r) => selectorsOf(r.selector).includes(selector));
+  for (const id of ["#stick", "#pivotStick"]) {
+    const own = naming(id);
+    check(own.length === 1 && /position:\s*relative;/.test(own[0]!.body) && /isolation:\s*isolate;/.test(own[0]!.body), `${id} positioned and isolated: ${own.map((r) => r.body)}`);
+    check(!own.some((r) => /border-radius/.test(r.body)), `${id} square, corners and all: ${own.map((r) => r.body)}`);
+    const well = listBodyOf(rules, `${id}::before`);
+    check(/position:\s*absolute;/.test(well) && /inset:\s*0;/.test(well) && /border-radius:\s*50%;/.test(well), `${id}'s well round inside it: ${well}`);
+    // nipplejs writes the knob's opacity, half, into its style.
+    check(/opacity:\s*1 !important;/.test(listBodyOf(rules, `${id} .front`)), `${id}'s knob whole: ${listBodyOf(rules, `${id} .front`)}`);
+  }
+  const hints = firstBodyOf(rules, ".hints");
+  check(/position:\s*relative;/.test(hints) && /pointer-events:\s*none;/.test(hints), `the hints over the box, letting touches through: ${hints}`);
+  // .hints follows #pivotStick in the pad, so positioned it paints over it.
+  const pad = all(loadPage().$("pivotPad")).slice(1).filter((n) => n.parentNode?.id === "pivotPad").map((n) => n.id);
+  check(pad.join() === "pivotStick,stickHints", `the pad holds the stick, then its hints: ${pad}`);
 
-// Whether the last compound of a selector (".a > .b#c.d[e]") could match
-// node. Pseudo-classes are ignored, which can only make it match more; a
-// pseudo-element styles a box of its own, not the node, so never matches.
-interface MatchedNode { tagName: string; id: string; getAttribute(n: string): string | null; hasAttribute(n: string): boolean }
-function lastCompoundMatches(selector: string, node: MatchedNode) {
-  let s = selector;
-  while (/\([^()]*\)/.test(s)) s = s.replace(/\([^()]*\)/g, ""); // :not(...), :has(...)
-  const last = s.split(/\s*[>+~]\s*|\s+/).filter(Boolean).pop() || "";
-  if (/::|:(?:before|after|first-line|first-letter|marker|placeholder)\b/.test(last)) return false;
-  const bare = last.replace(/:[\w-]+/g, "");
-  const attrs = [...bare.matchAll(/\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]/g)];
-  const plain = bare.replace(/\[[^\]]*\]/g, "");
-  const tag = (plain.match(/^[a-zA-Z][\w-]*/) || [""])[0];
-  const ids = [...plain.matchAll(/#([\w-]+)/g)].map((m) => m[1]);
-  const classes = [...plain.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
-  const nodeClasses = (node.getAttribute("class") || "").split(/\s+/);
-  return (!tag || tag === "*" || tag.toLowerCase() === node.tagName.toLowerCase()) &&
-    ids.every((id) => node.id === id) &&
-    classes.every((c) => nodeClasses.includes(c)) &&
-    attrs.every(([, name, value]) => node.hasAttribute(name) && (value === undefined || node.getAttribute(name) === value)) &&
-    Boolean(tag || ids.length || classes.length || attrs.length);
-}
-
-test("schemes: the stick hints cannot take a touch from joy.js, and nothing above either stick is positioned", () => {
-  // Every stylesheet the page links, not only panel.css: a rule in any of
-  // them can reach the stick's ancestors.
-  const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
-  const sheets = [...html.matchAll(/<link\b[^>]*>/g)].map(([tag]) => tag)
-    .filter((tag) => /\brel=["']?stylesheet\b/.test(tag))
-    .map((tag) => matchOf(tag, /\bhref=["']([^"']+)["']/)[1]);
-  check(sheets.includes("css/panel.css") && sheets.length >= 1, `stylesheets ${sheets}`);
-  check(sheets.every((href) => !/^[a-z]+:/i.test(href)), `a remote stylesheet cannot be checked: ${sheets}`);
-  const rules = sheets.flatMap((href) =>
-    cssRules(fs.readFileSync(path.join(PANEL_ROOT, href), "utf8")).map((rule) => ({ ...rule, sheet: href })));
-
-  const hints = rules.find((r) => r.sheet === "css/panel.css" && r.selector === ".hints");
-  check(hints && /pointer-events:\s*none/.test(hints.body), `.hints lets touches through: ${hints && hints.body}`);
   // Off, the pivot stick is deaf to touches, and its pad takes them as the
   // stick would: no pan, zoom or callout, which would move the page and the
   // other stick under its thumb.
-  const offStick = rules.find((r) => r.sheet === "css/panel.css" && r.selector === '#pivotPad[data-off="yes"] #pivotStick');
-  check(offStick && /pointer-events:\s*none/.test(offStick.body), `the off pivot stick takes no touch: ${offStick && offStick.body}`);
-  const offPad = rules.find((r) => r.sheet === "css/panel.css" && r.selector === '#pivotPad[data-off="yes"]');
-  check(offPad && /touch-action:\s*none/.test(offPad.body) && /-webkit-touch-callout:\s*none/.test(offPad.body), `the off pad pans and calls out nothing: ${offPad && offPad.body}`);
-
-  // joy.js places a touch by its canvas's offsetParent: no ancestor of
-  // either stick's canvas may become one, by a stylesheet or its own style
-  // attribute.
-  const page = loadPage();
-  const ancestors: Node_[] = [];
-  for (const built of [stickBuilt(page), stickBuilt(page, page.$("pivotStick"))]) {
-    for (let n = built.parentNode; n && n.tagName !== "BODY"; n = n.parentNode) if (!ancestors.includes(n)) ancestors.push(n);
-  }
-  check(["stick", "pivotStick", "movePad", "pivotPad", "driveTab"].every((id) => ancestors.some((n) => n.id === id)), `ancestors ${ancestors.map((n) => n.id || n.tagName)}`);
-  let checked = 0;
-  for (const rule of rules) {
-    if (!CONTAINING_BLOCK.test(rule.body)) continue;
-    for (const selector of rule.selector.split(",").map((s) => s.trim())) {
-      checked++;
-      const hit = ancestors.find((n) => lastCompoundMatches(selector, n));
-      check(!hit, `${rule.sheet}: '${selector}' would make <${hit && hit.tagName.toLowerCase()} ${hit && (hit.id || hit.getAttribute("class"))}> the stick canvas's offsetParent`);
-    }
-  }
-  check(checked > 0, "found the page's positioned rules to check");
-  for (const n of ancestors) {
-    check(!CONTAINING_BLOCK.test(n.getAttribute("style") || ""), `<${n.tagName.toLowerCase()} ${n.id}> style="${n.getAttribute("style")}"`);
-  }
-
-  // The rule reader and matcher themselves, on cases the page does not have
-  // today. Each would put joy.js's touches off by the ancestor's offset.
-  const node = { tagName: "SECTION", id: "driveTab", getAttribute: (n: string) => ({ class: "controls", role: "tabpanel" } as Record<string, string>)[n] ?? null, hasAttribute: (n: string) => n === "class" || n === "role" };
-  const caught = (css: string) => cssRules(css).some((r) => CONTAINING_BLOCK.test(r.body) && r.selector.split(",").some((s) => lastCompoundMatches(s.trim(), node)));
-  for (const css of [
-    ".controls { position: relative; }",
-    "@media (max-width: 620px) { .controls { transform: translateX(0); } }",
-    "main > #driveTab { contain: layout; }",
-    "[role=\"tabpanel\"] { translate: 0 0; }",
-    "section.controls:not(.x) { will-change: transform; }",
-    ".shell .controls { container-type: size; }",
-  ]) check(caught(css), `missed: ${css}`);
-  for (const css of [
-    ".controls { text-transform: uppercase; }",
-    ".controls::before { position: absolute; }",
-    ".controls { transform: none; }",
-    ".controls .pad { position: relative; }",
-    ".controls[hidden] { position: relative; }",
-  ]) check(!caught(css), `flagged harmless: ${css}`);
+  const offStick = firstBodyOf(rules, '#pivotPad[data-off="yes"] #pivotStick');
+  check(/pointer-events:\s*none/.test(offStick), `the off pivot stick takes no touch: ${offStick}`);
+  const offPad = firstBodyOf(rules, '#pivotPad[data-off="yes"]');
+  check(/touch-action:\s*none/.test(offPad) && /-webkit-touch-callout:\s*none/.test(offPad), `the off pad pans and calls out nothing: ${offPad}`);
 });
 
 // Layout the fake DOM cannot lay out, held by the stylesheet's words. The
@@ -3022,8 +2988,7 @@ test("on its side: a stick down each edge, Stop between them, and nothing in the
   check(bodyOf(side, ".shell").includes(columns) && bodyOf(side, ".controls").includes(columns), "the shell's columns are the dock's");
   check(areas(bodyOf(side, ".shell")) === '". head ." ". view ."', `the middle column: ${areas(bodyOf(side, ".shell"))}`);
   // The view lies over the dock's empty middle: positioned, so it is over
-  // the dock spanning the screen behind it, and takes its own presses. It
-  // is no stick's ancestor (the stick-ancestor test reads every rule).
+  // the dock spanning the screen behind it, and takes its own presses.
   check(/position:\s*relative;/.test(bodyOf(cssRules(outside(panelCss(), "@media")), ".view")), "the view over the dock");
   // The pivot stick's line in its own column alone: the view lies over the
   // middle, so the line never reaches across it, only over the gap beside
@@ -3498,7 +3463,7 @@ test("schemes: a pivot stick a scheme change let go of asks for a fresh press on
   ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
   check(caveat(), `nothing held, ADVANCED: ${says()}`);
 
-  // Held: joy.js still draws the knob under the thumb, over a stopped rover.
+  // Held: the thumb rests on a stick let go of, its knob back at the centre.
   // Under NORMAL the line says the stick is off; with ADVANCED back, it asks
   // for the press. The translate stick's caption asks nothing: it was never
   // let go of.
@@ -3662,11 +3627,10 @@ test("schemes: the caption and the pivot stick's line change nothing's height ab
 test("dock: the pivot stick off looks off, grey not blue, and the dock's words and switch keep the page's sizes", () => {
   const css = panelCss();
   const base = cssRules(outside(css, "@media"));
-  // The knob grey: joy.js paints it once, in --live, so the canvas itself
-  // is filtered, never an ancestor of it (the stick-ancestor test holds
-  // that), and only while the pad is off.
-  check(/^\s*filter:\s*grayscale\(1\);\s*$/.test(listBodyOf(base, '#pivotPad[data-off="yes"] canvas')), `off, the knob grey: ${listBodyOf(base, '#pivotPad[data-off="yes"] canvas')}`);
-  check(!cssRules(css).some((r) => /filter\s*:/.test(r.body) && /#pivotStick|#stick\b|#movePad|canvas/.test(r.selector) && !/\[data-off="yes"\]/.test(r.selector)), "nothing filters a stick that is on");
+  // The knob grey, and only while the pad is off: the knob alone, the ring
+  // and the well being grey already.
+  check(/^\s*filter:\s*grayscale\(1\);\s*$/.test(listBodyOf(base, '#pivotPad[data-off="yes"] .front')), `off, the knob grey: ${listBodyOf(base, '#pivotPad[data-off="yes"] .front')}`);
+  check(!cssRules(css).some((r) => /filter\s*:/.test(r.body) && /#pivotStick|#stick\b|#movePad|\.front|\.back/.test(r.selector) && !/\[data-off="yes"\]/.test(r.selector)), "nothing filters a stick that is on");
   // Its corners grey, their arrows too, where on they are the page's blue.
   const offHint = listBodyOf(base, '#pivotPad[data-off="yes"] .hint');
   check(offHint === listBodyOf(base, '#pivotPad[data-off="yes"] .hint .glyph') && /^\s*color:\s*var\(--dim\);\s*$/.test(offHint), `off, the corners --dim: ${offHint}`);
@@ -5316,10 +5280,10 @@ test("alerts: the chip keeps the link's word, and says No motors and a rover exp
 // The view (F8): one pane, a sibling of both tabs, showing what the
 // controls drive: the scan, with its fault card and its readouts line, on
 // the rover target, and the simulated room on the simulator target, on
-// either tab. Never around a stick: joy.js places a touch by its canvas's
-// offsetParent, and the view is positioned. Its size is the shell grid's
-// alone, so nothing it holds, and no switch of target, moves the dock under
-// a held stick. Layout itself is measured in a browser.
+// either tab. Never around a stick, which then would move with whatever
+// the view holds. Its size is the shell grid's alone, so nothing it holds,
+// and no switch of target, moves the dock under a held stick. Layout itself
+// is measured in a browser.
 test("the view: one pane beside both tabs, its content picked by the target, never around a stick", () => {
   const page = loadPage();
   const view = page.$("view");
@@ -6515,8 +6479,8 @@ test("target: one view of the simulator, in one slot, held at 1x while the Drive
 // whatever the file holds: console-light is the toggle away from the
 // default, blueprint-dark a tile away.
 const TEST_LOOKS = `
-[data-look="console-light"] { --case: #f4f6f8; --live: #0a6f63; --faint: #a3adb8; --stick-rim: #054a42; --stick-ring: var(--faint); }
-[data-look="blueprint-dark"] { --case: #0b1a33; --live: #3fc9b8; --faint: #34507c; }`;
+[data-look="console-light"] { --case: #f4f6f8; }
+[data-look="blueprint-dark"] { --case: #0b1a33; }`;
 const { LOOKS } = LookPicker;
 const DEFAULT_CASE = defaultLook().declared.get("--case");
 const lookRadios = (page: Page) => page.$("lookChoice").querySelectorAll('input[name="look"]');
@@ -6854,7 +6818,6 @@ test("look: a remembered look is on <html> from the start; an unknown one, or st
   check(worn(page) === "blueprint-dark", `wears ${worn(page)}`);
   check(checkedTheme(page) === "blueprint" && pressedFlavour(page) === "Dark", `its tile checked, its flavour pressed: ${checkedTheme(page)}, ${pressedFlavour(page)}`);
   check(page.firstPaintThemeColor === "#0b1a33" && themeColor(page) === "#0b1a33", `the browser's bar in its --case from the first paint: ${page.firstPaintThemeColor}, then ${themeColor(page)}`);
-  check(knobColours(page).internalFillColor === "#3fc9b8", `the knob in its --live: ${knobColours(page).internalFillColor}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 
   const fallbacks: PageOptions[] = [{ stored: { "rover.look": "neon" } }, { stored: { "rover.look": "" } }, { storage: "throws" }, { storage: "null" }];
@@ -7004,159 +6967,95 @@ test("look: Options hangs from the top below the cells, never runs off the scree
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("look: the stick's knob is painted from the look's tokens", () => {
+// The knob and its ring name the look's colours, which nipplejs writes into
+// their style as it is given them: a new look repaints both where they
+// stand. The knob shades from --live toward --stick-rim and is rimmed in
+// it; the ring is --stick-ring.
+test("look: the stick's knob and ring are painted in the look's tokens, by name", () => {
   const page = loadPage();
-  const root = defaultLook().declared;
-  const knob = knobColours(page);
-  check(knob.internalFillColor === root.get("--live"), `fill ${knob.internalFillColor}, --live ${root.get("--live")}`);
-  check(knob.internalStrokeColor === root.get("--stick-rim"), `rim ${knob.internalStrokeColor}, --stick-rim ${root.get("--stick-rim")}`);
-  check(knob.externalStrokeColor === root.get("--stick-ring"), `ring ${knob.externalStrokeColor}, --stick-ring ${root.get("--stick-ring")}`);
+  const declared = tokensOf(defaultLook());
+  for (const box of [page.$("stick"), page.$("pivotStick")]) {
+    const paint = stickPaint(page, box);
+    const named = (css: string) => [...css.matchAll(/var\((--[\w-]+)\)/g)].map(([, name]) => name).sort().join();
+    check(named(paint.knob) === "--live,--stick-rim,--stick-rim" && named(paint.ring) === "--stick-ring", `#${box.id}: the knob in ${named(paint.knob)}, the ring in ${named(paint.ring)}`);
+    check(![paint.knob, paint.ring].some((css) => /#[\da-f]{3}|rgb|hsl/i.test(css)), `#${box.id}: no colour but a token's: ${JSON.stringify(paint)}`);
+    check(["--live", "--stick-rim", "--stick-ring"].every((name) => declared.includes(name)), "each a token every look declares");
+  }
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
 // css/looks.css missing (a partial copy of the panel), or the page's styles
-// turned off: the tokens read as nothing. joy.js's canvas throws on an empty
-// colour, and the panel stopped loading before Stop was wired. The stick
-// takes joy.js's own colours instead, and the rest of the panel loads.
+// turned off: the tokens read as nothing. With joy.js, whose canvas threw
+// on an empty colour, the panel stopped loading before Stop was wired.
 test("look: with no look to read, the panel still loads, and Stop still stops", () => {
   const blank = tokensOf(defaultLook()).map((name) => `${name}: ;`).join(" ");
   const { page, ws } = connected(telemetry(), { looks: `[data-look="console-dark"] { ${blank} }` }); // exploring
   check(page.errors.length === 0, `errors ${page.errors}`);
   check(page.firstPaintThemeColor === DEFAULT_CASE && themeColor(page) === DEFAULT_CASE, `the browser's bar as index.html gives it: ${page.firstPaintThemeColor}, ${themeColor(page)}`);
-  const knob = knobColours(page);
-  check(!("internalFillColor" in knob) && !("internalStrokeColor" in knob) && !("externalStrokeColor" in knob), `joy.js's own colours: ${JSON.stringify(knob)}`);
   page.fire(page.$("stop"), "click");
   check(names(ws).join() === "STOP", `Stop sent ${names(ws)}`);
 });
 
-test("look: a change under a held stick lets go of it: one STOP, nothing until a fresh press, and the knob in the new look", () => {
-  const { page, ws } = connected(telemetry({ mode: "MANUAL" }), { looks: TEST_LOOKS });
-  const first = stickBuilt(page);
-  const thumb = stickTouch(page, 0);
-  thumb.start(); thumb.move(0, -50);
-  page.clock.advance(250);
-  check(count(ws) >= 2 && names(ws).every((n) => n === "MOVE_FORWARD"), `drove ${names(ws)}`);
+// Painted by name, the sticks take a new look as they stand. With joy.js,
+// which painted each once, a new look built both again, letting go of a
+// stick under a thumb: one STOP, and nothing until a fresh press.
+test("look: a change sends nothing, lets go of nothing and rebuilds nothing, under both sticks held", () => {
+  const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }), { looks: TEST_LOOKS });
+  const pivotBox = page.$("pivotStick");
+  const built = [stickBuilt(page), stickBuilt(page, pivotBox)];
+  const paint = [stickPaint(page), stickPaint(page, pivotBox)];
+  const words = () => `${page.$("stickLabel").textContent}|${page.$("pivotNote").textContent}`;
+  const before = words();
+  const pivot = pivotTouch(page, 0);
+  const move = stickTouch(page, 1);
+  pivot.start(); pushTo(page, pivot, 60, 60);
+  move.start(); pushTo(page, move, 0, 70);
+  const held = JSON.stringify([knob(page), knob(page, pivotBox)]);
+  page.clock.advance(150);
   let mark = count(ws);
   pickLook(page, "console-light");
-  check(names(ws, mark).join() === "STOP" && ws.sentAt.at(-1) === page.clock.now(), `the change sent ${names(ws, mark)}`);
-  check(page.$("stickLabel").textContent === page.evalIn("FamilySelector.PRESS_AGAIN"), `the caption asks for a fresh press: '${page.$("stickLabel").textContent}'`);
-  check(stickBuilt(page) !== first && first.parentNode === null && sticksBuilt(page.$("stick")).length === 1, "one new stick in place of the old");
-  check(first.width === 0 && first.height === 0, `the old canvas emptied: ${first.width} x ${first.height}`);
-  const knob = knobColours(page);
-  check(knob.internalFillColor === "#0a6f63" && knob.internalStrokeColor === "#054a42" && knob.externalStrokeColor === "#a3adb8",
-    `the knob in console-light: ${JSON.stringify(knob)}`);
-  check(reach(page) === 230 / 4, `built at the box's size: ${reach(page) * 4}`);
-  // A second change before the fresh press sends nothing, and still asks for one.
   pickLook(page, "blueprint-dark");
-  check(count(ws) === mark + 1, `the second change sent ${names(ws, mark + 1)}`);
-  check(page.$("stickLabel").textContent === page.evalIn("FamilySelector.PRESS_AGAIN"), `still asks for a fresh press: '${page.$("stickLabel").textContent}'`);
-  mark = count(ws);
-  thumb.move(30, -60); thumb.move(0, -80);
-  page.clock.advance(1000);
-  thumb.end();
-  check(count(ws) === mark, `the thumb on the old canvas sent ${names(ws, mark)}`);
-  const fresh = stickTouch(page, 1);
-  fresh.start(); fresh.move(0, -50);
-  fresh.end();
-  check(names(ws, mark).join() === "MOVE_FORWARD,STOP", `a fresh press drove ${names(ws, mark)}`);
-
-  // A held rotate button drives on: the change lets go of the stick alone.
-  press(page, page.$("cw"), 4);
-  mark = count(ws);
-  pickLook(page, "console-light");
   page.clock.advance(1000);
   const after = names(ws, mark);
-  check(after.length >= 4 && after.every((n) => n === "ROTATE_CLOCKWISE"), `rotate through a change ${after}`);
-  check(page.errors.length === 0, `errors ${page.errors}`);
-});
-
-test("look: a change under both sticks lets go of both with one STOP, and each asks for its own fresh press", () => {
-  const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }), { looks: TEST_LOOKS });
-  const PRESS_AGAIN = page.evalIn("FamilySelector.PRESS_AGAIN");
-  const caption = page.$("stickLabel");
-  const note = page.$("pivotNote");
-  const asks = () => `${caption.textContent === PRESS_AGAIN ? "move" : "-"},${note.textContent === PRESS_AGAIN ? "pivot" : "-"}`;
-  const move = stickTouch(page, 0);
-  const pivot = pivotTouch(page, 1);
-  move.start(); pushTo(page, move, 0, 70);
-  pivot.start(); pushTo(page, pivot, 60, 60);
-  let mark = count(ws);
-  pickLook(page, "console-light");
-  check(names(ws, mark).join() === "STOP", `the change sent ${names(ws, mark)}`);
-  check(asks() === "move,pivot", `both ask: ${asks()}`);
-  check(knobColours(page, page.$("pivotStick")).internalFillColor === "#0a6f63" && knobColours(page).internalFillColor === "#0a6f63", "both knobs in the new look");
-  move.end(); pivot.end();
-
-  // A fresh press of one stick answers its own request; the other still
-  // asks, since a thumb resting on it drives nothing. The pivot stick first,
-  // then the translate stick, and the other way round.
+  check(after.length >= 5 && after.every((n) => n === "MOVE_FORWARD"), `the translate stick drove on through two changes: ${after}`);
+  check(stickBuilt(page) === built[0] && stickBuilt(page, pivotBox) === built[1] && sticksBuilt(page.$("stick")).length === 1 && sticksBuilt(pivotBox).length === 1, "neither stick built again");
+  check(JSON.stringify([knob(page), knob(page, pivotBox)]) === held, `both knobs where the thumbs hold them: ${JSON.stringify([knob(page), knob(page, pivotBox)])}, were ${held}`);
+  check(JSON.stringify([stickPaint(page), stickPaint(page, pivotBox)]) === JSON.stringify(paint), "the same paint, by name");
+  check(words() === before, `nothing asks for a fresh press: ${words()}`);
+  // The pivot stick, held under the translate stick, takes the rover back
+  // as the translate thumb lifts: it was never let go of either.
   mark = count(ws);
-  const p1 = pivotTouch(page, 2);
-  p1.start(); pushTo(page, p1, 60, 60);
-  check(asks() === "move,-" && names(ws, mark).join() === "PIVOT_RIGHT_FORWARD", `the pivot stick pressed: ${asks()}, ${names(ws, mark)}`);
-  const t1 = stickTouch(page, 3);
-  t1.start();
-  check(asks() === "-,-", `the translate stick pressed: ${asks()}`);
-  pushTo(page, t1, 0, 70);
-  pickLook(page, "blueprint-dark");
-  check(asks() === "move,pivot", `both asked again: ${asks()}`);
-  t1.end(); p1.end();
-  stickTouch(page, 4).start();
-  check(asks() === "-,pivot", `the translate stick pressed: ${asks()}`);
-  pivotTouch(page, 5).start();
-  check(asks() === "-,-", `the pivot stick pressed: ${asks()}`);
-
-  // One stick held: only that one asks; and a press of anything else
-  // answers every request.
-  const p = pivotTouch(page, 6);
-  p.start(); pushTo(page, p, 60, 60);
-  pickLook(page, "console-light");
-  check(asks() === "-,pivot", `the pivot stick alone held: ${asks()}`);
-  page.fire(page.$("stop"), "click");
-  check(asks() === "-,-", `Stop answers it: ${asks()}`);
+  move.end();
+  check(names(ws, mark).join() === "PIVOT_RIGHT_FORWARD", `the pivot stick, held through the changes: ${names(ws, mark)}`);
+  pivot.end();
+  check(names(ws, mark).join() === "PIVOT_RIGHT_FORWARD,STOP", `let go: ${names(ws, mark)}`);
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("look: a change with nothing held sends nothing, and builds the knob in the new look", () => {
-  const { page, ws } = connected(telemetry(), { looks: TEST_LOOKS }); // exploring
-  const first = stickBuilt(page);
-  const caption = page.$("stickLabel").textContent;
-  pickLook(page, "blueprint-dark");
-  page.clock.advance(1000);
-  check(count(ws) === 0, `sent ${names(ws)}`);
-  check(page.$("stickLabel").textContent === caption, `the caption asks for nothing: '${page.$("stickLabel").textContent}', was '${caption}'`);
-  check(stickBuilt(page) !== first && knobColours(page).internalFillColor === "#3fc9b8", `the knob ${knobColours(page).internalFillColor}`);
-  check(page.errors.length === 0, `errors ${page.errors}`);
-});
-
-test("look: a change while the Drive tab is hidden builds the stick as it is shown, at its size, in the new look", () => {
-  // joy.js cannot draw a stick at no size: a hidden one waits.
-  const page = loadPage({ frames: true, looks: TEST_LOOKS });
+// A hidden tab's box has no size: a stick whose box changed size behind
+// the Program tab is built at the new one as the Drive tab shows, before a
+// press can land on it, not when the size settles a moment later, which
+// would let go of the press.
+test("stick: shown after its box was resized while hidden, the stick is built at once, and a press as it shows drives on", () => {
+  const page = loadPage({ frames: true });
   const ws = connectOpen(page);
   const first = stickBuilt(page);
   page.fire(page.$("tabProgram"), "click");
-  resizeStick(page, 230);
-  pickLook(page, "console-light");
-  check(stickBuilt(page) === first && knobColours(page).internalFillColor !== "#0a6f63", "nothing built while hidden");
+  resizeStick(page, 200);
+  check(stickBuilt(page) === first && reach(page) === 230 / 4, "nothing built while hidden");
   page.fire(page.$("tabDrive"), "click");
-  check(stickBuilt(page) !== first && reach(page) === 230 / 4, `built as it is shown, for ${reach(page) * 4} px`);
-  check(knobColours(page).internalFillColor === "#0a6f63", `in the new look: ${knobColours(page).internalFillColor}`);
+  check(stickBuilt(page) !== first && reach(page) === 200 / 4, `built as it is shown, for ${reach(page) * 4} px`);
 
-  // Built then, not when the box's size settles: a press that lands as the
-  // tab shows is not let go of a moment later.
   const thumb = stickTouch(page, 0);
   thumb.start(); thumb.move(0, -50);
-  resizeStick(page, 230);
+  resizeStick(page, 200);
   page.clock.advance(400);
   check(names(ws).length >= 2 && names(ws).every((n) => n === "MOVE_FORWARD"), `the press as the tab shows drove on: ${names(ws)}`);
   thumb.end();
   check(names(ws).at(-1) === "STOP", `its release stopped: ${names(ws).at(-1)}`);
-  const mark = count(ws);
-  // Built in it once: a settle at the same size, later, builds nothing.
   const built = stickBuilt(page);
-  resizeStick(page, 230);
-  check(stickBuilt(page) === built, "the same size and the same look: no rebuild");
-  check(count(ws) === mark, `sent ${names(ws, mark)}`);
+  resizeStick(page, 200);
+  check(stickBuilt(page) === built, "the same size: no rebuild");
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 

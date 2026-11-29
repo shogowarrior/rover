@@ -74,14 +74,15 @@ test("the built page says the commit it was built from, for Options to show", ()
 });
 
 // AGENTS.md: every version pinned exactly, in package.json as in the lock,
-// the packages the page ships among them, though one comes in through a
-// plugin (vite-plugin-pwa's registerSW imports workbox-window); and a
-// package a script runs through npx, outside the lock, names its version.
+// the packages the page ships among them (Blockly, nipplejs for the
+// sticks), though one comes in through a plugin (vite-plugin-pwa's
+// registerSW imports workbox-window); and a package a script runs through
+// npx, outside the lock, names its version.
 test("every package the built page holds is pinned exactly in package.json, and so is every one an npm script fetches", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(PANEL_ROOT, "package.json"), "utf8")) as { dependencies: Record<string, string>; devDependencies: Record<string, string>; scripts: Record<string, string> };
   const exact = /^\d+\.\d+\.\d+$/;
   const shipped = new Set(modules.flatMap((id) => id.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\//)?.[1] ?? []));
-  assert.ok(shipped.has("blockly") && shipped.has("workbox-window"), `the packages in the page as this test knows them: ${[...shipped].join(", ")}`);
+  assert.ok(shipped.has("blockly") && shipped.has("nipplejs") && shipped.has("workbox-window"), `the packages in the page as this test knows them: ${[...shipped].join(", ")}`);
   for (const name of shipped) assert.match(pkg.dependencies[name] ?? "(not a dependency)", exact, name);
   for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) assert.match(version, exact, name);
   for (const [script, command] of Object.entries(pkg.scripts)) {

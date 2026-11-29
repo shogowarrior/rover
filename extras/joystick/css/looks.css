@@ -19,8 +19,8 @@
 
    Four signal hues, each with one job, in every look. Blue is the
    operator's own controls: the stick's knob, the slider, the focus ring,
-   the button that does the next thing (Connect, Run). joy.js paints the
-   knob in it (src/drive.ts reads --live), so the stick and the page agree.
+   the button that does the next thing (Connect, Run). The knob is painted
+   in it by name (src/drive.ts), so the stick and the page agree.
    Green is the rover doing well: linked, its motors answering, a clear way,
    exploring, a program running. Amber is caution: something closing in, a
    fault. Red is Stop and danger and nothing else -- anywhere else it would
@@ -76,7 +76,7 @@
   --stop-soft: rgb(210 60 55 / 0.18);
   --stop-glow: rgb(210 60 55 / 0.32);
 
-  /* the stick, as joy.js paints it (src/drive.ts): the knob shades from
+  /* the stick (Driver.KNOB and RING, src/drive.ts): the knob shades from
      --live toward its rim, and the ring marks how far it reaches */
   --stick-rim: #1d3f73;
   --stick-ring: #474a50;
