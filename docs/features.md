@@ -2529,6 +2529,14 @@ reviewed on its own and nothing is lost on the way:
   64): the blocks take their speed in that unit (0 to 100 %), and the bar
   is read most while a program previews, so it says the speed as the
   program asked it.
+- **Full screen in Options.** On a phone on its side and on a tablet the
+  browser's bars take height the sticks and the view could have. Options
+  now has Screen, Full | Window, under the themes, the same segmented
+  control as every other switch, shown only where the browser offers full
+  screen (not iPhone Safari). It follows the browser, Escape included; a
+  request the browser refuses goes back to Window with no fault. Going in
+  or out resizes the window, which lets go of a held stick as any resize
+  does. Nothing new in the top.
 
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured

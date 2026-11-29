@@ -529,7 +529,7 @@ page's modules, built once a run into one script (`test/global-setup.ts`),
 in Node against `index.html`'s source in a fake DOM, WebSocket and clock
 (`panel.test.ts`, the keyboard in `keys.test.ts`, the rover's settings,
 checks, aim, log and graphs in `rover.test.ts`, and the screen kept awake
-in `screen.test.ts`), and the runner and blocks (`program.test.ts`), the
+and full screen in `screen.test.ts`), and the runner and blocks (`program.test.ts`), the
 simulator (`sim.test.ts`), the stick mapping (`mecanum.test.ts`), the looks'
 tokens and contrast (`looks.test.ts`), a firmware update with its MD5
 (`ota.test.ts`) and the app's registration (`pwa.test.ts`) on their own,
@@ -954,9 +954,16 @@ themes (Console, the default, Field and Blueprint) in Dark and Light, worn
 as `<html data-look>`. The gear, at the end of the top's second cell,
 opens Options (the rover's settings first, below), where `look.ts` offers a Dark | Light toggle that keeps
 the theme and a tile per theme that keeps the flavour, and remembers the
-look. `index.html`'s inline scripts put the remembered look on and paint
-the browser's bar (`theme-color`) before the first paint, and `look.ts`
-checks that look as the module starts. Every
+look. Under the tiles, where the browser offers full screen
+(`document.fullscreenEnabled`; iPhone Safari does not), Screen, Full |
+Window (`FullScreen`, `fullscreen.ts`), the same segmented control as every
+other switch, never in the top: it follows the browser (`fullscreenchange`,
+its Escape included), a press shows at once, and a request the browser
+refuses goes back to what is so, with no fault. Going in or out resizes the
+window, which lets go of a held stick as any resize does. `index.html`'s
+inline scripts put the remembered look on and paint the browser's bar
+(`theme-color`) before the first paint, and `look.ts` checks that look as
+the module starts. Every
 look keeps four
 signal hues, each with one job: blue (`--live`) for the operator's own
 controls (the knob, the slider, focus, Connect, Run, and Autonomous's

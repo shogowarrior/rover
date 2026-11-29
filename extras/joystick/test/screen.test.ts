@@ -1,11 +1,13 @@
 // The screen, on the real page against fake-dom.ts's DOM, WebSocket and
-// clock: kept awake while the operator may need it (src/wakelock.ts).
+// clock: kept awake while the operator may need it (src/wakelock.ts), and
+// full screen from Options (src/fullscreen.ts).
 //
 // Each test makes many small checks and reports every one that failed, not
 // only the first, so one run shows the whole of a regression.
-import { loadPage, flush, connectOpen, toSimulator, type Page } from "./fake-dom.ts";
+import { loadPage, all, flush, connectOpen, toSimulator, title, type Page, type Node_ } from "./fake-dom.ts";
 import { telemetry } from "./firmware.ts";
 import { checked } from "./harness.ts";
+import { bodyOf, cssRules, stylesheet } from "./css.ts";
 
 const { check, test } = checked("screen.test.ts");
 
@@ -143,4 +145,70 @@ test("the screen: a refusal, or no API at all, is no fault", async () => {
   show(none);
   await flush();
   check(locks(none) === "0 0 0" && none.errors.length === 0, `nothing asked, nothing reported: ${locks(none)} ${none.errors}`);
+});
+
+/* --- full screen ------------------------------------------------------------ */
+
+// Screen's segments, each segment's word, and which is pressed.
+const screenSegments = (page: Page) => page.$("screenChoice").children;
+const word = (b: Node_) => all(b).filter((n) => n.getAttribute && n.getAttribute("class") === "segWord").map((n) => n.textContent).join("");
+const screenPressed = (page: Page) => screenSegments(page).filter((b) => b.getAttribute("aria-pressed") === "true").map(word).join();
+const isInside = (node: Node_, ancestor: Node_) => {
+  for (let n: Node_ | null = node; n; n = n.parentNode) if (n === ancestor) return true;
+  return false;
+};
+
+// On a phone on its side and a tablet the browser's bars take height the
+// sticks and the view could have (the UI scout, PR 3). In Options (which
+// hangs from the gear, in the top's markup), as the same segmented control
+// as every other switch.
+test("full screen: Screen, Full | Window, in Options, following the browser", async () => {
+  const page = loadPage({ fullscreen: "ok" });
+  const row = page.$("screenRow");
+  check(!row.hidden && isInside(row, page.$("optionsPanel")), `shown, in Options: hidden ${row.hidden}`);
+  check(page.$("screenChoice").getAttribute("class") === "segmented", "the page's segmented control");
+  check(screenSegments(page).map(word).join() === "Full,Window", `the segments: ${screenSegments(page).map(word)}`);
+  check(screenSegments(page).every((b) => b.tagName === "BUTTON" && /\w/.test(title(b))), "each a button, titled with what it does");
+  check(screenPressed(page) === "Window", `Window at load: ${screenPressed(page)}`);
+
+  page.fire(screenSegments(page)[0]!, "click");
+  await flush();
+  check(page.fullscreen.full && screenPressed(page) === "Full" && page.fullscreen.requests === 1, `Full: ${page.fullscreen.full} ${screenPressed(page)} ${page.fullscreen.requests}`);
+  page.fire(screenSegments(page)[0]!, "click");
+  await flush();
+  check(page.fullscreen.requests === 1 && screenPressed(page) === "Full", `Full again asks nothing: ${page.fullscreen.requests}`);
+
+  // The browser's own way out (Escape).
+  page.fullscreen.leave();
+  check(screenPressed(page) === "Window", `left by the browser: ${screenPressed(page)}`);
+
+  page.fire(screenSegments(page)[0]!, "click");
+  await flush();
+  page.fire(screenSegments(page)[1]!, "click");
+  await flush();
+  check(!page.fullscreen.full && screenPressed(page) === "Window" && page.fullscreen.exits === 1, `Window: ${page.fullscreen.full} ${screenPressed(page)} ${page.fullscreen.exits}`);
+  page.fire(screenSegments(page)[1]!, "click");
+  await flush();
+  check(page.fullscreen.exits === 1 && screenPressed(page) === "Window", `Window again asks nothing: ${page.fullscreen.exits}`);
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+// A press shows at once; a request the browser refuses goes back to what is
+// so, with no fault: full screen is a convenience.
+test("full screen: a refused request goes back to Window, with no fault", async () => {
+  const page = loadPage({ fullscreen: "rejects" });
+  page.fire(screenSegments(page)[0]!, "click");
+  check(screenPressed(page) === "Full", `the press shows at once: ${screenPressed(page)}`);
+  await flush();
+  check(page.fullscreen.requests === 1 && !page.fullscreen.full && screenPressed(page) === "Window", `refused, back to Window: ${page.fullscreen.requests} ${screenPressed(page)}`);
+  check(page.errors.length === 0, `no fault reported: ${page.errors}`);
+});
+
+// iPhone Safari has no full screen for a page: no row, rather than a switch
+// that does nothing.
+test("full screen: no row where the browser offers none", () => {
+  const page = loadPage({ fullscreen: "none" });
+  check(page.$("screenRow").hidden && screenSegments(page).length === 0, `hidden, empty: ${page.$("screenRow").hidden} ${screenSegments(page).length}`);
+  check(/display:\s*none/.test(bodyOf(cssRules(stylesheet("panel.css")), ".options .screenSetting[hidden]")), "hidden for the stylesheet too, which lays the row out as a flex row");
+  check(page.errors.length === 0, `errors ${page.errors}`);
 });

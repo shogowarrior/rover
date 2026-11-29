@@ -66,6 +66,8 @@
  *                    is served from this computer
  *   wakelock.ts      ScreenAwake: the screen kept awake while the link is
  *                    made or up, or a program runs
+ *   fullscreen.ts    FullScreen: Screen, Full | Window, in the Options
+ *                    popover, where the browser offers it
  *   vendor/joy.js    JoyStick: the stick, vendored unmodified
  *   env.d.ts         __PANEL_BUILD__: the commit the build says the page
  *                    was built from (vite.config.ts)
@@ -87,6 +89,7 @@ import { Checks } from "./checks.ts";
 import { Driver } from "./drive.ts";
 import { FamilySelector } from "./family.ts";
 import { FirmwareUpdate } from "./firmware.ts";
+import { FullScreen } from "./fullscreen.ts";
 import { RoverGraphs } from "./graphs.ts";
 import { HeldBy } from "./heldby.ts";
 import { RoverHistory } from "./history.ts";
@@ -802,6 +805,11 @@ startBlockEditor().catch(reportFault);
 // index.html).
 export const lookPicker = new LookPicker({ flavours: byId("flavourChoice"), themes: byId("lookChoice") });
 new Popover(byId("options"), byId("optionsPanel"));
+
+/* --- full screen ----------------------------------------------------------- */
+
+// Under the themes in Options, never in the top.
+new FullScreen({ row: byId("screenRow"), choice: byId("screenChoice"), doc: document });
 
 // Whatever took the look's colours as plain values when it was built takes
 // the new look's: the stick's knob, which joy.js paints into its canvas,
