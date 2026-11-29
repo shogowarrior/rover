@@ -497,8 +497,9 @@ icon Safari's Add to Dock takes (`apple-touch-icon`). A page opened from disk li
 so the manifest is `public/manifest.webmanifest` rather than one the plugin
 writes into every page. The worker keeps every file of the build, each by
 its content's hash (`dontCacheBustURLsMatching` in `vite.config.ts` says
-why the plugin's default named none), so the app opens and drives with
-nothing serving it. A newer build served to it waits until every window of
+why the plugin's default named none), so the app, once opened while the
+build is served (Safari's Dock apps keep their own data, apart from
+Safari's), opens and drives with nothing serving it. A newer build served to it waits until every window of
 the app has closed, and Options says so under "This panel"; nothing
 reloads the page, which would drop the link and whatever it drives. The
 icons are `public/`'s, made from `public/icon.svg` by `npm run icons`

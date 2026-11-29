@@ -2448,9 +2448,10 @@ reviewed on its own and nothing is lost on the way:
   there (vite-plugin-pwa 2.0.0, its `generateSW`). The service worker keeps
   every file of the build, so the installed app, once opened while the
   build is still served (Safari's Dock apps keep their own data, apart
-  from Safari's), opens and drives with nothing serving it. A newer build, served once, waits until every window
-  of the app has closed, and Options says so under "This panel": nothing
-  reloads a page that may be driving. Only a page served over http from
+  from Safari's), opens and drives with nothing serving it. A newer
+  build, served once, waits until every window of the app has closed, and
+  Options says so under "This panel": nothing reloads a page that may be
+  driving. Only a page served over http from
   this computer registers the worker and links the manifest (`pwa.ts`); a
   page opened from disk asks for nothing, as before. The manifest and the
   icons are in `public/`, the icons drawn from the link chip's rover glyph
