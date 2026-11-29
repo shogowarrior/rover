@@ -3255,7 +3255,7 @@ body:not([data-link="up"]) .readouts :is(output, #phase) {
   font-size: var(--t-sm);
 }
 
-#optionsPanel .panelNewer {
+#optionsPanel .panelNote {
   margin: 0;
   font-size: var(--t-sm);
   color: var(--dim);

@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
     "test": "vitest run",
     "serve": "vite preview",
+    "serve:lan": "vite preview --host",
     "icons": "npx --yes @vite-pwa/assets-generator@2.0.0 -c pwa-assets.config.mjs"
   },
   "dependencies": {

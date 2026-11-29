@@ -482,7 +482,13 @@ scan's Log on every layout (hidden above phone sizes since F9), says when
 a Stop with no link reached nothing, keeps the screen awake while the
 rover may need the operator, says the Move readout in words, and offers
 full screen in Options (features.md, F11, "Done in PR 3", with the ideas
-it weighed and did not build, for the owner to pick from).
+it weighed and did not build, for the owner to pick from). F12 then
+serves the same build to the local network (`npm run serve:lan`), so that
+an iPad opens it from the Mac and adds it to its Home Screen; such a page
+links the manifest but has no service worker (no secure context), so it
+opens only while the Mac serves it. GitHub Pages cannot serve the panel:
+an https page may not open the rover's `ws://` link, and the rover refuses
+pages from other origins (features.md, F12).
 
 ## Current work
 
@@ -520,7 +526,8 @@ checks, the pad's spare buttons, the serial console, the priority, and the
 settings kept on the rover. F10, from 2026-11-28, is done: a finer sweep
 when exploring. F11, from the same message, is done: the panel in
 TypeScript on Vite (its first pull request), the app to install and the
-libraries (its second), and UI improvements (its third).
+libraries (its second), and UI improvements (its third). F12, from
+2026-11-29, is done: the panel served from the Mac to an iPad over WiFi.
 
 **One thread at a time,** each on one item or a few related ones: each item
 builds on the one before, and every thread edits this file and features.md.
@@ -571,6 +578,13 @@ once it is pasted there again.
   block editor loads with no internet, its icons drawn; then `npm run
   serve`, install the app from `http://localhost:8767` in Chrome, stop the
   server, and check that the app opens and connects to the rover.
+- F12's check for the owner, when wanted, which needs the Mac and an iPad
+  on one WiFi: `npm ci && npm run build && npm run serve:lan` in
+  `extras/joystick` (allow Node's incoming connections once), then on the
+  iPad Safari, `http://<the Mac's Local hostname>:8767` (System Settings,
+  General, Sharing), Share, Add to Home Screen; the icon opens the panel
+  full screen and connects to the rover while the Mac serves it, and
+  Options, Firmware, says it opens only while served (features.md, F12).
 - F11's stick check for the owner, which needs real fingers: on iOS
   Safari and Android Chrome, drive with two thumbs, let a system gesture
   cancel a held thumb, turn the phone under a held stick, and press the

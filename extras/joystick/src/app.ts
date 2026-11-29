@@ -64,7 +64,8 @@
  *   blockly.ts       loadBlockly(): Blockly and its JavaScript generator,
  *                    loaded apart from the rest so driving never waits
  *   pwa.ts           becomeAnApp(): the page as an app to install, where it
- *                    is served from this computer
+ *                    is served from this computer, or for a Home Screen,
+ *                    where it is served to the local network
  *   wakelock.ts      ScreenAwake: the screen kept awake while the link is
  *                    made or up, or a program runs
  *   fullscreen.ts    FullScreen: Screen, Full | Window, in the Options
@@ -865,8 +866,14 @@ link.onState((state) => firmwareUpdate.linkState(state));
 // built before the last pull is told apart only by this.
 byId("panelBuild").textContent = __PANEL_BUILD__;
 // Served from this computer, the page becomes an app to install (pwa.ts),
-// and says under it when a newer build waits for its windows to close.
-becomeAnApp({ onNewer: () => { byId("panelNewer").hidden = false; }, onFault: reportFault });
+// and says under it when a newer build waits for its windows to close;
+// served to the local network, one for a Home Screen that opens only while
+// that computer serves it, which it says there.
+becomeAnApp({
+  onNewer: () => { byId("panelNewer").hidden = false; },
+  onFault: reportFault,
+  onNetwork: () => { byId("panelServed").hidden = false; },
+});
 link.onOta((message) => firmwareUpdate.reply(message));
 firmwareUpdate.onStart(() => {
   if (runner.target === targets.rover) runner.abort("the rover's firmware is being updated.");

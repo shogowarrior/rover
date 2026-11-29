@@ -44,6 +44,7 @@ npm test --prefix extras/joystick                      # the browser panel again
 npm run typecheck --prefix extras/joystick             # the panel and its tests, strict TypeScript
 npm run build --prefix extras/joystick                 # the panel as one file: extras/joystick/dist/index.html
 npm run serve --prefix extras/joystick                 # the build on http://localhost:8767, to install as an app
+npm run serve:lan --prefix extras/joystick             # the same to the local network too, for an iPad's Home Screen
 python3 -m unittest discover -s client -p 'test_*.py'  # client/ws.py's recorder, exporter and usage, no rover needed
 ```
 
@@ -105,7 +106,7 @@ that turns that on would start exploring. It also never exits on its own.
 | `test/test_*/` | Host tests: kinematics, move patterns, event log, explorer, rover (the checks among it), gamepad, control and settings, protocol, firmware update |
 | `test/fakes/` | Fake `Motors`, `RangeScanner` and `FirmwareSlot` for the host tests |
 | `test/support/` | Helpers the host tests share: `Loop.h` steps time the way `loop()` does, `Vectors.h` reads `test/vectors/` |
-| `test/vectors/` | Cases as JSON: stick to move, shared by the firmware's tests and the panel's; telemetry frames; log lines, metrics and settings (`stream.json`), which the client tests read too |
+| `test/vectors/` | Cases as JSON: stick to move, shared by the firmware's tests and the panel's; telemetry frames; log lines, metrics and settings (`stream.json`), which the client tests read too; the origins the rover lets a browser page in from (`origins.json`), which the panel's tests read too |
 | `tools/check_protocol.py` | Checks the values the clients copy from the firmware (the move codes above all) against `src/`, and every frame key `client/recorder.py`, `client/ws.py` and `client/drive.py` read (the settings among them) against what the firmware writes |
 | `client/drive.py` | Keyboard control and telemetry, in a terminal |
 | `client/ws.py` | Listener only: prints what the rover sends, records it in SQLite (`--db`), serves it to Prometheus (`--prometheus`) |
@@ -408,7 +409,7 @@ WebSocket clients alone. `src/Protocol.h` is the reference; in short:
   control is refused (see Invariants). A browser page may connect only from a file, this
   computer or the local network (`protocol::originAllowed()`): the panel
   opens from a file, and a page served from `localhost`, a private IPv4
-  address or a `.local` name works too.
+  address or a `.local` name works too (`npm run serve:lan` serves one).
 - **Client to rover, configuration:** `{"settings": {...}}` (no `move`)
   holding any of `scheme` (`NORMAL` | `ADVANCED`), `sonar` (`SWEEP` |
   `FRONT` | `AIM`), `aim` (degrees, positive left, clamped to
@@ -493,7 +494,19 @@ open the rover's `ws://` link, so only a page served over http from
 `localhost`, `127.0.0.1` or `[::1]` becomes one (`servedHere()` in
 `pwa.ts`): there it registers the service worker (vite-plugin-pwa's
 `generateSW`, through its `registerSW`), then links the manifest and the
-icon Safari's Add to Dock takes (`apple-touch-icon`). A page opened from disk links nothing and asks for nothing,
+icon Safari's Add to Dock takes (`apple-touch-icon`). `npm run serve:lan`
+serves the same build to the local network too (Vite's `--host`), so that
+an iPad opens it from the computer, at `http://<computer>.local:8767`
+(F12 in [docs/features.md](docs/features.md)); Vite's preview refuses a
+request for a name it does not know, against DNS rebinding, so
+`vite.config.ts` lets it answer a `.local` name, as it does an IP address
+or `localhost`. A page served over http from another host the rover lets
+in (`servedOnNetwork()`: the hosts `protocol::originAllowed()` takes, whose
+cases `test/vectors/origins.json` holds for both) links the manifest and
+that icon at once and registers no worker: such a page is no secure
+context, which a worker (and a screen wake lock) needs. So Safari adds it
+to the Home Screen as the app, which opens only while the computer serves
+it, and Options says so under "This panel". A page opened from disk links nothing and asks for nothing,
 so the manifest is `public/manifest.webmanifest` rather than one the plugin
 writes into every page. The worker keeps every file of the build, each by
 its content's hash (`dontCacheBustURLsMatching` in `vite.config.ts` says

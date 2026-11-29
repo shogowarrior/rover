@@ -2,13 +2,16 @@
 // vite.config.ts into a folder of its own and read as text. The other page
 // tests run the modules against index.html's source (fake-dom.ts), so only
 // this file sees what the build does to the page: where it puts the scripts
-// and styles, what it would fetch, Blockly's icons beside it, and the
-// files that make it an app to install (src/pwa.ts).
+// and styles, what it would fetch, Blockly's icons beside it, the files
+// that make it an app to install (src/pwa.ts), and which names Vite's
+// preview server answers when it serves the build to the local network.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { build } from "vite";
+import { build, preview } from "vite";
 import { afterAll, beforeAll, test } from "vitest";
 import { RoverBlocks } from "../src/blocks.ts";
 import { panelBuild } from "../vite.config.ts";
@@ -144,6 +147,28 @@ test("the app starts in the default look's colours, and its icon is drawn in the
   const svg = fs.readFileSync(path.join(PANEL_ROOT, "public", "icon.svg"), "utf8");
   const colours = new Set([...svg.matchAll(/(?:fill|stroke)="(#[0-9a-f]{6})"/gi)].map((m) => m[1]!.toLowerCase()));
   assert.deepEqual([...colours].sort(), [look.get("--case"), look.get("--live")].sort());
+});
+
+// `npm run serve:lan`: the build served beyond this computer, for an iPad's
+// Home Screen (src/pwa.ts). Vite refuses a request for any name but
+// localhost or an IP address unless the config allows it, so the Mac's own
+// name, my-mac.local, would get "Blocked request" where the iPad opens it.
+test("the build served to the local network answers the Mac's .local name, its IP address and localhost, and refuses any other name", async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PANEL_ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  assert.equal(pkg.scripts["serve:lan"], "vite preview --host", "serve:lan listens beyond this computer");
+  const server = await preview({ root: PANEL_ROOT, configFile: path.join(PANEL_ROOT, "vite.config.ts"), logLevel: "warn", build: { outDir: out }, preview: { host: "127.0.0.1", port: 0, strictPort: false, open: false } });
+  try {
+    const { port } = server.httpServer.address() as AddressInfo;
+    const status = (name: string) => new Promise<number | undefined>((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/", headers: { host: `${name}:${port}` } }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject);
+    });
+    // As a browser asks for it: the name in lowercase, however it is typed
+    // (a Mac's is often like Operator-MacBook-Air.local); Vite compares it as sent.
+    for (const name of ["my-mac.local", "localhost", "192.168.0.20"]) assert.equal(await status(name), 200, name);
+    for (const name of ["example.com", "my-mac.local.example.com"]) assert.equal(await status(name), 403, name);
+  } finally {
+    await server.close();
+  }
 });
 
 test("the service worker keeps every file of the build, once each and by its content, so the app opens with nothing serving it and knows a newer build", () => {
