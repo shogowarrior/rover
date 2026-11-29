@@ -55,8 +55,10 @@ struct ExploreParams {
   // degrees off the sensor, out of the flank's cone, and the front corner
   // drives into it. A turn, a sidestep or a backoff can bring one there
   // unseen, so every sweep looks but the one after a cruise: driving straight
-  // on brings nothing to a front corner that the sweep before did not see
-  // in the path. Two more servo settles a sweep, each short (the corner is
+  // on, what reaches a front corner was ahead, where the sweep before and
+  // the cruise's weave look (a post can slip between weave looks; in the
+  // room simulator, looking after cruises too stopped no more of them and
+  // slowed doors and corridors). Two more servo settles a sweep, each short (the corner is
   // next to the flank). At most tuning::SONAR_AIM_MAX_DEG, clear of the
   // servo's end stops; no more than sweepOuterDeg means none. Telemetry
   // never reports them: the five bearings stay the clients'.

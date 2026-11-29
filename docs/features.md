@@ -2826,9 +2826,11 @@ the rover's centre as it was.
   flank (`cornerDeg`, 80, in `ExploreParams`; never past
   `tuning::SONAR_AIM_MAX_DEG`, clear of the servo's end stops): eleven
   points where it measured nine, about 0.2 s more a sweep.
-- Every sweep looks there but the one after a cruise: driving straight on
-  brings nothing to a front corner that the sweep before did not see in the
-  path. A turn, a sidestep or a backoff can, so the sweep after one looks
+- Every sweep looks there but the one after a cruise: driving straight on,
+  what reaches a front corner was ahead, where the sweep before and the
+  cruise's weave look. A leg can slip between two weave looks, but looking
+  after cruises too stopped no more bumps in the simulator, and slowed the
+  door and the corridor (216 and 290 s). A turn, a sidestep or a backoff can, so the sweep after one looks
   again. A corner reading counts only on the sweep that measured it: after
   a cruise, what it saw is beside the chassis or behind it.
 - A corner reading counts only where it is a post: inside the chassis's
@@ -2865,15 +2867,17 @@ slide off it, which bracket the bench):
 
 | Room | Forward bump places | Turn bump places | Boxed in | Floor covered |
 |---|---|---|---|---|
-| Table and two chairs, stalling | 18, 4 | 354, 352 | 56.6%, 50.8% | 24.0%, 26.1% |
-| Table and two chairs, sliding | 95, 27 | 1407, 1239 | 2.8%, 4.2% | 55.1%, 52.4% |
-| Clutter, stalling | 0, 0 | 157, 144 | 18.0%, 16.8% | 44.0%, 44.2% |
-| Clutter, sliding | 5, 1 | 188, 182 | 3.2%, 3.2% | 52.1%, 51.1% |
+| Table and two chairs, stalling | 18, 0 | 354, 351 | 56.6%, 51.2% | 24.0%, 25.8% |
+| Table and two chairs, sliding | 95, 8 | 1407, 1239 | 2.8%, 4.4% | 55.1%, 52.5% |
+| Clutter, stalling | 0, 0 | 157, 143 | 18.0%, 16.8% | 44.0%, 44.2% |
+| Clutter, sliding | 5, 0 | 188, 181 | 3.2%, 3.2% | 52.1%, 51.0% |
 
 Through the 50 cm door, the median time fell from 240 s to 210 s (316 of
 320 runs through, 314 before). Along the 45 cm corridor it rose from 240 s
 to 274 s: the extra looks, and the corridor's mouth read as posts, cost
 time there. Open rooms lost half a point to a point of floor covered.
+Nine in ten turn bumps stay: they are legs beside the middle of the
+chassis, which no sonar at the front sees while the rover turns.
 
 **Weighed and not built.**
 

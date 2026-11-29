@@ -339,8 +339,8 @@ Explorer::Motion Explorer::endCruise(uint32_t now) {
     episode.committedDirection = 0;
     episode.consecutiveStucks = 0;
   }
-  // Straight on: nothing came to the front corners that the sweep before
-  // did not see in the path (cornerDeg), so this sweep leaves them out.
+  // Straight on, what reached the front corners was ahead, where the sweep
+  // before and the weave looked (cornerDeg), so this sweep leaves them out.
   return startSweep(now, PATH);
 }
 
