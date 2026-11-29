@@ -30,7 +30,8 @@
  *   autotoggle.ts    AutoToggle: the Autonomous toggle, on while the target
  *                    explores
  *   family.ts        FamilySelector: the pivot stick's family, and both
- *                    sticks' labels
+ *                    sticks' labels: what a held stick asks for, or why it
+ *                    cannot drive
  *   tabs.ts          Tabs: the Drive and Program tabs
  *   ask.ts           AskDialog: the page's one way to ask the operator something
  *   popover.ts       Popover: a button and the menu or panel it opens
@@ -358,6 +359,18 @@ driver.onManualInput((stick) => {
   if (stick !== "move") familySelector.awaitPress(false);
 });
 
+// Each stick says, where the thumb is, what it asks for, or why a press of
+// it cannot drive: on the rover target, a link that is not up, in the link
+// chip's words. The simulator takes every press. Again as the target
+// changes (driveTarget, below).
+driver.onAsk((stick, pressed, move) => familySelector.ask(stick, pressed, move));
+function sayBlocked(): void {
+  const state = link.state;
+  familySelector.blocked(driven.simulator || state === "up" ? null : Link.LABEL[state === "stale" ? "stale" : "down"]);
+}
+link.onState(sayBlocked);
+sayBlocked();
+
 /* --- tabs ---------------------------------------------------------------- */
 
 // Choosing a tab is not driving: the Tabs reach neither the Driver nor the
@@ -536,6 +549,7 @@ function driveTarget(kind: string): void {
   byId("simSlot").hidden = !driven.simulator;
   markAlert();
   titleAuto();
+  sayBlocked();
 }
 // Autonomous says what it does on the target, and on the rover target
 // with no link that it needs one: a press then only opens the link's

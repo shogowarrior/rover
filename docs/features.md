@@ -252,7 +252,7 @@ and go parallel, we have tokens left but not in stupid way. use the guardrails p
 | the format of command from any source should be in same format | Done: [F9](#f9-a-rover-to-manage-manual-at-boot-settings-logs-and-three-controllers) |
 | do you think it will  be better to scan for more points with the ultrasonic ... a bit more finer scanning. htink about it? | Done: [F10](#f10-a-finer-sweep-when-exploring): yes, to about the beam's width |
 | think about other improvements, features ( not necessarily complicated) | The rover's side: [F10](#f10-a-finer-sweep-when-exploring), "Ideas, not built"; the panel's in its own thread |
-| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements under way (PR 3), the sticks on nipplejs done |
+| but UI ones too or to modify control UI stack etc. ... make sure the artifact and eventually the PWA is optmized and use good code like TS, JS and not just python ... we can use those UI items instead of our own | [F11](#f11-the-panel-in-typescript-a-pwa-and-ui-improvements): TypeScript and Vite done (PR 1); the app to install and MD5 from a library done (PR 2); the UI improvements under way (PR 3), the sticks on nipplejs and what a held stick says done |
 | i have made the threads to be ultracode but feel free to choose modify model and effort as needed. | Each thread chose per task; F10 was built by one session, with bounded review rounds |
 | and go parallel, we have tokens left but not in stupid way. use the guardrails plugin and follow best practices | F10 ran beside the panel's thread, and its reviews followed guardrails' review loop |
 
@@ -2545,6 +2545,41 @@ reviewed on its own and nothing is lost on the way:
   stick lets go of it alone; a look change under both sticks held; each
   box positioned and isolated; and a page that warns or errors on the
   console fails its test.
+
+*What a held stick says.*
+
+- **The move it asks for, where the thumb is.** While the translate stick
+  drives, its caption says the move, its arrow and short name from
+  `MOTIONS` in the operator's blue ("↗ Fwd right"), and "Translate" again
+  once it is centred or let go; while the pivot stick drives, the corner
+  hint it asks for lights, blue and underlined. Before, the caption stayed
+  "Translate", and the only move shown was the view's readout, from
+  telemetry up to half a second later.
+- **Why a press cannot drive, in the same place.** On the rover target a
+  press with no link says "Not connected", and on a link gone quiet "No
+  data", the link chip's words, amber, in the caption or the pivot
+  stick's line, for as long as it is held; the simulator takes every
+  press. Before, the knob moved as if it drove while nothing went
+  anywhere. A press of the pivot stick under NORMAL, which drives
+  nothing, turns its line amber in the same words ("Needs Advanced"),
+  where it changed nothing; the off stick now hears the press it refuses
+  (no `pointer-events: none` on it). "Press again" wins over both.
+- **Off the Driver, not the stick library:** `Driver.onAsk(fn(stick,
+  pressed, move))`, from every place a stick's press or push changes, to
+  `FamilySelector.ask()`, with `FamilySelector.blocked()` fed the link's
+  state and the target by `app.ts`.
+- **Nothing moves.** Each word fits the narrowest column, 112 px, on one
+  line at 13 px (the widest, "Not connected", is 93 px in DejaVu Sans,
+  measured headless at thirteen sizes, 320 x 568 to 1366 x 600); a tone
+  and a lit corner change colour and underline alone, which a stylesheet
+  test holds. `--live` text on the dock's ground joins the contrast audit.
+- **Tests:** forward-right on the simulator says "↗ Fwd right", lifted
+  "Translate", and Stop under the thumb "Translate"; with no link the
+  caption says "Not connected" and nothing is sent, and the simulator
+  then drives; a link gone quiet says "No data" while the stick drives
+  on; under Advanced the pivot's corner lights, and follows a family
+  change; under Normal a pivot press turns the line amber until it lifts,
+  by touch or by a mouse let go over the page; "Press again" wins.
 
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured

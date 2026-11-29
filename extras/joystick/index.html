@@ -392,8 +392,9 @@
          dock. Each stick and the hints over it share one grid cell. -->
     <section class="dock" id="driveTab" role="tabpanel" aria-labelledby="tabDrive">
       <div class="controls">
-        <!-- Each stick's caption row, one line: the translate stick's name
-             (family.ts); over the pivot stick its family. Above the sticks, where the thumb on
+        <!-- Each stick's caption row, one line: the translate stick's name,
+             or while it is held the move it asks for or why it cannot
+             drive (family.ts); over the pivot stick its family. Above the sticks, where the thumb on
              one does not hide it. -->
         <span class="label" id="stickLabel">Translate</span>
 
@@ -403,9 +404,9 @@
         </div>
 
         <!-- The pivot stick's line, under its family: the caveat, what the
-             stick waits for (the pad's title says where to choose it), or
-             a request for a fresh press, in the same words on every
-             layout. -->
+             stick waits for (the pad's title says where to choose it), a
+             request for a fresh press, or why a press of it cannot drive,
+             in the same words on every layout. -->
         <div class="noteLine">
           <p class="caveat" id="pivotNote"></p>
         </div>

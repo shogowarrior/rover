@@ -919,12 +919,26 @@ narrowest: 13 px words, the family's 12 px only in a column under 152 px,
 never 11), which keeps a family chosen under a held pivot stick a
 re-steer. The pivot stick's corner hints say their pivots in 12 px words
 on one line, or not at all where the column is under 190 px. Under NORMAL
-the pivot stick is drawn grey, by a filter on its knob, its hints dimmed, and its line says "Needs Advanced", the pad's
-title saying where to choose it; under ADVANCED the line says "Untried: go
-slow", because no pivot row is bench-verified; and while Advanced is
-wished for the rover (the scheme toggle, below), "Advanced on link" with
-no link yet, or "Advanced waits" while a linked rover has yet to report
-its scheme. nipplejs takes a stick's size once, as it is built, so when a
+the pivot stick is drawn grey, by a filter on its knob, its hints dimmed,
+and its line says "Needs Advanced", the pad's title saying where to choose
+it; under ADVANCED the line says "Untried: go slow", because no pivot row
+is bench-verified; and while Advanced is wished for the rover (the scheme
+toggle, below), "Advanced on link" with no link yet, or "Advanced waits"
+while a linked rover has yet to report its scheme. A held stick says
+what it asks for where the thumb is, at once (`Driver.onAsk()` to
+`FamilySelector.ask()`), where the move readout comes from telemetry up
+to half a second later: the translate stick's caption gives the move,
+its arrow and short name from `MOTIONS` in `--live` ("↗ Fwd right"), and
+"Translate" again once the stick is centred or let go; the pivot stick
+lights the corner hint it asks for, blue and underlined. A press that
+cannot drive says why in the same place, amber, for as long as it is
+held: on the rover target "Not connected" with no link and "No data" on
+a link gone quiet, in the link chip's words, in the caption or the pivot
+stick's line (the simulator takes every press); and a press of the pivot
+stick while it is off, which drives nothing, turns its line amber in the
+same words. "Press again" wins over both. Every caption fits the
+narrowest column, 112 px, on one line at 13 px ("Not connected" is 93 px
+in DejaVu Sans). nipplejs takes a stick's size once, as it is built, so when a
 box settles at a new size (a turned phone's, say) the Driver builds that
 stick again, letting go of it first, and of it alone: the other stick
 drives on. The knob and the ring are painted by name, in the look's

@@ -168,6 +168,15 @@
  *       on the pivot stick while it is off, nor on a program's own stop or
  *       start exploring.
  *
+ *   onAsk(fn)
+ *       fn(stick, pressed, move) each time what a stick asks for changes,
+ *       with stick its name: pressed while a primary press holds it, and
+ *       move the move code its push asks for, or null while it is centred
+ *       or takes no press. A primary press on the pivot stick while it is
+ *       off is pressed too, with move null, until that pointer lifts,
+ *       though nothing drives from it. Raised for the words by each stick
+ *       (family.ts), whatever the target makes of the move.
+ *
  *   onStandDown(fn)
  *       fn(reason) after the driver stands down or halts, whether or not
  *       anything was held: "blur", "hidden", "pagehide", "target" and
@@ -233,6 +242,8 @@ interface StickState {
   armed: boolean;
   pressed: number;
   held: StickHeld | null;
+  refused: number | null;
+  told: { pressed: boolean; move: number | null };
 }
 
 interface HeldButton {
@@ -286,6 +297,7 @@ export class Driver {
   #checksTimer: Timer | undefined = undefined; // re-sends RUN_CHECKS while the checks are held
 
   #manualInputListeners = new Listeners<[stick?: StickName]>();
+  #askListeners = new Listeners<[stick: StickName, pressed: boolean, move: number | null]>();
   #standDownListeners = new Listeners<[reason: string]>();
 
   constructor({ link, stick, pivotStick, cw, ccw, speed, speedOut }: DriverOptions) {
@@ -324,6 +336,10 @@ export class Driver {
     return this.#manualInputListeners.add(fn);
   }
 
+  onAsk(fn: (stick: StickName, pressed: boolean, move: number | null) => void): () => void {
+    return this.#askListeners.add(fn);
+  }
+
   onStandDown(fn: (reason: string) => void): () => void {
     return this.#standDownListeners.add(fn);
   }
@@ -333,6 +349,7 @@ export class Driver {
     const stick = this.#pivot;
     stick.family = family;
     if (stick.held) stick.held.move = moveForStick(stick.held.x, stick.held.yUp, family);
+    this.#tell(stick);
     this.#steer();
   }
 
@@ -528,8 +545,19 @@ export class Driver {
     const pressed = stick.armed || deflected;
     stick.held = null;
     stick.armed = false;
+    stick.refused = null;
     if (pressed) stick.nipple?.getJoystickByUid()?.end();
+    this.#tell(stick);
     return deflected;
+  }
+
+  // Tell the onAsk listeners what a stick asks for, if that has changed.
+  #tell(stick: StickState): void {
+    const pressed = stick.armed || stick.refused !== null;
+    const move = stick.held ? stick.held.move : null;
+    if (pressed === stick.told.pressed && move === stick.told.move) return;
+    stick.told = { pressed, move };
+    this.#askListeners.emit(stick.name, pressed, move);
   }
 
   // Forget every held input. The sticks are disarmed too (see #wireStick),
@@ -564,6 +592,8 @@ export class Driver {
       armed: false, // a primary press on it that nothing has cancelled
       pressed: 0, // which press that was, of #presses
       held: null, // {x, yUp, move, strength 0..1} while it is deflected
+      refused: null, // the pointer of a primary press the stick took while off
+      told: { pressed: false, move: null }, // what onAsk last said of it
     };
     this.#sticks.push(stick);
 
@@ -585,9 +615,16 @@ export class Driver {
     // measures the stick there too: it would measure the press against
     // where the stick was when it last looked, and a stick moved since by a
     // row above it coming or going drove at full speed the wrong way.
+    // A primary press on the pivot stick while it is off drives nothing,
+    // but is told (onAsk) until it lifts, so its line can say why.
     box.addEventListener("pointerdown", (event) => {
-      if (!isPrimaryPress(event) || (stick === this.#pivot && !this.#pivots)) {
+      const off = stick === this.#pivot && !this.#pivots;
+      if (!isPrimaryPress(event) || off) {
         event.stopImmediatePropagation();
+        if (off && isPrimaryPress(event)) {
+          stick.refused = event.pointerId;
+          this.#tell(stick);
+        }
         return;
       }
       this.#letGoChecks();
@@ -596,7 +633,15 @@ export class Driver {
       this.#manualInputListeners.emit(name);
       stick.pressedOn = Driver.#boxOf(stick);
       stick.nipple?.reposition();
+      this.#tell(stick);
     }, true);
+    const lifted = (event: PointerEvent) => {
+      if (stick.refused !== event.pointerId) return;
+      stick.refused = null;
+      this.#tell(stick);
+    };
+    document.addEventListener("pointerup", lifted);
+    document.addEventListener("pointercancel", lifted);
 
     // A touch the system takes away -- an edge-swipe gesture, a
     // notification shade, an alert -- ends in a cancel, and without this
@@ -725,6 +770,7 @@ export class Driver {
     } else {
       stick.held = { x, yUp, move: moveForStick(x, yUp, stick.family), strength: magnitude / 100 };
     }
+    this.#tell(stick);
     this.#steer();
   }
 
@@ -734,6 +780,7 @@ export class Driver {
     if (!stick.armed && stick.held === null) return;
     stick.held = null;
     stick.armed = false;
+    this.#tell(stick);
     this.#steer();
   }
 

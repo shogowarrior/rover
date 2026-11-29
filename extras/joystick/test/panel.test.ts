@@ -2425,6 +2425,178 @@ test("sticks: a rebuild of one stick lets go of it alone, and the other drives o
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
+/* --- what a held stick says --------------------------------------------- */
+
+// Each stick says what it asks for where the thumb is, at once: the
+// readout of the rover's move comes from telemetry, up to half a second
+// later, and with no link a stick drove nothing while its knob moved as
+// if it did (ui-proposals, item 4).
+
+const tone = (el: Node_) => el.dataset.tone ?? "none";
+const said = (el: Node_) => `${el.textContent} (${tone(el)})`;
+const litCorners = (page: Page) => all(page.$("stickHints")).filter((n) => n.dataset.active === "yes").map((n) => n.dataset.corner).join() || "none";
+
+test("stick words: the translate stick's caption says the move it asks for while it drives, and its name once let go", () => {
+  const page = loadPage({ stored: { "rover.target": "simulator" } });
+  const label = page.$("stickLabel");
+  const simHeld = () => page.evalIn("targets.simulator.state.move");
+  const s = stickTouch(page, 0);
+  s.start();
+  check(said(label) === "Translate (none)", `pressed, centred: ${said(label)}`);
+  pushTo(page, s, 60, 60);
+  check(said(label) === "↗ Fwd right (live)" && simHeld() === CODES.MOVE_DIAGONAL45, `forward-right: ${said(label)}, the simulator ${simHeld()}`);
+  pushTo(page, s, -70, 0);
+  check(said(label) === "← Left (live)" && simHeld() === CODES.MOVE_LEFT, `left: ${said(label)}, the simulator ${simHeld()}`);
+  pushTo(page, s, 2, 3);
+  check(said(label) === "Translate (none)", `back inside the deadzone: ${said(label)}`);
+  pushTo(page, s, 0, -80);
+  check(said(label) === "↓ Back (live)", `back: ${said(label)}`);
+  s.end();
+  check(said(label) === "Translate (none)", `lifted: ${said(label)}`);
+  // Let go of under a resting thumb, by Stop: its name, though the thumb
+  // is still down.
+  const again = stickTouch(page, 1);
+  again.start(); pushTo(page, again, 0, 80);
+  check(said(label) === "↑ Fwd (live)", `held again: ${said(label)}`);
+  page.fire(page.$("stop"), "click");
+  check(said(label) === "Translate (none)", `Stop under the thumb: ${said(label)}`);
+  again.move(30, -30);
+  check(said(label) === "Translate (none)", `the resting thumb asks for nothing: ${said(label)}`);
+  again.end();
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+test("stick words: on the rover target a press with no link says so where the thumb is, and sends nothing; on the simulator it drives", () => {
+  const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
+  ws.serverDrop();
+  const label = page.$("stickLabel");
+  const mark = count(ws);
+  const s = stickTouch(page, 0);
+  s.start();
+  check(said(label) === "Not connected (warn)", `pressed with no link: ${said(label)}`);
+  pushTo(page, s, 60, 60);
+  page.clock.advance(1000);
+  check(said(label) === "Not connected (warn)", `pushed with no link: ${said(label)}`);
+  check(count(ws) === mark && page.sockets.length === 1, `nothing sent (${names(ws, mark)}), no socket opened (${page.sockets.length})`);
+  s.end();
+  check(said(label) === "Translate (none)", `lifted: ${said(label)}`);
+  toSimulator(page);
+  const sim = stickTouch(page, 1);
+  sim.start(); pushTo(page, sim, 60, 60);
+  check(said(label) === "↗ Fwd right (live)", `on the simulator, with no link: ${said(label)}`);
+  sim.end();
+  toRover(page);
+  const back = stickTouch(page, 2);
+  back.start();
+  check(said(label) === "Not connected (warn)", `the rover again: ${said(label)}`);
+  back.end();
+});
+
+test("stick words: a held stick on a link gone quiet drives on and says No data, and its move again once frames come back", () => {
+  const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
+  const label = page.$("stickLabel");
+  const s = stickTouch(page, 0);
+  s.start(); pushTo(page, s, 0, 80);
+  check(said(label) === "↑ Fwd (live)", `held: ${said(label)}`);
+  const mark = count(ws);
+  page.clock.advance(page.evalIn("Link.STALE_MS"));
+  check(page.doc.body.dataset.link === "stale" && said(label) === "No data (warn)", `stale: ${page.doc.body.dataset.link}, ${said(label)}`);
+  check(names(ws, mark).length > 0 && names(ws, mark).every((n) => n === "MOVE_FORWARD"), `driving on: ${names(ws, mark)}`);
+  ws.serverMsg(telemetry({ mode: "MANUAL" }));
+  check(said(label) === "↑ Fwd (live)", `fresh again: ${said(label)}`);
+  s.end();
+  check(said(label) === "Translate (none)", `lifted: ${said(label)}`);
+});
+
+test("stick words: under Advanced the held pivot stick lights the corner it asks for; on a link gone quiet its line says why", () => {
+  const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
+  const note = page.$("pivotNote");
+  const pivot = pivotTouch(page, 0);
+  pivot.start();
+  check(litCorners(page) === "none" && said(note) === "Untried: go slow (caveat)", `pressed, centred: ${litCorners(page)}, ${said(note)}`);
+  pushTo(page, pivot, 60, 60);
+  const upRight = all(page.$("stickHints")).find((n) => n.dataset.corner === "upRight")!;
+  check(litCorners(page) === "upRight" && upRight.dataset.move === names(ws).at(-1), `up and right: ${litCorners(page)}, sending ${names(ws).at(-1)}`);
+  pushTo(page, pivot, -60, -60);
+  check(litCorners(page) === "downLeft", `down and left: ${litCorners(page)}`);
+  page.fire(familyButton(page, "PIVOT_SIDEWAYS"), "click");
+  const downLeft = all(page.$("stickHints")).find((n) => n.dataset.corner === "downLeft")!;
+  check(litCorners(page) === "downLeft" && downLeft.dataset.move === names(ws).at(-1), `the family re-steers, the same corner lit: ${litCorners(page)}, ${downLeft.dataset.move}, sending ${names(ws).at(-1)}`);
+  page.clock.advance(page.evalIn("Link.STALE_MS"));
+  check(said(note) === "No data (warn)" && litCorners(page) === "downLeft", `stale: ${said(note)}, ${litCorners(page)}`);
+  ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
+  check(said(note) === "Untried: go slow (caveat)", `fresh again: ${said(note)}`);
+  pivot.end();
+  check(litCorners(page) === "none", `lifted: ${litCorners(page)}`);
+});
+
+test("stick words: under Normal a press of the pivot stick drives nothing and turns its line amber until it lifts", () => {
+  const page = loadPage({ stored: { "rover.target": "simulator" } });
+  const note = page.$("pivotNote");
+  check(said(note) === "Needs Advanced (off)", `off: ${said(note)}`);
+  const simMove = () => page.evalIn("targets.simulator.state.move");
+  const pivot = pivotTouch(page, 0);
+  pivot.start(); pushTo(page, pivot, 60, 60);
+  check(said(note) === "Needs Advanced (warn)" && litCorners(page) === "none" && simMove() === CODES.STOP && knob(page, page.$("pivotStick")).x === 0, `pressed while off: ${said(note)}, ${litCorners(page)}, the simulator ${simMove()}, the knob ${JSON.stringify(knob(page, page.$("pivotStick")))}`);
+  pivot.end();
+  check(said(note) === "Needs Advanced (off)", `lifted: ${said(note)}`);
+  // A mouse dragged off the stick lifts over the page, not over it.
+  const mouse = mouseStick(page, page.$("pivotStick"));
+  mouse.down();
+  check(said(note) === "Needs Advanced (warn)", `the mouse pressed: ${said(note)}`);
+  mouse.up();
+  check(said(note) === "Needs Advanced (off)", `the mouse let go over the page: ${said(note)}`);
+  // Advanced chosen under the thumb: that press drives nothing still, and
+  // a fresh one does.
+  const held = pivotTouch(page, 1);
+  held.start();
+  page.fire(schemeButton(page, "ADVANCED"), "click");
+  check(said(note) === "Untried: go slow (caveat)", `Advanced under the thumb: ${said(note)}`);
+  pushTo(page, held, 60, 60);
+  check(simMove() === CODES.STOP && litCorners(page) === "none", `the thumb pressed while off drives nothing: ${simMove()}, ${litCorners(page)}`);
+  held.end();
+  const fresh = pivotTouch(page, 2);
+  fresh.start(); pushTo(page, fresh, 60, 60);
+  check(litCorners(page) === "upRight", `a fresh press drives: ${litCorners(page)}`);
+  fresh.end();
+  // A right-click while off is no press: nothing to answer.
+  page.fire(schemeButton(page, "NORMAL"), "click");
+  press(page, page.$("pivotStick"), 3, { button: 2 });
+  check(said(note) === "Needs Advanced (off)", `a right-click: ${said(note)}`);
+  lift(page, page.$("pivotStick"), 3);
+});
+
+// Layout the fake DOM cannot lay out, held by the stylesheet's words: the
+// caption stays in its row, on one line, whatever it says, and a tone
+// changes its colour alone, so no word moves a stick under a thumb; the lit
+// corner changes its colour and its underline alone.
+test("stick words: the caption keeps its row and one line, and a tone or a lit corner only paints", () => {
+  const rules = cssRules(outside(panelCss(), "@media"));
+  const label = bodyOf(rules, "#stickLabel");
+  check(/grid-area:\s*label;/.test(label) && /white-space:\s*nowrap;/.test(label), `the caption in its row, one line: ${label}`);
+  const declarations = (selector: string) => bodyOf(rules, selector).split(";").map((d) => d.trim()).filter(Boolean);
+  for (const [selector, token] of [['#stickLabel[data-tone="live"]', "--live"], ['#stickLabel[data-tone="warn"]', "--warn"]] as const) {
+    check(declarations(selector).join() === `color: var(${token})`, `${selector} paints alone: ${declarations(selector)}`);
+  }
+  const lit = declarations('.hint[data-active="yes"]');
+  check(lit.length === 3 && lit.every((d) => /^(color: var\(--live\)|text-decoration: underline 2px|text-underline-offset: 3px)$/.test(d)), `the lit corner paints alone: ${lit}`);
+  check(!cssRules(panelCss()).some((r) => /#stickLabel/.test(r.selector) && r.selector !== "#stickLabel" && !/data-tone/.test(r.selector) && /font|white-space|grid|width|padding|margin/.test(r.body)), "no layout changes its size or place");
+});
+
+test("stick words: a request for a fresh press wins over what the pivot stick asks for and why it cannot drive", () => {
+  const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
+  const note = page.$("pivotNote");
+  const pivot = pivotTouch(page, 0);
+  pivot.start(); pushTo(page, pivot, 60, 60);
+  page.clock.advance(page.evalIn("Link.STALE_MS"));
+  check(said(note) === "No data (warn)", `stale: ${said(note)}`);
+  page.evalIn("familySelector.awaitPress(true)");
+  check(said(note) === "Press again (warn)", `asked for a fresh press: ${said(note)}`);
+  ws.serverMsg(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
+  check(said(note) === "Press again (warn)", `fresh again: ${said(note)}`);
+  pivot.end();
+});
+
 /* --- mirrored constants -------------------------------------------------- */
 
 // tools/check_protocol.py compares protocol.ts with src/ (CI and the build
@@ -2872,11 +3044,12 @@ test("sticks: each box is positioned, isolated and square, and the hints paint o
   const pad = all(loadPage().$("pivotPad")).slice(1).filter((n) => n.parentNode?.id === "pivotPad").map((n) => n.id);
   check(pad.join() === "pivotStick,stickHints", `the pad holds the stick, then its hints: ${pad}`);
 
-  // Off, the pivot stick is deaf to touches, and its pad takes them as the
-  // stick would: no pan, zoom or callout, which would move the page and the
-  // other stick under its thumb.
-  const offStick = firstBodyOf(rules, '#pivotPad[data-off="yes"] #pivotStick');
-  check(/pointer-events:\s*none/.test(offStick), `the off pivot stick takes no touch: ${offStick}`);
+  // Off, the pivot stick still hears a press, which the Driver refuses and
+  // its line answers (the fake DOM delivers one whatever the stylesheet
+  // says), and its pad takes a touch as the stick would: no pan, zoom or
+  // callout, which would move the page and the other stick under its thumb.
+  const deaf = rules.filter((r) => /#pivotStick|#pivotPad|\.stickArea/.test(r.selector) && /pointer-events:\s*none/.test(r.body));
+  check(deaf.length === 0, `the pivot stick hears a press, off or on: ${deaf.map((r) => r.selector)}`);
   const offPad = firstBodyOf(rules, '#pivotPad[data-off="yes"]');
   check(/touch-action:\s*none/.test(offPad) && /-webkit-touch-callout:\s*none/.test(offPad), `the off pad pans and calls out nothing: ${offPad}`);
 });
@@ -3705,7 +3878,7 @@ test("the sticks: sized from the viewport alone, in rows of fixed height, so no 
   const dockPart = /\.dock\b|#driveTab|\.controls\b|#stickLabel|\.family\b|\.segmented\b|\.noteLine|\.caveat|#pivotNote|\.spin\b|\.speed\b|#speed|#movePad|#pivotPad|\.stickArea|#stick\b|#pivotStick|\.hints?\b/;
   // (A hint's corner is where it is built, once, not a state.)
   const keyedOnState = /data-(?!corner)|aria-|:active|:hover|:disabled|:checked/;
-  const paints = /^(color|background(-color)?|border-color|border-style|opacity|box-shadow|outline(-color|-offset)?|animation|pointer-events|touch-action|-webkit-touch-callout|cursor|filter)\s*:/;
+  const paints = /^(color|background(-color)?|border-color|border-style|opacity|box-shadow|outline(-color|-offset)?|text-decoration|text-underline-offset|animation|pointer-events|touch-action|-webkit-touch-callout|cursor|filter)\s*:/;
   // Each selector of a list on its own: a dock part keyed on a state.
   const parts = (selector: string) => {
     const out = [];
@@ -7005,12 +7178,12 @@ test("look: a change sends nothing, lets go of nothing and rebuilds nothing, und
   const built = [stickBuilt(page), stickBuilt(page, pivotBox)];
   const paint = [stickPaint(page), stickPaint(page, pivotBox)];
   const words = () => `${page.$("stickLabel").textContent}|${page.$("pivotNote").textContent}`;
-  const before = words();
   const pivot = pivotTouch(page, 0);
   const move = stickTouch(page, 1);
   pivot.start(); pushTo(page, pivot, 60, 60);
   move.start(); pushTo(page, move, 0, 70);
   const held = JSON.stringify([knob(page), knob(page, pivotBox)]);
+  const before = words();
   page.clock.advance(150);
   let mark = count(ws);
   pickLook(page, "console-light");
@@ -7021,7 +7194,7 @@ test("look: a change sends nothing, lets go of nothing and rebuilds nothing, und
   check(stickBuilt(page) === built[0] && stickBuilt(page, pivotBox) === built[1] && sticksBuilt(page.$("stick")).length === 1 && sticksBuilt(pivotBox).length === 1, "neither stick built again");
   check(JSON.stringify([knob(page), knob(page, pivotBox)]) === held, `both knobs where the thumbs hold them: ${JSON.stringify([knob(page), knob(page, pivotBox)])}, were ${held}`);
   check(JSON.stringify([stickPaint(page), stickPaint(page, pivotBox)]) === JSON.stringify(paint), "the same paint, by name");
-  check(words() === before, `nothing asks for a fresh press: ${words()}`);
+  check(words() === before, `nothing asks for a fresh press, and both say what they ask for still: ${words()}, were ${before}`);
   // The pivot stick, held under the translate stick, takes the rover back
   // as the translate thumb lifts: it was never let go of either.
   mark = count(ws);

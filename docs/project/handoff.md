@@ -475,8 +475,8 @@ offline once installed, and takes MD5 from @noble/hashes; it weighed the
 popovers and graphs against libraries and kept them (features.md says
 why). The third brings simple UI improvements, the control stack among
 them: its sticks are on nipplejs now, in joy.js's place, painted by name
-so that a look change lets go of nothing (features.md, F11, "Done in PR
-3").
+so that a look change lets go of nothing, and a held stick says the move
+it asks for, or why it cannot drive (features.md, F11, "Done in PR 3").
 
 ## Current work
 
