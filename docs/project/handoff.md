@@ -530,6 +530,10 @@ Start the next thread only after the previous one's PR is merged.
 that cannot merge its PR says so in its report and its PR, naming the branch,
 and the next thread's task names that branch.
 
+**After a merge,** the PR's branch is deleted: see Shipping in
+[instructions.md](instructions.md), which the Project instructions carry
+once it is pasted there again.
+
 ## Starting a thread
 
 1. A cloud thread's setup is in the Project instructions
