@@ -94,7 +94,7 @@ import { RoverGraphs } from "./graphs.ts";
 import { HeldBy } from "./heldby.ts";
 import { RoverHistory } from "./history.ts";
 import { Keyboard } from "./keys.ts";
-import { Link } from "./link.ts";
+import { Link, type LinkState } from "./link.ts";
 import { LookPicker } from "./look.ts";
 import { Popover } from "./popover.ts";
 import { ProgramRunner, RoverTarget, type Target } from "./program.ts";
@@ -230,6 +230,13 @@ link.onState((state) => {
 // the simulator the link is not its concern: a rover rebooting must not let
 // go of what drives the simulated one, and the scheme there is the
 // simulator's own (the target's block, below).
+//
+// A link that opens (from connecting: a quiet link coming back is "up" from
+// "stale", and a stick held through that drives on) lets go of whatever was
+// held while no link was open, and sends nothing: a press with no link
+// drives nothing, and held on through a Connect it drove the moment the
+// socket opened, before a frame had shown the operator anything.
+let linkWas: LinkState | null = null;
 link.onState((state, cause) => {
   if (state === "down") {
     // A link that goes down once it is built always says why (Link).
@@ -237,7 +244,10 @@ link.onState((state, cause) => {
     readouts.linkDown();
   } else if (state === "stale") {
     driver.linkStale();
+  } else if (state === "up" && linkWas === "connecting" && !driven.simulator) {
+    driver.linkOpened();
   }
+  linkWas = state;
 });
 
 // Anything that takes the operator's eyes or hands off the page must not
@@ -615,8 +625,11 @@ const STOP_UNSENT = "Stop sent nothing: no link to the rover.";
 const stopUnsent = byId("connectStop");
 const linkNote = byId("note");
 let noteBeforeStop: { text: string; tone: string } | null = null;
+// The note kept is the one this Stop replaces: the Link may have written
+// another since the last Stop (a socket that never opened), and a switch
+// put back the older one over it.
 function sayStopUnsent(): void {
-  if (stopUnsent.hidden) noteBeforeStop = { text: linkNote.textContent ?? "", tone: linkNote.dataset.tone ?? "" };
+  if (linkNote.textContent !== STOP_UNSENT) noteBeforeStop = { text: linkNote.textContent ?? "", tone: linkNote.dataset.tone ?? "" };
   stopUnsent.textContent = STOP_UNSENT;
   stopUnsent.hidden = false;
   link.note(STOP_UNSENT, "bad");

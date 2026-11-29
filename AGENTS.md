@@ -957,7 +957,9 @@ lights the corner hint it asks for, blue and underlined. On the rover
 target a held stick says a warning in that place instead, amber, for as
 long as it is held, in the caption or the pivot stick's line: "Not
 connected" while no link is open (connecting, lost or never reached, which
-the chip tells apart), where a press drives nothing, and "No data" on a
+the chip tells apart), where a press drives nothing, nor once a link
+opens: a link that opens lets go of whatever was held, sending nothing
+(`Driver.linkOpened()`), so only a fresh press drives; and "No data" on a
 link gone quiet, which still sends but shows nothing back (the simulator
 takes every press); and a press of the pivot stick while it is off, which
 drives nothing, turns its line amber in the same words. "Press again" wins over both. Every caption fits the

@@ -2557,13 +2557,15 @@ reviewed on its own and nothing is lost on the way:
   hint it asks for lights, blue and underlined. Before, the caption stayed
   "Translate", and the only move shown was the view's readout, from
   telemetry up to half a second later.
-- **A warning in the same place.** On the rover target a press with no
-  open link (connecting, lost or never reached, which the chip tells
-  apart) drives nothing and says "Not connected", and on a link gone
-  quiet, which still sends but shows nothing back, "No data", amber, in
-  the caption or the pivot stick's line, for as long as it is held; the
-  simulator takes every press. Before, the knob moved as if it drove while nothing went
-  anywhere. A press of the pivot stick under NORMAL, which drives
+- **A warning in the same place,** amber, in the caption or the pivot
+  stick's line, for as long as the stick is held. On the rover target a
+  press with no open link (connecting, lost or never reached, which the
+  chip tells apart) drives nothing and says "Not connected"; held on
+  through a Connect, it drives nothing once the link opens either, and
+  only a fresh press drives (it drove at once, before any frame came back:
+  the final review found it). On a link gone quiet, which still sends but
+  shows nothing back, it says "No data". The simulator takes every press.
+  Before, the knob moved as if it drove while nothing went anywhere. A press of the pivot stick under NORMAL, which drives
   nothing, turns its line amber in the same words ("Needs Advanced"),
   where it changed nothing; the off stick now hears the press it refuses
   (no `pointer-events: none` on it). "Press again" wins over both.

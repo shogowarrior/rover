@@ -569,6 +569,25 @@ test("keys: Space with no link says, as Stop does, that it sent nothing", () => 
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
+// As a stick held through a Connect (panel.test.ts): the key's own repeats
+// are no press, so it drives again only from a fresh keydown.
+test("keys: a drive key held while no link was open drives nothing once one opens", () => {
+  const { page, ws } = connected(telemetry({ mode: "AUTONOMOUS" }));
+  ws.serverDrop();
+  down(page, "w", { code: "KeyW" });
+  page.evalIn("link.connect()");
+  const ws2 = page.sockets[1];
+  ws2.serverOpen();
+  down(page, "w", { code: "KeyW", repeat: true });
+  page.clock.advance(1000);
+  check(names(ws2).length === 0, `the link that opened carried ${names(ws2)}`);
+  up(page, "w", { code: "KeyW" });
+  down(page, "w", { code: "KeyW" });
+  check(names(ws2).join() === "MOVE_FORWARD", `a fresh keydown drives: ${names(ws2)}`);
+  up(page, "w", { code: "KeyW" });
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
 test("keys: a drive key is a press, and answers the pivot stick's request for one", () => {
   const { page } = connected(telemetry({ scheme: "ADVANCED" }));
   page.evalIn("globalThis.__presses = []; driver.onManualInput((stick) => __presses.push(String(stick)))");

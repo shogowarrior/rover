@@ -120,7 +120,7 @@ test("app.ts names every module and every class one exports", () => {
 });
 
 test("hover across a rotate button sends nothing (autonomous, idle)", () => {
-  const { page, ws } = connected(telemetry(), { touch: false });
+  const { page, ws } = connected(telemetry());
   for (const b of ["cw", "ccw"]) {
     page.fire(page.$(b), "pointerover", { pointerId: 1, button: -1 });
     page.fire(page.$(b), "pointerleave", { pointerId: 1, button: -1 });
@@ -151,7 +151,7 @@ test("a mouse hover does not release a button held by a finger", () => {
 });
 
 test("right-click on a rotate button sends nothing", () => {
-  const page = loadPage({ touch: false });
+  const page = loadPage();
   const ws = connectOpen(page);
   press(page, page.$("ccw"), 1, { button: 2 });
   page.clock.advance(500);
@@ -399,7 +399,7 @@ test("link lost while driving: repeat ends, inputs forgotten", () => {
   check(count(ws2) === 0, `stale release sent ${names(ws2)}`);
 });
 
-test("touchcancel on the stick stops the repeat and recentres the knob", () => {
+test("pointercancel on the stick stops the repeat and recentres the knob", () => {
   const page = loadPage();
   const ws = connectOpen(page);
   const s = stickTouch(page, 0);
@@ -415,7 +415,7 @@ test("touchcancel on the stick stops the repeat and recentres the knob", () => {
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("touchcancel of the stick leaves a held rotate button driving", () => {
+test("pointercancel of the stick leaves a held rotate button driving", () => {
   const page = loadPage();
   const ws = connectOpen(page);
   const s = stickTouch(page, 0);
@@ -444,13 +444,15 @@ test("pointercancel on the stick stops it even where nipplejs never hears the ca
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("touchcancel with an empty changedTouches still releases", () => {
+// A browser may cancel a touch with no pointercancel to follow (a system
+// gesture taking it): the stick's own touchcancel listener lets go.
+test("touchcancel on the stick lets go, with no pointercancel", () => {
   const page = loadPage();
   const ws = connectOpen(page);
   const s = stickTouch(page, 0);
   s.start(); s.move(0, -50);
   const before = count(ws);
-  page.fire(page.$("stick"), "touchcancel", { targetTouches: [], changedTouches: [] });
+  page.fire(page.$("stick"), "touchcancel");
   page.clock.advance(1000);
   check(names(ws, before).join() === "STOP", `after ${names(ws, before)}`);
 });
@@ -500,7 +502,7 @@ test("both rotate buttons: the latest wins, releasing it falls back", () => {
 });
 
 test("mouse-driven stick: hovering a rotate button mid-drag does not stop it", () => {
-  const page = loadPage({ touch: false });
+  const page = loadPage();
   const ws = connectOpen(page);
   const m = mouseStick(page);
   m.down(); m.move(0, -55);
@@ -516,7 +518,7 @@ test("mouse-driven stick: hovering a rotate button mid-drag does not stop it", (
 /* --- the stick latches, primary presses only, repeat phase ---------------- */
 
 test("mouse: blur mid-drag with the mouseup lost, then a bare mousemove sends nothing", () => {
-  const page = loadPage({ touch: false });
+  const page = loadPage();
   const ws = connectOpen(page);
   const m = mouseStick(page);
   m.down(); m.move(0, -95);
@@ -575,7 +577,7 @@ test("touch: Autonomous under a resting thumb sends only RESUME_AUTONOMOUS", () 
 });
 
 test("link lost with the mouse holding the stick: the new link is not driven by a bare move", () => {
-  const page = loadPage({ touch: false });
+  const page = loadPage();
   const ws = connectOpen(page);
   const m = mouseStick(page);
   m.down(); m.move(0, -95);
@@ -588,7 +590,7 @@ test("link lost with the mouse holding the stick: the new link is not driven by 
 
 test("right-click and ctrl-click on the stick never drive, menu suppressed", () => {
   for (const press of [{ button: 2 }, { button: 0, ctrlKey: true }, { button: 1 }]) {
-    const { page, ws } = connected(telemetry(), { touch: false });
+    const { page, ws } = connected(telemetry());
     const m = mouseStick(page);
     m.down(press);
     const menu = page.fire(page.$("stick"), "contextmenu", { button: 2 });
@@ -605,7 +607,7 @@ test("right-click and ctrl-click on the stick never drive, menu suppressed", () 
 });
 
 test("a right-drag after a normal left press-and-release does not drive", () => {
-  const { page, ws } = connected(telemetry(), { touch: false });
+  const { page, ws } = connected(telemetry());
   const m = mouseStick(page);
   m.down(); m.up(); // a plain click on the stick: it reports centre, nothing driven
   m.down({ button: 2 }); m.move(0, -95);
@@ -614,7 +616,7 @@ test("a right-drag after a normal left press-and-release does not drive", () => 
 });
 
 test("ctrl-click on a rotate button sends nothing; its menu is suppressed", () => {
-  const { page, ws } = connected(telemetry(), { touch: false });
+  const { page, ws } = connected(telemetry());
   for (const b of ["cw", "ccw"]) {
     press(page, page.$(b), 1, { ctrlKey: true });
     const menu = page.fire(page.$(b), "contextmenu", { button: 0, ctrlKey: true });
@@ -1720,7 +1722,7 @@ test("a stale link ends a program, but a held stick drives on as before", () => 
 });
 
 test("onManualInput: an armed stick press and a rotate press, never a hover or a right-click", () => {
-  const { page, ws } = connected(telemetry(), { touch: false });
+  const { page, ws } = connected(telemetry());
   const heard = listen(page);
 
   for (const b of ["cw", "ccw"]) {
@@ -1749,8 +1751,8 @@ test("onManualInput: an armed stick press and a rotate press, never a hover or a
   page.fire(page.$("auto"), "click");
   check(heard.presses() === 4, `Stop and Autonomous: ${heard.presses()}`);
   // The pivot stick takes no press while it is off, and names itself once on.
-  mouseStick(page, page.$("pivotStick")).down();
-  page.fire(page.doc, "mouseup", { button: 0 });
+  const off = mouseStick(page, page.$("pivotStick"));
+  off.down(); off.up();
   ws.serverMsg(telemetry({ scheme: "ADVANCED" }));
   mouseStick(page, page.$("pivotStick")).down();
   check(heard.pressed() === "move,-,-,-,pivot", `named: ${heard.pressed()}`);
@@ -2041,7 +2043,7 @@ test("stick: a rebuild under a held stick sends one STOP, then nothing until a f
 
   // By mouse, held through the rebuild and let go of after it.
   {
-    const { page, ws } = connected(telemetry({ mode: "MANUAL" }), { frames: true, touch: false });
+    const { page, ws } = connected(telemetry({ mode: "MANUAL" }), { frames: true });
     const m = mouseStick(page);
     m.down(); m.move(95, 0);
     check(names(ws).join() === "MOVE_RIGHT", `mouse ${names(ws)}`);
@@ -2115,7 +2117,7 @@ test("stick: a resize that moves the stick under a held stick sends one STOP at 
 
   // By mouse, a window resized under a held button.
   {
-    const { page, ws } = connected(telemetry({ mode: "MANUAL" }), { touch: false });
+    const { page, ws } = connected(telemetry({ mode: "MANUAL" }));
     const m = mouseStick(page);
     m.down(); m.move(95, 0);
     check(names(ws).join() === "MOVE_RIGHT", `mouse ${names(ws)}`);
@@ -2296,9 +2298,9 @@ test("stick: a second finger on a held stick is no press: the first thumb still 
   }
 });
 
-// A press's own redraw can move the stick: the caption asking for a fresh
-// press goes back to the family's name as the press lands. The box the
-// thumb pressed into is the one after that redraw, so the press drives.
+// A press's own redraw can move the stick: the pivot stick's "Press again"
+// goes back to its own words as the press lands. The box the thumb pressed
+// into is the one after that redraw, so the press drives.
 test("stick: a press is measured against the box its own redraw leaves", () => {
   const page = loadPage();
   const ws = connectOpen(page);
@@ -2388,7 +2390,7 @@ test("sticks: two thumbs at once: the stick pressed last drives, and letting go 
   check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
-test("sticks: a touchcancel lets go of its own stick, and the other drives on", () => {
+test("sticks: a pointercancel lets go of its own stick, and the other drives on", () => {
   const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
   const move = stickTouch(page, 0);
   const pivot = pivotTouch(page, 1);
@@ -2576,6 +2578,55 @@ test("stick words: on the rover target a press with no link says so where the th
   back.start();
   check(said(label) === "Not connected (warn)", `the rover again: ${said(label)}`);
   back.end();
+});
+
+// A press with no open link drives nothing, and says so. Held on through a
+// Connect, it drove the moment the socket opened, before a frame had come
+// back (the final review of F11's PR 3): the Driver re-sends into a closed
+// link, and only a link going down let go of what was held.
+test("link: what was held while no link was open drives nothing once one opens, sends nothing then, and a fresh press drives", () => {
+  const { page, ws } = connected(telemetry({ mode: "AUTONOMOUS" }));
+  ws.serverDrop();
+  const label = page.$("stickLabel");
+  const s = stickTouch(page, 0);
+  s.start(); pushTo(page, s, 0, 80);
+  press(page, page.$("cw"), 2);
+  page.clock.advance(1000);
+  check(said(label) === "Not connected (warn)", `pressed with no link: ${said(label)}`);
+  page.fire(page.$("connectGo"), "click");
+  const ws2 = page.sockets[1];
+  page.clock.advance(1000);
+  ws2.serverOpen();
+  page.clock.advance(1000);
+  check(names(ws2).length === 0, `the link that opened carried ${names(ws2)}`);
+  check(said(label) === "Translate (none)", `the stick asks for nothing: ${said(label)}`);
+  check(page.$("cw").dataset.held === undefined, "the rotate button is let go of");
+  s.move(10, -70);
+  lift(page, page.$("cw"), 2);
+  s.end();
+  page.clock.advance(1000);
+  check(names(ws2).length === 0, `the resting thumb and the lifts sent ${names(ws2)}`);
+  const again = stickTouch(page, 3);
+  again.start(); pushTo(page, again, 0, 80);
+  check(names(ws2).join() === "MOVE_FORWARD", `a fresh press drives: ${names(ws2)}`);
+  again.end();
+  check(page.errors.length === 0, `errors ${page.errors}`);
+});
+
+// A stick held on the simulator is not the link's concern: a link that
+// opens lets go of nothing there.
+test("link: a link that opens lets go of nothing driving the simulator", () => {
+  const page = loadPage();
+  toSimulator(page);
+  const s = stickTouch(page, 0);
+  s.start(); pushTo(page, s, 0, 80);
+  const label = page.$("stickLabel");
+  check(said(label) === "↑ Fwd (live)", `driving the simulator: ${said(label)}`);
+  page.evalIn("link.connect()");
+  page.sockets[0].serverOpen();
+  check(said(label) === "↑ Fwd (live)" && page.evalIn("driver.driving?.move") === CODES.MOVE_FORWARD, `still driving: ${said(label)}, ${page.evalIn("driver.driving?.move")}`);
+  s.end();
+  check(page.errors.length === 0, `errors ${page.errors}`);
 });
 
 test("stick words: a held stick on a link gone quiet drives on and says No data, and its move again once frames come back", () => {
@@ -3629,7 +3680,7 @@ test("schemes: telemetry flipping the scheme mid-hold lets go of the pivot stick
   // By mouse, held through the change and released afterwards; under
   // NORMAL a click on the pivot stick drives nothing.
   {
-    const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }), { touch: false });
+    const { page, ws } = connected(telemetry({ mode: "MANUAL", scheme: "ADVANCED" }));
     const m = mouseStick(page, page.$("pivotStick"));
     m.down(); m.move(95, 0);
     check(names(ws).join() === "PIVOT_RIGHT_FORWARD", `mouse ${names(ws)}`);
@@ -6127,6 +6178,26 @@ function stopUnsent(page: Page) {
     now: () => `${line.hidden ? "hidden" : line.textContent} | ${note.textContent}`,
   };
 }
+
+// The note a switch puts back is the one the last Stop replaced. A Stop
+// while connecting, then the socket never opening, then a second Stop: it
+// put back "Connecting to ..." over a link that was down (the final review
+// of F11's PR 3).
+test("Stop with no link, twice across a socket that never opened: a switch puts back the note the second replaced", () => {
+  const page = loadPage();
+  const unsent = stopUnsent(page);
+  page.$("host").value = "10.0.0.7";
+  page.fire(page.$("connect"), "click");
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `connecting: ${unsent.now()}`);
+  found(page.sockets[0], "a socket").serverDrop();
+  const unreachable = page.$("note").textContent;
+  check(/^Not reachable/.test(unreachable), unreachable);
+  page.fire(page.$("stop"), "click");
+  check(unsent.said(), `not reachable: ${unsent.now()}`);
+  toSimulator(page);
+  check(unsent.gone() && page.$("note").textContent === unreachable && page.$("note").dataset.tone === "bad", `a switch of target: ${unsent.now()}, tone ${page.$("note").dataset.tone}`);
+});
 
 test("Stop with no link: it stands down as ever, and the note and the connect card say it sent nothing, until a Connect, a link or a switch", () => {
   const page = loadPage();

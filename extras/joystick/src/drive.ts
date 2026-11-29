@@ -152,6 +152,14 @@
  *       The operator's attention or the link has gone: forget every held
  *       input and stop only what this panel is driving.
  *
+ *   linkOpened()
+ *       A link to the rover has just opened. What was held while none was
+ *       open drove nothing (its stick said so), and must not start driving
+ *       now: every held input is forgotten and drives again only from a
+ *       fresh press, and nothing is sent, a STOP least of all, which would
+ *       take control from a rover exploring on its own. No event is raised:
+ *       with no link, nothing ran that a stand-down would end.
+ *
  *   linkStale()
  *       Telemetry stopped though the socket is open. A held stick, rotate
  *       button or key keeps driving, as it always has: the operator is there and
@@ -190,7 +198,7 @@
  *       A copy of the {move, speed} this panel is sending, or null.
  */
 
-import { create, setLogLevel } from "nipplejs";
+import { create } from "nipplejs";
 import type { Family } from "./mecanum.ts";
 import { FAMILY_PIVOT, FAMILY_PIVOT_SIDEWAYS, FAMILY_TRANSLATE, heldMotion, motionFor, moveForStick } from "./mecanum.ts";
 import type { Command } from "./protocol.ts";
@@ -201,9 +209,6 @@ import type { Timer } from "./support.ts";
 // A nipplejs stick: the package names its type only as what create() makes.
 type Nipple = ReturnType<typeof create>;
 
-// A second finger on a stick already held is ignored, as it should be, with
-// a warning on the console for each; its errors are worth seeing.
-setLogLevel("error");
 
 // The two sticks' names, where an event says which stick it is about.
 export type StickName = "move" | "pivot";
@@ -448,6 +453,11 @@ export class Driver {
     this.#standDownListeners.emit(reason);
   }
 
+  linkOpened(): void {
+    this.#releaseInputs();
+    this.#stopRepeating();
+  }
+
   linkStale(): void {
     this.#letGoChecks();
     this.endProgram();
@@ -612,7 +622,7 @@ export class Driver {
     // resting thumb or a held mouse button -- drove again at its next move,
     // knocking the rover out of autonomous mode if it was exploring.
     // The box is recorded after the listeners have run: what they redraw
-    // for the press (a caption's request for one going back to its own
+    // for the press (the pivot stick's "Press again" going back to its own
     // words) is part of the layout the thumb pressed into. nipplejs then
     // measures the stick there too: it would measure the press against
     // where the stick was when it last looked, and a stick moved since by a

@@ -159,9 +159,6 @@ export class Node_ {
   // Set by a test on an SVG element whose coordinates the page maps a
   // pointer into.
   declare getScreenCTM?: () => { inverse(): unknown } | null;
-  // Present (null) on <html> on a touch screen: the page asks whether
-  // "ontouchstart" is in it.
-  declare ontouchstart?: null;
   // A <dialog>'s state, as showModal() and close() keep it; set as one is made.
   declare open?: boolean;
   declare returnValue?: string;
@@ -639,7 +636,6 @@ const STAYS = new Set(["pointerenter", "pointerleave", "mouseenter", "mouseleave
 // fullscreen: the Fullscreen API "ok" or "rejects" (FakeFullscreen), or
 // "none", as a browser without it.
 export interface PageOptions {
-  touch?: boolean;
   storage?: "ok" | "null" | "throws";
   stored?: Record<string, string>;
   stickSize?: number;
@@ -680,12 +676,11 @@ export interface Page {
   readonly fullscreen: FakeFullscreen;
 }
 
-export function loadPage({ touch = true, storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading", served = "file:///home/operator/rover/extras/joystick/dist/index.html", wakeLock = "none", fullscreen = "none" }: PageOptions = {}): Page {
+export function loadPage({ storage = "ok", stored = {}, stickSize = 230, frames = false, frameMs = 16, looks = "", blockly = "loading", served = "file:///home/operator/rover/extras/joystick/dist/index.html", wakeLock = "none", fullscreen = "none" }: PageOptions = {}): Page {
   const clock = makeClock();
   const sockets: FakeSocket[] = [];
 
   const doc = new Document_();
-  if (touch) doc.documentElement.ontouchstart = null;
 
   const html = fs.readFileSync(path.join(PANEL_ROOT, "index.html"), "utf8");
   const scripts = parseHtml(html, doc);
