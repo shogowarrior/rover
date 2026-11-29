@@ -2286,6 +2286,9 @@ test("stick: a second finger on a held stick is no press: the first thumb still 
     check(pivoting.startsWith("PIVOT"), `the pivot stick, pressed last, drives: ${pivoting}`);
     const mark = count(ws);
     stickTouch(page, 3).start();
+    // The first thumb's next report: a second finger that took "pressed
+    // last" shows only here, as the translate stick driving again.
+    thumb.move(0, -52);
     page.clock.advance(600);
     const after = names(ws, mark);
     check(after.length >= 2 && after.every((n) => n === pivoting), `it drives on through a second finger on the other stick: ${after}`);
