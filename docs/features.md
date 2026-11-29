@@ -2487,6 +2487,20 @@ reviewed on its own and nothing is lost on the way:
   but it is the control that drives the rover, so it changes with the
   Drive tab's rework and its hand check, not on its own.
 
+**Done in PR 3.**
+
+*Small improvements, from a UI scout's report.*
+
+- **Log on every layout.** The scan's Log, at the readouts' far end, was
+  hidden on every screen wider than a phone's from F9 on: it shares its
+  class with the Program console's Log, which is a phone's alone, and
+  `program.css`'s `display: none` hit both. Those rules are now the
+  console's alone, and `rover.css` gives the scan's Log its own display, so
+  the log, its warnings' count and the graphs open on a laptop or a tablet
+  too. Measured in headless Chromium at 1280 x 800 and 1366 x 1024: Log
+  shows and opens the drawer, the graphs beside the lines, and nothing in
+  the top or the dock moves.
+
 **Why no framework rewrite.** The owner's printer dashboard is Vue with Nuxt
 UI. Moving the panel to a framework would throw away a layout, its measured
 steps and its hundreds of tested behaviours, for the same page. Typed

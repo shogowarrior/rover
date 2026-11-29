@@ -372,7 +372,7 @@
 }
 
 .consoleConnect::before,
-.logToggle::before {
+.programConsole .logToggle::before {
   content: "";
   position: absolute;
   inset: calc((var(--seg) - var(--tap)) / 2) 0;
@@ -386,8 +386,10 @@
 .consoleConnect[hidden] { display: none; }
 
 /* A phone's Log (below): a quiet pill at the line's end, its count in
-   figures and a caret that points the way the log opens. */
-.logToggle {
+   figures and a caret that points the way the log opens. Only the
+   console's: the scan's Log shares the class, and this display: none hid
+   it on every screen wider than a phone's (rover.css draws it). */
+.programConsole .logToggle {
   position: relative;
   display: none;
   flex: none;
@@ -407,14 +409,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.logToggle .caret {
+.programConsole .logToggle .caret {
   width: var(--glyph);
   height: var(--glyph);
 }
 
-.logToggle[aria-expanded="true"] { color: var(--readout); background: var(--raised); }
+.programConsole .logToggle[aria-expanded="true"] { color: var(--readout); background: var(--raised); }
 
-.logToggle[aria-expanded="true"] .caret { transform: rotate(180deg); }
+.programConsole .logToggle[aria-expanded="true"] .caret { transform: rotate(180deg); }
 
 /* A status dot (panel.css draws them all), in the state's colour, in the
    line's text. */
@@ -486,7 +488,7 @@
    phones 7). The console holds the log's place, not its height; no
    stick is under it. */
 @media (max-width: 599.98px), (max-height: 520.98px) {
-  .logToggle:not([hidden]) { display: inline-flex; }
+  .programConsole .logToggle:not([hidden]) { display: inline-flex; }
 
   .programConsole {
     position: relative;

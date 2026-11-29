@@ -5779,12 +5779,16 @@ test("program: a phone's Log shows with the first line, counts them, and opens o
   check(shut() === "false no" && /^Show/.test(title(toggle)), `shut again: ${shut()}`);
   const programCss = stylesheet("program.css");
   const base = cssRules(outside(programCss, "@"));
-  check(/display:\s*none;/.test(bodyOf(base, ".logToggle")), "Log a phone's alone");
+  check(/display:\s*none;/.test(bodyOf(base, ".programConsole .logToggle")), "Log a phone's alone");
+  // The scan's Log shares the class: a rule here for any Log hid it on
+  // every screen wider than a phone's, from F9 on.
+  const unscoped = cssRules(programCss).flatMap((r) => r.selector.split(/,\s*/)).filter((s) => /\.logToggle/.test(s) && !s.startsWith(".programConsole .logToggle"));
+  check(unscoped.length === 0, `every rule for Log in program.css the console's alone: ${unscoped}`);
   const logRule = bodyOf(base, ".programLog");
   check(/flex:\s*none;/.test(logRule) && /max-height:\s*calc\(5 \* var\(--t-sm\) \* 1\.6 \+ var\(--s-1\) \+ var\(--s-2\)\);/.test(logRule) && /overflow-y:\s*auto;/.test(logRule) && /background:\s*var\(--panel\);/.test(logRule),
     `wider, the log as tall as it needs up to five lines, on the console's ground: ${logRule}`);
   const phone = blockRules(programCss, "@media (max-width: 599.98px), (max-height: 520.98px) {") || [];
-  check(/display:\s*inline-flex;/.test(bodyOf(phone, ".logToggle:not([hidden])")), "a phone's Log, once there is a log");
+  check(/display:\s*inline-flex;/.test(bodyOf(phone, ".programConsole .logToggle:not([hidden])")), "a phone's Log, once there is a log");
   check(/display:\s*none;/.test(bodyOf(phone, '.programLog:not([data-open="yes"])')), "shut, the log takes no room");
   const open = bodyOf(phone, '.programLog[data-open="yes"]');
   check(/position:\s*absolute;/.test(open) && /bottom:\s*calc\(100% \+ 6px\);/.test(open) && /position:\s*relative;/.test(bodyOf(phone, ".programConsole")), `open, over the editor's foot, out of the flow: ${open}`);
